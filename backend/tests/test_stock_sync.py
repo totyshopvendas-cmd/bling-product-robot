@@ -5,7 +5,7 @@ import os
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 
-from stock_sync import _distribute_among_variations
+from stock_sync import _child_variation_keys, _distribute_among_variations
 
 
 def test_distribute_even_split_no_explicit():
@@ -64,3 +64,18 @@ def test_distribute_all_explicit_exceeds_total():
 def test_distribute_single_variation():
     out = _distribute_among_variations(75, ["Único"], {})
     assert out == {"Único": 75}
+
+
+def test_child_variation_keys_extracts_option_from_variacao_nome_and_product_name():
+    """Regression: AL-T12 children use `variacao.nome='Cor:Preto'`.
+
+    If we fail to normalize that field, the sync falls back to splitting stock
+    across all children and ignores "Rosa - Esgotado", etc.
+    """
+    child = {
+        "nome": "Fone Ouvido Intra Auricular Fio Microfone Estéreo AL-T12 Cor:Preto",
+        "variacao": {"nome": "Cor:Preto"},
+    }
+    keys = _child_variation_keys(child)
+    assert "corpreto" in keys
+    assert "preto" in keys

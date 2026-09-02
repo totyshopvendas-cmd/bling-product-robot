@@ -145,6 +145,30 @@ def _norm(s: str) -> str:
     return "".join(c.lower() for c in (s or "").strip() if c.isalnum())
 
 
+def _child_variation_keys(child: dict) -> set[str]:
+    """Generate lookup keys for a Bling child variation.
+
+    Stock sync must match parsed names from the raw description (e.g. "Preto")
+    against whatever shape the Bling child uses. Some products expose the option
+    as `variacao.nome="Cor:Preto"`; others only have it embedded at the end of
+    the child product name. We support both.
+    """
+    keys: set[str] = set()
+    var_name = ((child.get("variacao") or {}).get("nome") or "").strip()
+    if var_name:
+        keys.add(_norm(var_name))
+        if ":" in var_name:
+            keys.add(_norm(var_name.split(":", 1)[-1]))
+
+    nome = (child.get("nome") or "").strip()
+    if nome:
+        suffix = nome.split(" - ")[-1].split(" — ")[-1].strip()
+        keys.add(_norm(suffix))
+        if ":" in suffix:
+            keys.add(_norm(suffix.split(":", 1)[-1]))
+    return {k for k in keys if k}
+
+
 async def _apply_to_variations(parent: dict, total: int, raw_desc: str) -> dict:
     """Distribute `total` across the variations of `parent` based on `raw_desc`.
 
@@ -163,10 +187,8 @@ async def _apply_to_variations(parent: dict, total: int, raw_desc: str) -> dict:
     # Map children to a name (use last token of variation name "Parent — Color")
     child_map = {}  # normalized_name -> child dict
     for child in children:
-        nome = (child.get("nome") or "").strip()
-        # Bling variation names usually end with the option after " - " or " — "
-        suffix = nome.split(" - ")[-1].split(" — ")[-1].strip()
-        child_map[_norm(suffix)] = child
+        for key in _child_variation_keys(child):
+            child_map[key] = child
 
     # Resolve names from desc → child ids
     distribute_for: List[str] = []

@@ -402,3 +402,17 @@ categorias da loja marcadas (confirmado pelo usuário: lista completa da loja).
 - Siglas compostas ("Rosa Claro"→RSC) + dedupe de código filho; timeout de escrita Bling → 90s
   (PATCH de variações passava de 20s e gerava "erro de rede" falso).
 - Pais já em formato V não esperam 60s pelo estoque (rebalance cuida).
+
+### [2026-09-02] Bug fix: sync de estoque ignorava `Cor:Preto` e dividia AL-T12 errado
+- **Causa raiz**: `stock_sync._apply_to_variations()` tentava casar as cores do `product_raw`
+  apenas pelo sufixo do nome completo do filho. Em produtos como `AL-T12`, o Bling expõe a opção
+  também em `variacao.nome="Cor:Preto"`; como esse campo não era usado, o parser não encontrava
+  "Preto/Rosa/..." e caía no fallback de dividir o estoque entre todas as variações.
+- **Correção**: novo helper `_child_variation_keys()` em `stock_sync.py` normaliza tanto
+  `variacao.nome` quanto o nome do produto filho, aceitando chaves como `Cor:Preto` e `Preto`.
+- **Regressão coberta**: `test_child_variation_keys_extracts_option_from_variacao_nome_and_product_name`
+  adicionado em `backend/tests/test_stock_sync.py`.
+- **Validação agent-tested**:
+  - `pytest /app/backend/tests/test_stock_sync.py -q` → **9 passed**.
+  - Fix aplicado ao SKU `AL-T12` em produção Bling: **Preto=200** e
+    **Rosa/Verde/Ciano/Azul/Branco=0**.
