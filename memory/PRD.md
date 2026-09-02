@@ -389,3 +389,16 @@ categorias da loja marcadas (confirmado pelo usuário: lista completa da loja).
 - Job "Fornecedor + Multiloja em todos" (952 produtos) relançado às 05:40 UTC (~1–2h). Atenção: hot
   reload do backend mata o job em memória — não editar backend enquanto roda.
 - SKUs sem correspondência em "Meus Produtos" (ex.: CBO-7136, KA-151, AN-S10, AL-1411) ficam pendentes.
+
+### [2026-09-02] Ajustes pedidos pelo usuário (multiloja + variações esgotadas)
+- **"ID na loja" NÃO deve ser preenchido** (só ID do fornecedor + categorias). Bling exige `codigo`;
+  enviar `" "` grava vazio. Valor atual == SKU (gravado antes) ou vazio → limpa; outro valor → preservado.
+  Lote "em todos" relançado para limpar os já processados.
+- **Variação esgotada**: nunca remover; fica com 0 e o saldo vai para as demais disponíveis
+  (`bling_variations.rebalance_children_stock`, chamado quando o pai já tem variações). Nome literal
+  "Esgotado"/"Indisponível" também é tratado como 0.
+- AL-T12: agora Preto=200, Rosa/Verde/Ciano/Azul/Branco/"Esgotado"=0 (variação "Esgotado" mantida).
+- Mini Fan URSO 20220A: 7 cores criadas (RSC, RSE, P, AZC, AZE, BR, MR), 200 un distribuídos (28–29 cada).
+- Siglas compostas ("Rosa Claro"→RSC) + dedupe de código filho; timeout de escrita Bling → 90s
+  (PATCH de variações passava de 20s e gerava "erro de rede" falso).
+- Pais já em formato V não esperam 60s pelo estoque (rebalance cuida).

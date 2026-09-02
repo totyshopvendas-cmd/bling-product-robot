@@ -87,7 +87,10 @@ async def create_variations(
     #
     # Solution: poll /estoques/saldos with backoff for up to ~60 seconds. Only
     # proceed once we've captured a real number (or definitively given up).
-    if not total_stock or total_stock <= 0:
+    already_v = (parent_current.get("formato") or "").upper() == "V" and bool(parent_current.get("variacoes"))
+    if already_v:
+        total_stock = 0  # estoque já vive nas variações; rebalance cuida da redistribuição
+    elif not total_stock or total_stock <= 0:
         total_stock = await _read_parent_stock_with_retry(parent_id, parent_current)
         await add_log(
             "info",
@@ -117,7 +120,12 @@ async def create_variations(
             skipped += 1
             continue
         sigla = _variation_sigla(clean)
+        used = {v["codigo"] for v in new_vars} | {(v.get("codigo") or "") for v in (parent_current.get("variacoes") or [])}
         child_sku = f"{parent_sku}-{sigla}" if parent_sku else ""
+        n = 2
+        while child_sku and child_sku in used:
+            child_sku = f"{parent_sku}-{sigla}{n}"
+            n += 1
         new_vars.append({
             "nome": f"{parent_name} {clean}"[:120],
             "codigo": child_sku,
@@ -134,6 +142,8 @@ async def create_variations(
         })
 
     if not new_vars:
+        if skipped:
+            await rebalance_children_stock(parent_id, explicit_quantities or {})
         return {"created": 0, "per_child_stock": 0, "skipped": skipped}
 
     # Single PATCH — formato change + variations in one shot
@@ -249,7 +259,78 @@ async def create_variations(
         "success",
         f"Variações criadas pid={parent_id}: {created} ({flat}) — estoque/variação: {per_child}",
     )
+    if skipped:
+        # Já existiam variações: reequilibra (esgotadas → 0, saldo vai para as demais)
+        await rebalance_children_stock(parent_id, explicit_quantities or {})
     return {"created": created, "per_child_stock": per_child, "skipped": skipped}
+
+
+_ESGOTADO_RE = re.compile(r"esgotad|indispon|sem\s+estoque", re.IGNORECASE)
+
+
+async def _child_saldo(child_id: int) -> int:
+    r = await bling_service.bling_request("GET", "/estoques/saldos", params={"idsProdutos[]": child_id})
+    rows = (r.json() or {}).get("data") or [] if r.status_code < 400 else []
+    v = (rows[0].get("saldoFisicoTotal") if rows else 0) or 0
+    return int(v)
+
+
+async def rebalance_children_stock(parent_id: int, explicit_quantities: dict) -> dict:
+    """Regra TotyShop: variação esgotada fica com 0 e seu saldo é redistribuído
+    igualmente entre as variações disponíveis. Idempotente."""
+    r = await bling_service.bling_request("GET", f"/produtos/{parent_id}")
+    if r.status_code >= 400:
+        return {"ok": False}
+    parent = (r.json() or {}).get("data") or {}
+    children = parent.get("variacoes") or []
+    if not children:
+        return {"ok": False, "reason": "sem variações"}
+
+    zero_map = {k.strip().lower(): int(v) for k, v in (explicit_quantities or {}).items() if int(v) == 0}
+    fixed: dict = {}
+    saldos: dict = {}
+    for c in children:
+        label = ((c.get("variacao") or {}).get("nome") or "").split(":", 1)[-1].strip()
+        saldos[c["id"]] = await _child_saldo(c["id"])
+        if label.lower() in zero_map or _ESGOTADO_RE.search(label):
+            fixed[c["id"]] = 0
+        else:
+            explicit = (explicit_quantities or {}).get(label)
+            if explicit is not None and int(explicit) > 0:
+                fixed[c["id"]] = int(explicit)
+
+    total = sum(saldos.values())
+    free_ids = [c["id"] for c in children if c["id"] not in fixed]
+    pool = total - sum(fixed.values())
+    if pool < 0:
+        pool = 0
+    target: dict = dict(fixed)
+    if free_ids:
+        per = pool // len(free_ids)
+        rem = pool - per * len(free_ids)
+        for i, cid in enumerate(free_ids):
+            target[cid] = per + (1 if i < rem else 0)
+    elif pool and fixed:
+        # Todas fixas e sobrou saldo: joga nas fixas > 0 (nunca nas esgotadas)
+        avail = [cid for cid, q in fixed.items() if q > 0]
+        for cid in avail:
+            target[cid] = fixed[cid] + pool // len(avail)
+
+    changed = 0
+    for cid, qty in target.items():
+        if saldos.get(cid) != qty:
+            await _set_children_stock([cid], qty)
+            changed += 1
+    if changed:
+        await add_log(
+            "success",
+            f"Estoque reequilibrado pid={parent_id}: total {total} → "
+            + ", ".join(
+                f"{((c.get('variacao') or {}).get('nome') or '').split(':', 1)[-1]}={target.get(c['id'], 0)}"
+                for c in children
+            ),
+        )
+    return {"ok": True, "total": total, "changed": changed, "target": {str(k): v for k, v in target.items()}}
 
 
 _DEPOSITO_CACHE: dict = {"id": None, "checked": False}
@@ -286,6 +367,10 @@ def _variation_sigla(name: str) -> str:
     clean = (name or "").strip().lower()
     if not clean:
         return "XX"
+    # Nomes compostos ("Rosa Claro", "Azul Escuro"): sigla da cor + inicial dos demais termos
+    words = [w for w in re.split(r"[\s\-/]+", clean) if w]
+    if len(words) > 1:
+        return _variation_sigla(words[0]) + "".join(w[0] for w in words[1:] if w[0].isalnum()).upper()
     # Exact match first
     if clean in _SIGLA_MAP:
         return _SIGLA_MAP[clean]

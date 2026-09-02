@@ -121,7 +121,7 @@ async def ensure_supplier(product_id: int, product_name: str, johndrop_id: Optio
 
 
 def _store_link_differs(existing: dict, desired: dict) -> bool:
-    if (existing.get("codigo") or "") != desired["codigo"]:
+    if (existing.get("codigo") or "").strip() != desired["codigo"].strip():
         return True
     if ((existing.get("fornecedorLoja") or {}).get("id") or 0) != ((desired.get("fornecedorLoja") or {}).get("id") or 0):
         return True
@@ -146,8 +146,13 @@ async def ensure_store_links(product_id: int, sku: str, preco: float,
         try:
             cats = await get_store_category_ids(store["id"])
             existing = by_store.get(store["id"])
+            # "ID na loja" NÃO deve ser preenchido pelo robô. Bling exige a chave; " " grava vazio.
+            # Se o valor atual foi o SKU (gravado por versão anterior) ou está vazio → limpa;
+            # qualquer outro valor (definido manualmente) é preservado.
+            cur_code = ((existing or {}).get("codigo") or "").strip()
+            keep_code = cur_code if cur_code and cur_code.upper() != (sku or "").upper() else " "
             desired: dict = {
-                "codigo": sku,
+                "codigo": keep_code,
                 "preco": (existing or {}).get("preco") or preco or 0,
                 "precoPromocional": (existing or {}).get("precoPromocional") or 0,
                 "produto": {"id": product_id},

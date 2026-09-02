@@ -192,7 +192,9 @@ async def bling_request(method: str, path: str, params=None, json=None) -> httpx
             "Authorization": f"{token_type} {access_token}",
             "Accept": "application/json",
         }
-        async with httpx.AsyncClient(timeout=httpx.Timeout(20.0)) as client:
+        # PATCH de variações (cloneInfo + imagens) pode passar de 20s no Bling
+        req_timeout = 90.0 if method.upper() in ("POST", "PUT", "PATCH") else 20.0
+        async with httpx.AsyncClient(timeout=httpx.Timeout(req_timeout)) as client:
             resp = await client.request(method, url, params=params, json=json, headers=headers)
         # Enforce ~500ms between Bling requests
         await asyncio.sleep(0.5)
