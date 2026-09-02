@@ -275,6 +275,11 @@ export default function BlingBulkEnrichPage() {
               · atualizado {new Date(jdStatus.last_refresh_at).toLocaleString("pt-BR")}
             </span>
           )}
+          {jdStatus?.pending_without_id > 0 && (
+            <span data-testid="johndrop-ids-pending" className="text-xs text-amber-700 ml-2">
+              · {jdStatus.pending_without_id} produto(s) aguardando ID (completados automaticamente na próxima leitura)
+            </span>
+          )}
           {jdStatus?.last_error && (
             <span data-testid="johndrop-ids-error" className="text-xs text-rose-700 ml-2">· erro: {jdStatus.last_error}</span>
           )}

@@ -17,9 +17,11 @@ from db import db
 from robot_service import add_log
 
 COLLECTION = "johndrop_products"
+PENDING = "multistore_pending"
 STALE_AFTER = timedelta(hours=6)
+MIN_REFRESH_GAP = timedelta(minutes=10)
 _refresh_lock = asyncio.Lock()
-_state: dict = {"running": False, "last_error": None}
+_state: dict = {"running": False, "last_error": None, "last_attempt": None}
 
 
 def _norm(sku: str) -> str:
@@ -63,6 +65,7 @@ async def status() -> dict:
         "total": total,
         "last_refresh_at": val.get("at"),
         "last_refresh_count": val.get("count"),
+        "pending_without_id": await db[PENDING].count_documents({}),
         "running": _state["running"],
         "last_error": _state["last_error"],
     }
@@ -87,6 +90,8 @@ async def refresh() -> dict:
     async with _refresh_lock:
         _state["running"] = True
         _state["last_error"] = None
+        _state["last_attempt"] = datetime.now(timezone.utc)
+        count = 0
         try:
             from playwright.async_api import async_playwright
             from johndrop_bot import get_johndrop_credentials, _ensure_chromium_installed
@@ -120,15 +125,56 @@ async def refresh() -> dict:
             await add_log("error", f"IDs JohnDrop: falha ao atualizar — {str(e)[:160]}")
         finally:
             _state["running"] = False
+    if count:
+        await _retry_pending()
     return await status()
 
 
+async def mark_pending(sku: str, product_id: int) -> None:
+    """SKU processado sem ID JohnDrop — será completado após o próximo refresh."""
+    await db[PENDING].update_one(
+        {"sku": _norm(sku)},
+        {"$set": {"sku": _norm(sku), "product_id": product_id,
+                  "queued_at": datetime.now(timezone.utc).isoformat()}},
+        upsert=True,
+    )
+
+
+async def clear_pending(sku: str) -> None:
+    await db[PENDING].delete_one({"sku": _norm(sku)})
+
+
+async def pending_count() -> int:
+    return await db[PENDING].count_documents({})
+
+
+async def _retry_pending() -> None:
+    """Reaplica fornecedor + multiloja nos SKUs que agora têm ID."""
+    import bling_enrichment
+    docs = await db[PENDING].find({}, {"_id": 0}).to_list(500)
+    done = 0
+    for d in docs:
+        jd = await get_johndrop_id(d["sku"])
+        if not jd:
+            continue
+        res = await bling_enrichment.apply_supplier_and_stores(d["product_id"], d["sku"], None, jd, None)
+        if res.get("ok"):
+            done += 1
+    if docs:
+        await add_log("info", f"IDs JohnDrop: {done}/{len(docs)} produtos pendentes completados com ID do fornecedor")
+
+
+def _can_refresh_now() -> bool:
+    last = _state.get("last_attempt")
+    return not last or datetime.now(timezone.utc) - last > MIN_REFRESH_GAP
+
+
 async def resolve_johndrop_id(sku: str, allow_refresh: bool = True) -> Optional[str]:
-    """Cache lookup; when missing and cache is stale, refresh once and retry."""
+    """Cache lookup; SKU ausente dispara releitura de 'Meus Produtos' (máx. 1x a cada 10 min)."""
     jd = await get_johndrop_id(sku)
     if jd or not allow_refresh:
         return jd
-    if await is_stale():
+    if _can_refresh_now() or await is_stale():
         await refresh()
         jd = await get_johndrop_id(sku)
     return jd

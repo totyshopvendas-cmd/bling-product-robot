@@ -656,6 +656,9 @@ async def apply_supplier_and_stores(product_id: int, sku: str, product: Optional
             await db.product_raw.update_one(
                 {"sku": sku}, {"$set": {"johndrop_id": str(johndrop_id)}}, upsert=False,
             )
+            await johndrop_products.clear_pending(sku)
+        else:
+            await johndrop_products.mark_pending(sku, product_id)
         product = product or await _fetch_bling_product_full(product_id) or {}
         if cost is None:
             cost = product.get("precoCusto") or None

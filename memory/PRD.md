@@ -378,3 +378,14 @@ categorias da loja marcadas (confirmado pelo usuário: lista completa da loja).
 - P1 Re-enriquecimento LLM de 16 SKUs (aguarda saldo da Universal Key).
 - P2 Mapeamento multiloja de categorias (somente via API; Playwright no Bling está bloqueado por Cloudflare).
 - Rodar "Fornecedor + Multiloja em todos" para preencher produtos antigos (aguarda ok do usuário).
+
+### [2026-09-02] Correção: produtos novos ficavam sem ID JohnDrop
+- Causa: cache de IDs só era relido após 6h; produtos recém-cadastrados não estavam nele.
+- Fix (`johndrop_products.py`): SKU ausente dispara releitura de "Meus Produtos" (máx. 1x/10 min);
+  SKUs ainda sem ID vão para `multistore_pending` e são completados automaticamente após o próximo
+  refresh (`_retry_pending`). Status expõe `pending_without_id` (mostrado na UI).
+- Timing esperado: worker enriquece ~1–3 min após o produto ficar completo no Bling (poll 90s) e já
+  aplica fornecedor + multiloja na sequência.
+- Job "Fornecedor + Multiloja em todos" (952 produtos) relançado às 05:40 UTC (~1–2h). Atenção: hot
+  reload do backend mata o job em memória — não editar backend enquanto roda.
+- SKUs sem correspondência em "Meus Produtos" (ex.: CBO-7136, KA-151, AN-S10, AL-1411) ficam pendentes.
