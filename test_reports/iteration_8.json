@@ -1,0 +1,35 @@
+{
+  "summary": "Tested new JohnDrop IDs cache + Bling supplier/multistore linking feature (single, bulk 'supplier_stores' mode, idempotency, and /bling-lote UI). 11/11 pytest cases pass and all required data-testid elements + integration flow verified in the UI.",
+  "backend_issues": {
+    "critical": [],
+    "minor": []
+  },
+  "frontend_issues": {
+    "ui_bugs": [],
+    "integration_issues": [],
+    "design_issues": []
+  },
+  "test_report_links": [
+    "/app/backend/tests/test_multistore_johndrop.py",
+    "/app/test_reports/pytest/multistore_johndrop.xml"
+  ],
+  "action_items": [],
+  "critical_code_review_comments": [
+    "BlingBulkEnrich.js is ~589 lines — approaching the 700-line soft limit; consider splitting the modals and job card into subcomponents.",
+    "johndrop_products.refresh() catches all exceptions and swallows them into last_error — the endpoint returns ok:true even when the Playwright scrape fails; consider returning ok:false when last_error is set from that same call.",
+    "bling_multistore._cache is a module-level dict — safe here but not concurrency-safe if uvicorn workers>1 (currently single worker via supervisor, so acceptable).",
+    "Watchfiles reloads on /app/backend/tests/*.py edits and can leave uvicorn stuck in shutdown while background tasks (Playwright refresh) run — investigate excluding tests/ from --reload-dir or graceful cancellation of the JohnDrop refresh task on shutdown.",
+    "GET /api/bling/multistore/status/{id} does not paginate /produtos/fornecedores or /produtos/lojas (limite=100) — fine today but risky for products with >100 store links."
+  ],
+  "updated_files": [
+    "/app/backend/tests/test_multistore_johndrop.py"
+  ],
+  "success_rate": {"backend": "100% (11/11)", "frontend": "100% of asserted testids present; job label + items text validated from live DOM"},
+  "test_credentials": "Not required (no login in UI). Bling OAuth token already connected server-side.",
+  "seed_data_creation": "None. Idempotently re-applied supplier/multistore on products 16683835458 (KA-192-5G) and 16683836927 (AL-B1323) — safe, no data mutations on 2nd run.",
+  "retest_needed": false,
+  "should_main_agent_self_test": false,
+  "main_agent_can_self_test": true,
+  "context_for_next_testing_agent": "Backend URL used: REACT_APP_BACKEND_URL. Bling API is globally rate-limited (~1 req/s) so give endpoints generous timeouts (120s). GET /api/bling/multistore/status/{id} returns stores as a LIST of {name, loja_id, linked, fornecedor_loja_id, categorias} (NOT a dict). POST /api/bling/multistore/apply returns stores as a DICT keyed by store name. Idempotency verified: 2nd apply returns supplier='ok', all stores 'ok', changed=[]. Bulk 'supplier_stores' mode works, invalid mode → 400, empty product_ids → 400, non-existent product_id → 404. JohnDrop cache has 999 SKUs; KA-192-5G → 139252. IMPORTANT: watchfiles reload triggers on backend/tests/*.py edits and can hang uvicorn shutdown (JohnDrop refresh task). If endpoints start 502'ing, run: sudo supervisorctl restart backend. Do NOT click confirm-multistore-all or enrich-all in the UI — those run over the entire catalog.",
+  "rca of the issue": "During testing a transient 502 on /api/bling/multistore/status was observed. RCA: pytest file edits triggered uvicorn --reload; graceful shutdown was blocked waiting for the JohnDrop Playwright refresh background task (kicked off by test_johndrop_refresh_shape), so the new worker process could not start. Mitigation: supervisorctl restart backend, then all 11 tests pass. Long-term fix suggestion: exclude /app/backend/tests from uvicorn reload-dirs or cancel/short-circuit the JohnDrop refresh task on shutdown."
+}

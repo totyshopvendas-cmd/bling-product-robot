@@ -623,22 +623,8 @@ async def update_bling_product(
     # fazer upload manual no Bling Dashboard.
     _ = images  # kept for API signature compatibility
 
-    # Supplier collected here, applied AFTER the patch succeeds (separate endpoint)
-    supplier_id = await _find_jonh_supplier_id()
-    supplier_entry: Optional[dict] = None
-    if supplier_id:
-        supplier_entry = {
-            "produto": {"id": product_id},
-            "fornecedor": {"id": supplier_id},
-            "descricao": parent_name[:120],
-            "padrao": True,
-            "garantia": 0,
-        }
-        if johndrop_id:
-            supplier_entry["codigo"] = str(johndrop_id)
-        if cost and cost > 0:
-            supplier_entry["precoCusto"] = round(float(cost), 2)
-            supplier_entry["precoCompra"] = round(float(cost), 2)
+    # Fornecedor + multiloja são aplicados em bling_multistore.apply (pós-enrich)
+    _ = (parent_name, johndrop_id, cost)
 
     # Send PATCH — this is parcial, never overwrites unspecified fields
     resp = await bling_service.bling_request(
@@ -647,25 +633,6 @@ async def update_bling_product(
     if resp.status_code >= 400:
         await add_log("warning", f"Bling {product_id}: HTTP {resp.status_code} — {resp.text[:800]}")
         return False
-
-    # AFTER successful PATCH: link supplier (JONH VARIEDADES) via dedicated endpoint.
-    if supplier_entry:
-        try:
-            sr = await bling_service.bling_request(
-                "POST", "/produtos/fornecedores", json=supplier_entry,
-            )
-            if sr.status_code >= 400:
-                low = sr.text.lower()
-                if "duplicad" in low or "j\u00e1" in low or "já" in low:
-                    pass  # fornecedor já vinculado — ok
-                else:
-                    await add_log(
-                        "info",
-                        f"Bling fornecedor {product_id}: HTTP {sr.status_code} — {sr.text[:200]}",
-                    )
-        except Exception as e:
-            await add_log("info", f"Bling fornecedor {product_id}: {e}")
-
     return True
 
 
@@ -675,6 +642,27 @@ async def _fetch_bling_product_full(product_id: int) -> Optional[dict]:
         return None
     body = resp.json()
     return body.get("data")
+
+
+async def apply_supplier_and_stores(product_id: int, sku: str, product: Optional[dict],
+                                    johndrop_id: Optional[str], cost: Optional[float]) -> dict:
+    """Resolve o ID JohnDrop (cache 'Meus Produtos') e aplica fornecedor + multiloja."""
+    import bling_multistore
+    import johndrop_products
+    try:
+        if not johndrop_id:
+            johndrop_id = await johndrop_products.resolve_johndrop_id(sku)
+        if johndrop_id:
+            await db.product_raw.update_one(
+                {"sku": sku}, {"$set": {"johndrop_id": str(johndrop_id)}}, upsert=False,
+            )
+        product = product or await _fetch_bling_product_full(product_id) or {}
+        if cost is None:
+            cost = product.get("precoCusto") or None
+        return await bling_multistore.apply(product_id, sku, product, johndrop_id, cost)
+    except Exception as e:
+        await add_log("warning", f"Fornecedor/Multiloja falhou para {sku}: {e}")
+        return {"ok": False, "johndrop_id": johndrop_id, "supplier": f"error: {e}", "stores": {}}
 
 
 async def _save_log(sku: str, status: str, message: str, **fields) -> None:
@@ -1023,12 +1011,17 @@ async def enrich_product_by_sku(
         _track(sku, "done", product_id=product_id,
                variations_detected=len(variations) if variations else 0,
                variations_created=variations_created)
+        # AFTER everything: fornecedor (JONH VARIEDADES + ID JohnDrop) e multiloja.
+        multistore = await apply_supplier_and_stores(product_id, sku, full, johndrop_id, cost)
         return {
             "ok": True,
             "product_id": product_id,
             "category_id": category_id,
             "variations_detected": len(variations) if variations else 0,
             "variations_created": variations_created,
+            "johndrop_id": multistore.get("johndrop_id"),
+            "supplier": multistore.get("supplier"),
+            "stores": multistore.get("stores"),
         }
 
     await add_log("warning", f"Bling: PUT retornou erro para {sku}")

@@ -29,6 +29,7 @@ export const endpoints = {
 
   blingAuthorizeUrl: () => api.get("/bling/authorize-url"),
   blingStatus: () => api.get("/bling/status"),
+  blingCredentialsCheck: () => api.get("/bling/credentials-check"),
   blingDisconnect: () => api.post("/bling/disconnect"),
   blingProducts: (pagina = 1, limite = 20) =>
     api.get(`/bling/products?pagina=${pagina}&limite=${limite}`),

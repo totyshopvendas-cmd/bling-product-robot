@@ -234,6 +234,31 @@ async def bling_request(method: str, path: str, params=None, json=None) -> httpx
     return resp
 
 
+async def check_client_credentials() -> dict:
+    """Probe the token endpoint with a bogus code: invalid_grant => credentials OK, invalid_client => wrong secret/id."""
+    async with httpx.AsyncClient(timeout=20.0) as client:
+        resp = await client.post(
+            BLING_TOKEN_URL,
+            data={"grant_type": "authorization_code", "code": "probe", "redirect_uri": REDIRECT_URI},
+            headers={
+                "Content-Type": "application/x-www-form-urlencoded",
+                "Authorization": _basic_auth_header(),
+                "Accept": "application/json",
+            },
+        )
+    err_type = ""
+    try:
+        err_type = (resp.json().get("error") or {}).get("type", "")
+    except Exception:
+        pass
+    return {
+        "credentials_ok": err_type == "invalid_grant",
+        "error_type": err_type or f"http_{resp.status_code}",
+        "redirect_uri": REDIRECT_URI,
+        "client_id_prefix": BLING_CLIENT_ID[:8],
+    }
+
+
 async def status() -> dict:
     doc = await get_token_doc()
     if not doc:

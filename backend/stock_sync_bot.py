@@ -9,7 +9,6 @@ credentials helper from `johndrop_bot.get_johndrop_credentials()`.
 """
 from __future__ import annotations
 
-import asyncio
 import logging
 import re
 from typing import List, Optional
@@ -118,11 +117,16 @@ async def _scrape_catalog(page) -> List[dict]:
                 if sku in seen_skus:
                     continue
                 seen_skus.add(sku)
+                jd_id_text = (await cells[0].inner_text() or "").strip()
+                jd_id = re.search(r"\d+", jd_id_text)
+                name_text = (await cells[4].inner_text() or "").strip()
                 items.append({
                     "sku": sku,
                     "stock": est,
                     "price": preco,
                     "source": "catalog",
+                    "johndrop_id": jd_id.group(0) if jd_id else None,
+                    "name": name_text[:160],
                 })
                 added_this_page += 1
             except Exception as e:
@@ -338,6 +342,11 @@ async def collect_supplier_items() -> dict:
             catalog = await _scrape_catalog(page)
             catalog_count = len(catalog)
             items.extend(catalog)
+            try:
+                import johndrop_products
+                await johndrop_products.store_catalog_items(catalog)
+            except Exception as e:
+                logger.debug("store johndrop ids failed: %s", e)
 
             alerts = await _scrape_alerts(page)
             alerts_count = len(alerts)

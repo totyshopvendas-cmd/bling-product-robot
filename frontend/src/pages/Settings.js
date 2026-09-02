@@ -10,6 +10,7 @@ export default function SettingsPage() {
   const [bling, setBling] = useState(null);
   const [jd, setJd] = useState({ configured: false, username: "" });
   const [creds, setCreds] = useState({ username: "", password: "" });
+  const [credCheck, setCredCheck] = useState(null);
   const [saving, setSaving] = useState(false);
 
   useEffect(() => {
@@ -39,6 +40,12 @@ export default function SettingsPage() {
   }, []);
 
   useEffect(() => { load(); }, [load]);
+
+  useEffect(() => {
+    endpoints.blingCredentialsCheck()
+      .then((r) => setCredCheck(r.data))
+      .catch(() => setCredCheck({ credentials_ok: false, error_type: "unreachable" }));
+  }, []);
 
   const connectBling = async () => {
     try {
@@ -202,6 +209,16 @@ export default function SettingsPage() {
           <dd className="truncate break-all">{process.env.REACT_APP_BACKEND_URL}/api/bling/callback</dd>
           <dt className="text-muted-foreground">Scope</dt>
           <dd>produtos / categorias</dd>
+          <dt className="text-muted-foreground">Credenciais do app</dt>
+          <dd data-testid="bling-credentials-check">
+            {!credCheck ? (
+              <span className="text-zinc-500">verificando…</span>
+            ) : credCheck.credentials_ok ? (
+              <span className="text-emerald-700 inline-flex items-center gap-1"><CheckCircle2 className="h-3.5 w-3.5" /> válidas</span>
+            ) : (
+              <span className="text-rose-600">inválidas ({credCheck.error_type}) — confira Client ID / Client Secret</span>
+            )}
+          </dd>
         </dl>
         <p className="text-xs text-muted-foreground mt-3">
           Cadastre exatamente este Redirect URI no painel Bling antes de conectar.

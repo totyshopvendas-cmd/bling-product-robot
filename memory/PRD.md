@@ -337,3 +337,44 @@ Automatizar cadastro de produtos do JohnDrop no Bling ERP + enriquecimento confo
 - **P2**: Progresso em tempo real via WebSocket para o Stock Sync e Category Auto-Sync.
 - **P2**: Refatoração de `server.py` (642 linhas) → dividir em `/app/backend/routes/`.
 
+
+## [2026-09-02] Fornecedor JONH + Multiloja automáticos no enriquecimento (P0) ✅
+Pedido do usuário: ao enriquecer (individual e em lote), gravar o **ID do produto na JohnDrop
+("Meus Produtos" → coluna Id)** na aba Fornecedor (JONH VARIEDADES) e vincular o produto às lojas
+**Loja Virtual, Amazon, Kwai e Shopee** com "ID do Fornecedor" = ID JohnDrop e **todas** as
+categorias da loja marcadas (confirmado pelo usuário: lista completa da loja).
+
+### Descobertas técnicas
+- Interface web do Bling é bloqueada por Cloudflare (403) para Playwright → tudo via API v3.
+- `POST/PUT /produtos/lojas`: `fornecedorLoja.id` = "ID do fornecedor na loja virtual" (inteiro livre →
+  ID JohnDrop); `categoriasProdutos[].id` aceita **ids de `/categorias/lojas`** (ids de categoria de
+  produto são silenciosamente descartados).
+- Lojas ativas via `GET /canais-venda` (`situacao==1`), tipos `BlingLojaVirtual`, `Amazon`, `Kwai`, `Shopee`.
+- `POST /produtos/fornecedores` já existia mas não gravava o código quando `johndrop_id` era desconhecido.
+
+### Backend
+- `johndrop_products.py` (novo): scraper de "Meus Produtos" (reusa `stock_sync_bot._scrape_catalog`, agora
+  com `johndrop_id` + `name`) → Mongo `johndrop_products` {sku, johndrop_id}; `resolve_johndrop_id()` faz
+  refresh automático se cache > 6h. Sync de estoque também alimenta o cache.
+- `bling_multistore.py` (novo): `ensure_supplier()` (cria/atualiza codigo), `ensure_store_links()`
+  (cria/atualiza vínculo por loja, preserva preço existente), `apply()` — idempotente (2ª execução = "ok").
+- `bling_enrichment.apply_supplier_and_stores()` chamado ao final de `enrich_product_by_sku` (inclusive no
+  caminho parcial quando a IA falha). Resultado inclui `johndrop_id`, `supplier`, `stores`.
+- `bulk_enrichment`: `mode="supplier_stores"` (sem IA) e `collect_all_ids()`; job faz refresh dos IDs se stale.
+- Endpoints: `POST /api/bling/enrich-bulk {mode, all_products}`, `GET/POST /api/johndrop/products/{status,refresh,lookup}`,
+  `POST /api/bling/multistore/apply`, `GET /api/bling/multistore/status/{id}`.
+
+### Frontend (`/bling-lote`)
+- Card "IDs JohnDrop" (total, última atualização, botão Atualizar IDs).
+- Botões "Fornecedor + Multiloja (selecionados)" e "… em todos" (modal com limite).
+- Job card mostra modo e últimas mensagens por SKU.
+
+### Testes
+- `test_reports/iteration_8.json`: 11/11 backend + UI OK. Idempotência confirmada em KA-192-5G (ID 139252).
+- Produtos já processados: KA-192-5G, AL-B1323, EL-2727. Cache com 999 SKUs JohnDrop.
+
+### Backlog
+- P1 Variações Mini Fan URSO (20220A, 7 cores, 200 un) e AL-T12 (remover "Esgotado").
+- P1 Re-enriquecimento LLM de 16 SKUs (aguarda saldo da Universal Key).
+- P2 Mapeamento multiloja de categorias (somente via API; Playwright no Bling está bloqueado por Cloudflare).
+- Rodar "Fornecedor + Multiloja em todos" para preencher produtos antigos (aguarda ok do usuário).

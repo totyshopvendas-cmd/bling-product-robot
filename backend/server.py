@@ -27,6 +27,7 @@ import johndrop_bot
 from llm_cleaner import llm_clean_title
 import bling_enrichment
 import bulk_enrichment
+import johndrop_products
 from social_service import router as social_router
 from social_ad_service import router as social_ad_router
 from social_scheduler import router as social_scheduler_router, start_scheduler
@@ -212,6 +213,11 @@ async def bling_callback(
 @api.get("/bling/status")
 async def bling_status() -> dict:
     return await bling_service.status()
+
+
+@api.get("/bling/credentials-check")
+async def bling_credentials_check() -> dict:
+    return await bling_service.check_client_credentials()
 
 
 @api.post("/bling/disconnect")
@@ -736,20 +742,28 @@ async def category_mapping_add_known_loja(req: KnownLojaRequest) -> dict:
 class BulkEnrichRequest(BaseModel):
     product_ids: Optional[list[int]] = None
     enrich_all_not_enriched: bool = False
+    all_products: bool = False
+    mode: str = "full"  # full | supplier_stores
     max_items: int = 500
 
 
 @api.post("/bling/enrich-bulk")
 async def bling_enrich_bulk(payload: BulkEnrichRequest) -> dict:
-    """Start a background bulk enrichment job.
+    """Start a background bulk job.
 
-    Either pass `product_ids` directly OR set `enrich_all_not_enriched=true` to
-    scan the Bling catalog and queue every non-enriched product (up to `max_items`).
+    mode="full": enriquecimento completo (IA + fornecedor + multiloja).
+    mode="supplier_stores": só fornecedor JONH + multiloja (sem IA) — ideal para
+    preencher produtos antigos. `all_products=true` varre todo o catálogo ativo.
     """
+    if payload.mode not in ("full", "supplier_stores"):
+        raise HTTPException(400, "mode inválido")
     ids = payload.product_ids or []
+    scanned: list[int] = []
     if payload.enrich_all_not_enriched:
         scanned = await bulk_enrichment.collect_not_enriched_ids(max_items=payload.max_items)
-        # Merge with explicit IDs (de-dup, preserve order)
+    elif payload.all_products:
+        scanned = await bulk_enrichment.collect_all_ids(max_items=payload.max_items)
+    if scanned:
         seen = set()
         merged: list[int] = []
         for i in list(ids) + scanned:
@@ -759,10 +773,78 @@ async def bling_enrich_bulk(payload: BulkEnrichRequest) -> dict:
         ids = merged
     if not ids:
         raise HTTPException(400, "Nenhum produto selecionado")
-    result = await bulk_enrichment.start(ids)
+    result = await bulk_enrichment.start(ids, mode=payload.mode)
     if not result.get("ok"):
         raise HTTPException(409, result.get("reason", "falha"))
     return result
+
+
+# ---------- JohnDrop "Meus Produtos" IDs + Multiloja ----------
+@api.get("/johndrop/products/status")
+async def johndrop_products_status() -> dict:
+    return await johndrop_products.status()
+
+
+@api.post("/johndrop/products/refresh")
+async def johndrop_products_refresh() -> dict:
+    """Varre 'Meus Produtos' na JohnDrop em background e atualiza o cache SKU → Id."""
+    import asyncio as _aio
+    st = await johndrop_products.status()
+    if st.get("running"):
+        return {"ok": True, "started": False, **st}
+    _aio.create_task(johndrop_products.refresh())
+    return {"ok": True, "started": True, **st}
+
+
+@api.get("/johndrop/products/lookup")
+async def johndrop_products_lookup(sku: str = Query(...)) -> dict:
+    return {"sku": sku, "johndrop_id": await johndrop_products.get_johndrop_id(sku)}
+
+
+class MultistoreApplyRequest(BaseModel):
+    product_id: int
+    johndrop_id: Optional[str] = None
+
+
+@api.post("/bling/multistore/apply")
+async def bling_multistore_apply(payload: MultistoreApplyRequest) -> dict:
+    """Aplica fornecedor JONH + multiloja em um único produto (sem IA)."""
+    full = await bling_enrichment._fetch_bling_product_full(payload.product_id)
+    if not full:
+        raise HTTPException(404, "Produto não encontrado no Bling")
+    sku = (full.get("codigo") or "").strip()
+    if not sku:
+        raise HTTPException(400, "Produto sem SKU")
+    return await bling_enrichment.apply_supplier_and_stores(
+        payload.product_id, sku, full, payload.johndrop_id, None,
+    )
+
+
+@api.get("/bling/multistore/status/{product_id}")
+async def bling_multistore_status(product_id: int) -> dict:
+    """Estado atual no Bling: fornecedor JONH e vínculos nas lojas alvo."""
+    import bling_multistore
+    supplier_id = await bling_multistore.get_supplier_id()
+    r = await bling_service.bling_request("GET", "/produtos/fornecedores", params={"idProduto": product_id, "limite": 100})
+    links = (r.json() or {}).get("data") or [] if r.status_code < 400 else []
+    sup = next((l for l in links if (l.get("fornecedor") or {}).get("id") == supplier_id), None)
+    r = await bling_service.bling_request("GET", "/produtos/lojas", params={"idProduto": product_id, "limite": 100})
+    store_links = (r.json() or {}).get("data") or [] if r.status_code < 400 else []
+    stores = await bling_multistore.get_target_stores()
+    by_store = {(l.get("loja") or {}).get("id"): l for l in store_links}
+    return {
+        "product_id": product_id,
+        "supplier": {"linked": bool(sup), "codigo": (sup or {}).get("codigo")} if supplier_id else None,
+        "stores": [
+            {
+                "name": s["name"], "loja_id": s["id"],
+                "linked": s["id"] in by_store,
+                "fornecedor_loja_id": ((by_store.get(s["id"]) or {}).get("fornecedorLoja") or {}).get("id"),
+                "categorias": len((by_store.get(s["id"]) or {}).get("categoriasProdutos") or []),
+            }
+            for s in stores
+        ],
+    }
 
 
 @api.get("/bling/bulk-job")

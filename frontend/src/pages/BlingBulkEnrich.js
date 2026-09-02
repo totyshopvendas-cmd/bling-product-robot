@@ -3,7 +3,7 @@ import { api } from "@/lib/api";
 import { logger } from "@/lib/logger";
 import {
   Layers, RefreshCw, Sparkles, Square, Search, CheckCircle2,
-  AlertTriangle, Loader2, ChevronLeft, ChevronRight,
+  AlertTriangle, Loader2, ChevronLeft, ChevronRight, Store,
 } from "lucide-react";
 import { toast } from "sonner";
 
@@ -30,7 +30,40 @@ export default function BlingBulkEnrichPage() {
   const [enrichAllOpen, setEnrichAllOpen] = useState(false);
   const [maxItems, setMaxItems] = useState(200);
   const [loadError, setLoadError] = useState(null);
+  const [jdStatus, setJdStatus] = useState(null);
+  const [multiAllOpen, setMultiAllOpen] = useState(false);
+  const [multiMax, setMultiMax] = useState(500);
   const pollRef = useRef(null);
+
+  const fetchJdStatus = useCallback(async () => {
+    try {
+      const { data } = await api.get("/johndrop/products/status");
+      setJdStatus(data);
+    } catch (err) {
+      logger.error("johndrop ids status:", err);
+    }
+  }, []);
+
+  const refreshJdIds = async () => {
+    try {
+      const { data } = await api.post("/johndrop/products/refresh");
+      toast.message(data.started ? "Lendo 'Meus Produtos' na JohnDrop… (1-2 min)" : "Atualização já em andamento");
+      setJdStatus(data);
+    } catch (err) {
+      toast.error(err?.response?.data?.detail || err.message);
+    }
+  };
+
+  const startMultistore = async (payload) => {
+    try {
+      const { data } = await api.post("/bling/enrich-bulk", { ...payload, mode: "supplier_stores" });
+      toast.success(`Fornecedor + Multiloja: ${data.total} produtos na fila`);
+      setMultiAllOpen(false);
+      fetchJob();
+    } catch (err) {
+      toast.error(err?.response?.data?.detail || err.message);
+    }
+  };
 
   const loadProducts = useCallback(async () => {
     setLoading(true);
@@ -86,9 +119,10 @@ export default function BlingBulkEnrichPage() {
 
   useEffect(() => {
     fetchJob();
-    pollRef.current = setInterval(fetchJob, JOB_POLL_MS);
+    fetchJdStatus();
+    pollRef.current = setInterval(() => { fetchJob(); fetchJdStatus(); }, JOB_POLL_MS);
     return () => clearInterval(pollRef.current);
-  }, [fetchJob]);
+  }, [fetchJob, fetchJdStatus]);
 
   const refreshJob = fetchJob;
 
@@ -165,6 +199,8 @@ export default function BlingBulkEnrichPage() {
           (selecione apenas os que precisam ser revisados). Os demais filtros varrem todo o catálogo
           Bling. Re-enriquecer revê <strong>todo o cadastro</strong>: descrição, bullets, marca,
           categoria, fornecedor, variações com códigos (SKU + sigla) e distribuição de estoque.
+          Ao final de cada produto, grava o <strong>ID JohnDrop</strong> no fornecedor JONH VARIEDADES e
+          configura as lojas (Loja Virtual, Amazon, Kwai, Shopee).
         </p>
       </div>
 
@@ -184,7 +220,7 @@ export default function BlingBulkEnrichPage() {
                 <AlertTriangle className="h-4 w-4 text-amber-600" />
               )}
               <span className="label-overline">
-                Job {job.state}{" "}— {job.completed}/{job.total} ({pct}%)
+                {job.mode === "supplier_stores" ? "Fornecedor + Multiloja" : "Enriquecimento"} · {job.state}{" "}— {job.completed}/{job.total} ({pct}%)
               </span>
             </div>
             {running && (
@@ -211,8 +247,52 @@ export default function BlingBulkEnrichPage() {
               <span className="text-[#EE7B22] font-mono">→ {job.current_sku}</span>
             )}
           </div>
+          {job.items?.length > 0 && (
+            <ul data-testid="bulk-job-items" className="mt-3 border-t border-border pt-2 space-y-1 max-h-40 overflow-y-auto">
+              {job.items.slice(-8).reverse().map((it) => (
+                <li key={`${it.product_id}-${it.status}`} className="text-xs flex gap-2">
+                  <span className={it.status === "success" ? "text-emerald-700" : "text-rose-700"}>●</span>
+                  <span className="font-mono">{it.sku}</span>
+                  <span className="text-zinc-600 truncate" title={it.message}>{it.message}</span>
+                </li>
+              ))}
+            </ul>
+          )}
         </div>
       )}
+
+      {/* JohnDrop IDs cache */}
+      <div
+        data-testid="johndrop-ids-card"
+        className="border border-border bg-white p-4 flex flex-wrap items-center justify-between gap-3"
+      >
+        <div className="text-sm">
+          <div className="label-overline mb-1">IDs JohnDrop · "Meus Produtos"</div>
+          <span data-testid="johndrop-ids-total" className="font-semibold">{jdStatus?.total ?? "—"}</span>{" "}
+          <span className="text-zinc-600">SKUs com ID</span>
+          {jdStatus?.last_refresh_at && (
+            <span className="text-xs text-muted-foreground ml-2">
+              · atualizado {new Date(jdStatus.last_refresh_at).toLocaleString("pt-BR")}
+            </span>
+          )}
+          {jdStatus?.last_error && (
+            <span data-testid="johndrop-ids-error" className="text-xs text-rose-700 ml-2">· erro: {jdStatus.last_error}</span>
+          )}
+          <p className="text-xs text-muted-foreground mt-1">
+            Esse ID vai para a aba <strong>Fornecedor</strong> (JONH VARIEDADES) e para o campo{" "}
+            <strong>ID do Fornecedor</strong> em Loja Virtual, Amazon, Kwai e Shopee, com todas as categorias marcadas.
+          </p>
+        </div>
+        <button
+          data-testid="refresh-johndrop-ids"
+          onClick={refreshJdIds}
+          disabled={jdStatus?.running}
+          className="text-xs inline-flex items-center gap-1.5 border border-border px-3 py-2 hover:bg-zinc-50 disabled:opacity-40"
+        >
+          {jdStatus?.running ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <RefreshCw className="h-3.5 w-3.5" />}
+          {jdStatus?.running ? "Lendo JohnDrop…" : "Atualizar IDs"}
+        </button>
+      </div>
 
       {/* Filters */}
       <div className="border border-border bg-white p-4 flex flex-wrap items-end gap-3">
@@ -288,6 +368,26 @@ export default function BlingBulkEnrichPage() {
         >
           <Layers className="h-4 w-4" />
           Enriquecer todos não enriquecidos
+        </button>
+
+        <button
+          data-testid="multistore-selected"
+          onClick={() => startMultistore({ product_ids: Array.from(selected) })}
+          disabled={running || selected.size === 0}
+          className="border border-emerald-600 text-emerald-700 text-sm font-medium px-4 py-2 rounded-sm hover:bg-emerald-50 disabled:opacity-40 inline-flex items-center gap-2"
+        >
+          <Store className="h-4 w-4" />
+          Fornecedor + Multiloja ({selected.size})
+        </button>
+
+        <button
+          data-testid="multistore-all-open"
+          onClick={() => setMultiAllOpen(true)}
+          disabled={running}
+          className="border border-emerald-600 text-emerald-700 text-sm font-medium px-4 py-2 rounded-sm hover:bg-emerald-50 disabled:opacity-40 inline-flex items-center gap-2"
+        >
+          <Store className="h-4 w-4" />
+          Fornecedor + Multiloja em todos
         </button>
 
         <span className="text-xs text-muted-foreground">
@@ -397,6 +497,48 @@ export default function BlingBulkEnrichPage() {
           </div>
         )}
       </div>
+
+      {/* Modal: fornecedor + multiloja em todos */}
+      {multiAllOpen && (
+        <div className="fixed inset-0 bg-black/40 flex items-center justify-center z-50 p-4">
+          <div data-testid="multistore-all-modal" className="bg-white border border-border rounded-sm max-w-md w-full p-6 space-y-4">
+            <h2 className="font-display text-xl font-bold">Fornecedor + Multiloja em TODOS</h2>
+            <p className="text-sm text-zinc-600">
+              Sem uso de IA. Para cada produto ativo do Bling: vincula o fornecedor JONH VARIEDADES
+              com o ID da JohnDrop e configura Loja Virtual, Amazon, Kwai e Shopee (ID do fornecedor
+              + todas as categorias). Produtos já corretos são apenas conferidos.
+            </p>
+            <div className="flex flex-col gap-1">
+              <span className="label-overline">Limite máximo de produtos</span>
+              <input
+                data-testid="multistore-max-items"
+                type="number"
+                min={1}
+                max={5000}
+                value={multiMax}
+                onChange={(e) => setMultiMax(Number(e.target.value) || 500)}
+                className="text-sm border border-border rounded-sm px-3 py-2 focus:outline-none focus:ring-2 focus:ring-[#EE7B22]"
+              />
+            </div>
+            <div className="flex gap-2 justify-end">
+              <button
+                data-testid="multistore-all-cancel"
+                onClick={() => setMultiAllOpen(false)}
+                className="text-sm px-4 py-2 border border-border hover:bg-zinc-50"
+              >
+                Cancelar
+              </button>
+              <button
+                data-testid="confirm-multistore-all"
+                onClick={() => startMultistore({ all_products: true, max_items: multiMax })}
+                className="text-sm px-4 py-2 bg-emerald-600 text-white hover:bg-emerald-700"
+              >
+                Iniciar
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
 
       {/* Modal: enrich all */}
       {enrichAllOpen && (
