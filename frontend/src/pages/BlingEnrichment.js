@@ -54,6 +54,13 @@ export default function BlingEnrichmentPage() {
 
   const clearForm = () => setManual({ sku: "", title: "", description: "" });
 
+  const summarizeApply = (data) => {
+    const stores = data?.stores && Object.keys(data.stores).length > 0
+      ? Object.entries(data.stores).map(([name, status]) => `${name}=${status}`).join(" • ")
+      : "sem lojas";
+    return `fornecedor=${data?.supplier || "—"} • ${stores}`;
+  };
+
   const runManual = async () => {
     if (!manual.sku || !manual.title) {
       toast.error("Informe SKU e Título");
@@ -67,10 +74,10 @@ export default function BlingEnrichmentPage() {
         raw_description: manual.description,
       });
       if (data.ok) {
-        toast.success("Enriquecido com sucesso");
+        toast.success(`Concluído: ${summarizeApply(data)}`);
         clearForm();
       } else {
-        toast.error("Falhou: " + (data.reason || "desconhecido"));
+        toast.error(`Falhou: ${data.reason || "desconhecido"} • ${summarizeApply(data)}`);
       }
       load();
     } catch (err) {
@@ -89,6 +96,8 @@ export default function BlingEnrichmentPage() {
           Após cada cadastro no JohnDrop, o produto aparece automaticamente no Bling. O sistema então
           gera <strong>descrição curta</strong>, <strong>8 bullets técnicos</strong> e seleciona a{" "}
           <strong>categoria</strong> ideal usando IA — sempre removendo marcas e EANs, e respeitando as regras de formatação.
+          Depois completa <strong>variações</strong>, <strong>fornecedor JONH VARIEDADES</strong> e
+          <strong> multiloja</strong> com o ID vindo de <strong>Meus Produtos</strong> da JohnDrop.
         </p>
       </div>
 
@@ -229,6 +238,23 @@ export default function BlingEnrichmentPage() {
                         <div>
                           <span className="label-overline">Categoria ID:</span>{" "}
                           <span className="font-mono">{l.category_id || "—"}</span>
+                        </div>
+                      </div>
+                      <div>
+                        <div className="label-overline mb-1">Fornecedor + Multiloja</div>
+                        <div className="bg-zinc-50 border border-border p-3 rounded-sm space-y-1">
+                          <div>
+                            <strong>ID JohnDrop:</strong> <span className="font-mono">{l.johndrop_id || "—"}</span>
+                          </div>
+                          <div>
+                            <strong>Fornecedor:</strong> {l.supplier || "—"}
+                          </div>
+                          <div>
+                            <strong>Lojas:</strong>{" "}
+                            {l.stores && Object.keys(l.stores).length > 0
+                              ? Object.entries(l.stores).map(([name, status]) => `${name}=${status}`).join(" • ")
+                              : "—"}
+                          </div>
                         </div>
                       </div>
                     </div>

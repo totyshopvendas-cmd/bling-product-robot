@@ -416,3 +416,51 @@ categorias da loja marcadas (confirmado pelo usuário: lista completa da loja).
   - `pytest /app/backend/tests/test_stock_sync.py -q` → **9 passed**.
   - Fix aplicado ao SKU `AL-T12` em produção Bling: **Preto=200** e
     **Rosa/Verde/Ciano/Azul/Branco=0**.
+
+### [2026-09-06] Revisão do fluxo manual, lote antigo→novo e feedback do Sync Estoque
+- **Problema reportado pelo usuário**:
+  1. enriquecimento manual parecia não completar todas as tarefas do projeto;
+  2. o botão **Iniciar** do modal de lote parecia não funcionar;
+  3. o lote precisava priorizar os produtos **mais antigos primeiro**;
+  4. o Sync de Estoque não mostrava claramente o que estava fazendo.
+
+#### Backend
+- `bling_enrichment.py`
+  - novo `_core_patch_already_applied()` evita PATCH redundante quando o produto já está com os campos centrais corretos;
+  - fallback resiliente: mesmo se o PATCH do Bling voltar 502/503/504, o código revalida o estado real do produto antes de marcar erro;
+  - reexecução manual agora continua completando **variações + fornecedor + multiloja** mesmo em produtos já enriquecidos anteriormente;
+  - logs de sucesso passaram a registrar também `supplier` e `stores`.
+- `bulk_enrichment.py`
+  - conceito de produto "pendente" passou a considerar o projeto completo: **conteúdo + ID JohnDrop + fornecedor + multiloja**;
+  - listagem principal agora trabalha com **pais/simples** e ordena **do mais antigo para o mais novo** via ordenação por `id` crescente;
+  - `pending_reason` expõe a causa pendente (ex.: `id_johndrop, fornecedor_multiloja`);
+  - o botão de lote deixou de fazer a varredura síncrona no request HTTP: agora inicia um **job em background** com `phase=collecting`, retornando imediatamente ao frontend;
+  - `_fetch_full()` e a varredura do catálogo ficaram tolerantes a falhas temporárias do Bling.
+- `bling_multistore.py`
+  - novo `get_product_status()` centraliza o status real de fornecedor/lojas;
+  - novo `is_status_complete()` para avaliar se as 4 lojas-alvo estão realmente completas.
+- `stock_sync.py` + `server.py`
+  - `stock-sync/status` agora marca runs antigos presos como `interrupted`;
+  - persistência de progresso real no Mongo: `processed` e `current_sku`.
+- `stock_sync_bot.py`
+  - usa `_ensure_chromium_installed()` e `executable_path` explícito para reduzir falhas do Playwright no Sync de Estoque.
+
+#### Frontend
+- `/bling-lote`
+  - texto da tela e botão principal deixam explícito: **pendentes antigos → novos**;
+  - tabela passou a mostrar coluna **Pendência**;
+  - card do job mostra fase `coletando` e observação do passo atual;
+  - clique em **Iniciar** agora fecha o modal e o job aparece imediatamente em background.
+- `/bling`
+  - histórico expandido mostra também **ID JohnDrop**, **Fornecedor** e status por **Loja**.
+- `/estoque-sync`
+  - banner e rodapé mostram progresso real, SKU atual e totais alterados;
+  - distribuição de variações aparece mais legível na tabela.
+
+#### Validação agent-tested
+- `pytest /app/backend/tests/test_multistore_johndrop.py /app/backend/tests/test_stock_sync.py -q` → **20 passed**.
+- Reexecução manual validada por API:
+  - `J-91PRO` → `ok:true`, `johndrop_id=178163`, fornecedor + 4 lojas completas.
+  - `AL-T12` → `ok:true`, `johndrop_id=139314`, fornecedor + 4 lojas completas.
+- `GET /api/bling/multistore/status/{id}` validou Amazon/Shopee/Kwai/Loja Virtual com `fornecedor_loja_id` correto e categorias > 0 para ambos os SKUs.
+- Frontend retestado com agente UI: botão **Iniciar** do modal de lote **funcionando**, fechando modal e iniciando o job com `phase=collecting`.

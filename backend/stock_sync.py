@@ -335,6 +335,8 @@ async def run_sync(items: List[dict], run_id: Optional[str] = None) -> dict:
         "started_at": started,
         "status": "running",
         "total": len(by_sku),
+        "processed": 0,
+        "current_sku": None,
     })
 
     reports: List[dict] = []
@@ -361,6 +363,10 @@ async def run_sync(items: List[dict], run_id: Optional[str] = None) -> dict:
             f"SyncEstoque {sku}: stock={rep.get('stock_applied')} "
             f"price={rep.get('price_applied')} err={rep.get('error')}",
         )
+        await db.stock_sync_runs.update_one(
+            {"run_id": run_id},
+            {"$set": {"processed": len(reports), "current_sku": sku}},
+        )
 
     finished = datetime.now(timezone.utc).isoformat()
     summary = {
@@ -386,6 +392,8 @@ async def run_sync(items: List[dict], run_id: Optional[str] = None) -> dict:
             "errors": errors,
             "stock_updates": stock_updates,
             "price_updates": price_updates,
+            "processed": len(reports),
+            "current_sku": None,
             "reports": reports,
         }},
     )

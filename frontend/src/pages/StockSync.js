@@ -57,6 +57,7 @@ export default function StockSyncPage() {
   const lastRun = status?.last_run;
   const liveSummary = status?.in_memory_summary;
   const report = lastRun?.reports || liveSummary?.reports || [];
+  const liveProgress = status?.running ? (lastRun || {}) : (lastRun || {});
 
   const counts = {
     updated: report.filter((r) => r.stock_applied || r.price_applied).length,
@@ -86,7 +87,8 @@ export default function StockSyncPage() {
             <strong>Alertas</strong> do sino e atualiza estoque e preço no Bling.
             Variações são distribuídas conforme a descrição (cores esgotadas ficam
             em 0; com número específico recebem aquele valor; o restante é dividido
-            igualmente).
+            igualmente). Agora a tela mostra o <strong>progresso real</strong>, o SKU atual e o
+            resumo do que foi alterado.
           </p>
         </div>
         <button
@@ -154,7 +156,21 @@ export default function StockSyncPage() {
             Sincronização em andamento desde{" "}
             <strong>{(status?.started_at || "").slice(11, 19)}</strong> — pode demorar
             até 10-15 min para varrer todo o catálogo.
+            {liveProgress?.processed ? (
+              <>
+                {" "}Processados: <strong>{liveProgress.processed}</strong>
+                {liveProgress?.total ? <> / <strong>{liveProgress.total}</strong></> : null}
+                {liveProgress?.current_sku ? <> · atual: <strong>{liveProgress.current_sku}</strong></> : null}
+              </>
+            ) : null}
           </span>
+        </div>
+      )}
+
+      {lastRun?.status === "interrupted" && (
+        <div className="border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-900" data-testid="sync-interrupted-banner">
+          A última sincronização ficou marcada como <strong>interrompida</strong>. Isso normalmente
+          acontece quando um processo antigo caiu no meio do caminho. Pode rodar novamente com segurança.
         </div>
       )}
 
@@ -270,13 +286,12 @@ export default function StockSyncPage() {
                             <span className="text-xs text-zinc-500">sem mudança</span>
                           )}
                           {r.distribution && Object.keys(r.distribution).length > 0 && (
-                            <span
-                              className="text-xs text-zinc-500"
-                              title={Object.entries(r.distribution)
-                                .map(([k, v]) => `${k}: ${v}`)
+                            <span className="text-xs text-zinc-500">
+                              {Object.entries(r.distribution)
+                                .slice(0, 4)
+                                .map(([k, v]) => `${k}:${v}`)
                                 .join(" • ")}
-                            >
-                              ({Object.keys(r.distribution).length} variações)
+                              {Object.keys(r.distribution).length > 4 ? " …" : ""}
                             </span>
                           )}
                         </span>
@@ -297,7 +312,9 @@ export default function StockSyncPage() {
           <strong>{lastRun.finished_at.slice(0, 19).replace("T", " ")}</strong>
           {" • "}
           Catálogo: {lastRun.catalog_count ?? liveSummary?.catalog_count ?? "—"} •
-          Alertas: {lastRun.alerts_count ?? liveSummary?.alerts_count ?? "—"}
+          Alertas: {lastRun.alerts_count ?? liveSummary?.alerts_count ?? "—"} •
+          Estoque alterado: {lastRun.stock_updates ?? "—"} •
+          Preço alterado: {lastRun.price_updates ?? "—"}
         </div>
       )}
     </div>

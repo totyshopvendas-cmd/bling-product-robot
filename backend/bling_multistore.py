@@ -181,6 +181,59 @@ async def ensure_store_links(product_id: int, sku: str, preco: float,
     return results
 
 
+async def get_product_status(product_id: int) -> dict:
+    """Estado atual do produto no Bling para fornecedor + multiloja."""
+    supplier_id = await get_supplier_id()
+    r = await bling_service.bling_request(
+        "GET", "/produtos/fornecedores", params={"idProduto": product_id, "limite": 100},
+    )
+    links = (r.json() or {}).get("data") or [] if r.status_code < 400 else []
+    sup = next((l for l in links if (l.get("fornecedor") or {}).get("id") == supplier_id), None)
+
+    r = await bling_service.bling_request(
+        "GET", "/produtos/lojas", params={"idProduto": product_id, "limite": 100},
+    )
+    store_links = (r.json() or {}).get("data") or [] if r.status_code < 400 else []
+    stores = await get_target_stores()
+    by_store = {(l.get("loja") or {}).get("id"): l for l in store_links}
+    return {
+        "product_id": product_id,
+        "supplier": {"linked": bool(sup), "codigo": (sup or {}).get("codigo")} if supplier_id else None,
+        "stores": [
+            {
+                "name": s["name"],
+                "loja_id": s["id"],
+                "linked": s["id"] in by_store,
+                "fornecedor_loja_id": ((by_store.get(s["id"]) or {}).get("fornecedorLoja") or {}).get("id"),
+                "categorias": len((by_store.get(s["id"]) or {}).get("categoriasProdutos") or []),
+            }
+            for s in stores
+        ],
+    }
+
+
+def is_status_complete(status: dict, johndrop_id: Optional[str] = None) -> bool:
+    """Produto está completo quando fornecedor + 4 lojas alvo estão corretos."""
+    supplier = status.get("supplier") or {}
+    if not supplier.get("linked"):
+        return False
+    jd_int = int(johndrop_id) if johndrop_id and str(johndrop_id).isdigit() else None
+    stores = status.get("stores") or []
+    if not stores:
+        return False
+    for store in stores:
+        if not store.get("linked"):
+            return False
+        if int(store.get("categorias") or 0) <= 0:
+            return False
+        fornecedor_loja_id = store.get("fornecedor_loja_id")
+        if jd_int is not None and fornecedor_loja_id != jd_int:
+            return False
+        if jd_int is None and not fornecedor_loja_id:
+            return False
+    return True
+
+
 async def apply(product_id: int, sku: str, product: dict, johndrop_id: Optional[str],
                 cost: Optional[float] = None) -> dict:
     """Executa fornecedor + multiloja para um produto. Nunca levanta exceção."""

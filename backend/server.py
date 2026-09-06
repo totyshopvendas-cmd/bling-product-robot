@@ -505,6 +505,8 @@ async def stock_sync_run() -> dict:
 @api.get("/stock-sync/status")
 async def stock_sync_status() -> dict:
     last = await stock_sync.get_last_run()
+    if last and last.get("status") == "running" and not _STOCK_SYNC_STATE["running"]:
+        last = {**last, "status": "interrupted"}
     return {
         "running": _STOCK_SYNC_STATE["running"],
         "started_at": _STOCK_SYNC_STATE["started_at"],
@@ -758,19 +760,16 @@ async def bling_enrich_bulk(payload: BulkEnrichRequest) -> dict:
     if payload.mode not in ("full", "supplier_stores"):
         raise HTTPException(400, "mode inválido")
     ids = payload.product_ids or []
-    scanned: list[int] = []
     if payload.enrich_all_not_enriched:
-        scanned = await bulk_enrichment.collect_not_enriched_ids(max_items=payload.max_items)
-    elif payload.all_products:
-        scanned = await bulk_enrichment.collect_all_ids(max_items=payload.max_items)
-    if scanned:
-        seen = set()
-        merged: list[int] = []
-        for i in list(ids) + scanned:
-            if i not in seen:
-                merged.append(i)
-                seen.add(i)
-        ids = merged
+        result = await bulk_enrichment.start_query("not_enriched", payload.max_items, mode=payload.mode)
+        if not result.get("ok"):
+            raise HTTPException(409, result.get("reason", "falha"))
+        return result
+    if payload.all_products:
+        result = await bulk_enrichment.start_query("all_products", payload.max_items, mode=payload.mode)
+        if not result.get("ok"):
+            raise HTTPException(409, result.get("reason", "falha"))
+        return result
     if not ids:
         raise HTTPException(400, "Nenhum produto selecionado")
     result = await bulk_enrichment.start(ids, mode=payload.mode)
@@ -824,27 +823,7 @@ async def bling_multistore_apply(payload: MultistoreApplyRequest) -> dict:
 async def bling_multistore_status(product_id: int) -> dict:
     """Estado atual no Bling: fornecedor JONH e vínculos nas lojas alvo."""
     import bling_multistore
-    supplier_id = await bling_multistore.get_supplier_id()
-    r = await bling_service.bling_request("GET", "/produtos/fornecedores", params={"idProduto": product_id, "limite": 100})
-    links = (r.json() or {}).get("data") or [] if r.status_code < 400 else []
-    sup = next((l for l in links if (l.get("fornecedor") or {}).get("id") == supplier_id), None)
-    r = await bling_service.bling_request("GET", "/produtos/lojas", params={"idProduto": product_id, "limite": 100})
-    store_links = (r.json() or {}).get("data") or [] if r.status_code < 400 else []
-    stores = await bling_multistore.get_target_stores()
-    by_store = {(l.get("loja") or {}).get("id"): l for l in store_links}
-    return {
-        "product_id": product_id,
-        "supplier": {"linked": bool(sup), "codigo": (sup or {}).get("codigo")} if supplier_id else None,
-        "stores": [
-            {
-                "name": s["name"], "loja_id": s["id"],
-                "linked": s["id"] in by_store,
-                "fornecedor_loja_id": ((by_store.get(s["id"]) or {}).get("fornecedorLoja") or {}).get("id"),
-                "categorias": len((by_store.get(s["id"]) or {}).get("categoriasProdutos") or []),
-            }
-            for s in stores
-        ],
-    }
+    return await bling_multistore.get_product_status(product_id)
 
 
 @api.get("/bling/bulk-job")

@@ -166,7 +166,7 @@ export default function BlingBulkEnrichPage() {
         enrich_all_not_enriched: true,
         max_items: maxItems,
       });
-      toast.success(`Varredura concluída: ${data.total} produtos na fila`);
+      toast.success("Varredura iniciada — estou buscando os pendentes mais antigos em segundo plano");
       setEnrichAllOpen(false);
       refreshJob();
     } catch (err) {
@@ -197,7 +197,7 @@ export default function BlingBulkEnrichPage() {
         <p className="text-sm text-muted-foreground mt-1 max-w-3xl">
           Aba <strong>Últimos 50</strong> mostra os SKUs mais recentes cadastrados pelo robô da JohnDrop
           (selecione apenas os que precisam ser revisados). Os demais filtros varrem todo o catálogo
-          Bling. Re-enriquecer revê <strong>todo o cadastro</strong>: descrição, bullets, marca,
+          Bling <strong>do mais antigo para o mais novo</strong>. Re-enriquecer revê <strong>todo o cadastro</strong>: descrição, bullets, marca,
           categoria, fornecedor, variações com códigos (SKU + sigla) e distribuição de estoque.
           Ao final de cada produto, grava o <strong>ID JohnDrop</strong> no fornecedor JONH VARIEDADES e
           configura as lojas (Loja Virtual, Amazon, Kwai, Shopee).
@@ -220,7 +220,7 @@ export default function BlingBulkEnrichPage() {
                 <AlertTriangle className="h-4 w-4 text-amber-600" />
               )}
               <span className="label-overline">
-                {job.mode === "supplier_stores" ? "Fornecedor + Multiloja" : "Enriquecimento"} · {job.state}{" "}— {job.completed}/{job.total} ({pct}%)
+                {job.mode === "supplier_stores" ? "Fornecedor + Multiloja" : "Enriquecimento"} · {job.phase === "collecting" ? "coletando" : job.state}{" "}— {job.completed}/{job.total} ({pct}%)
               </span>
             </div>
             {running && (
@@ -243,6 +243,7 @@ export default function BlingBulkEnrichPage() {
             <span><strong className="text-emerald-700">{job.success}</strong> sucesso</span>
             <span><strong className="text-rose-700">{job.errors}</strong> erros</span>
             <span><strong className="text-zinc-500">{job.skipped}</strong> pulados</span>
+            {job.note && <span className="text-zinc-500">{job.note}</span>}
             {running && job.current_sku && (
               <span className="text-[#EE7B22] font-mono">→ {job.current_sku}</span>
             )}
@@ -372,7 +373,7 @@ export default function BlingBulkEnrichPage() {
           className="bg-zinc-900 text-white text-sm font-medium px-4 py-2 rounded-sm hover:bg-zinc-700 disabled:opacity-40 inline-flex items-center gap-2"
         >
           <Layers className="h-4 w-4" />
-          Enriquecer todos não enriquecidos
+          Revisar todos pendentes (antigos → novos)
         </button>
 
         <button
@@ -430,15 +431,16 @@ export default function BlingBulkEnrichPage() {
                 <th className="px-3 py-2 text-left">Nome</th>
                 <th className="px-3 py-2 text-left">Marca</th>
                 <th className="px-3 py-2 text-left">Status</th>
+                <th className="px-3 py-2 text-left">Pendência</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-border" data-testid="bulk-products-table">
               {loading ? (
-                <tr><td colSpan={5} className="px-3 py-8 text-center text-muted-foreground">
+                <tr><td colSpan={6} className="px-3 py-8 text-center text-muted-foreground">
                   <Loader2 className="h-4 w-4 animate-spin inline mr-2" /> Carregando…
                 </td></tr>
               ) : items.length === 0 ? (
-                <tr><td colSpan={5} className="px-3 py-8 text-center text-muted-foreground">
+                <tr><td colSpan={6} className="px-3 py-8 text-center text-muted-foreground">
                   Nenhum produto encontrado neste filtro.
                 </td></tr>
               ) : (
@@ -464,13 +466,16 @@ export default function BlingBulkEnrichPage() {
                         </span>
                       ) : p.enriched ? (
                         <span className="inline-flex items-center gap-1 text-xs px-2 py-0.5 border border-emerald-300 bg-emerald-50 text-emerald-800">
-                          <CheckCircle2 className="h-3 w-3" /> Enriquecido
+                          <CheckCircle2 className="h-3 w-3" /> Completo
                         </span>
                       ) : (
                         <span className="inline-flex items-center gap-1 text-xs px-2 py-0.5 border border-amber-300 bg-amber-50 text-amber-800">
                           <AlertTriangle className="h-3 w-3" /> Pendente
                         </span>
                       )}
+                    </td>
+                    <td className="px-3 py-2 text-xs text-zinc-600">
+                      {p.enriched ? "—" : (p.pending_reason || "revisar")}
                     </td>
                   </tr>
                 ))
@@ -551,7 +556,7 @@ export default function BlingBulkEnrichPage() {
           <div className="bg-white border border-border rounded-sm max-w-md w-full p-6 space-y-4">
             <h2 className="font-display text-xl font-bold">Enriquecer TODOS não enriquecidos</h2>
             <p className="text-sm text-zinc-600">
-              O sistema vai varrer seu catálogo Bling, encontrar os produtos pendentes e
+              O sistema vai varrer seu catálogo Bling <strong>do mais antigo para o mais novo</strong>, encontrar os produtos pendentes e
               colocá-los na fila. Cada produto consome ~3 chamadas à IA (descrição curta,
               8 bullets, categoria).
             </p>

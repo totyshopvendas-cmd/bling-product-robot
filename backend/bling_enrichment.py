@@ -573,6 +573,35 @@ async def find_bling_product_by_sku(sku: str) -> Optional[dict]:
 _SUPPLIER_CACHE: dict = {"id": None, "name": "JONH VARIEDADES"}
 
 
+def _core_patch_already_applied(current: Optional[dict], payload: dict) -> bool:
+    """True quando os campos centrais do projeto já estão no produto.
+
+    Isso evita PATCH redundante e contorna 504 do Bling em produtos que já
+    estavam enriquecidos e só precisam completar fornecedor/multiloja.
+    """
+    current = current or {}
+    marca = (current.get("marca") or "").strip().lower()
+    if marca not in ("generico", "generica"):
+        return False
+    if str(current.get("tipoProducao") or "").strip().upper() != "T":
+        return False
+    if int(current.get("condicao") or 0) != 1:
+        return False
+    if (current.get("gtin") or "") != "":
+        return False
+    if (current.get("gtinEmbalagem") or "") != "":
+        return False
+    if payload.get("descricaoCurta") and not (current.get("descricaoCurta") or "").strip():
+        return False
+    if payload.get("descricaoComplementar") and not (current.get("descricaoComplementar") or "").strip():
+        return False
+    desired_cat = ((payload.get("categoria") or {}).get("id") if payload.get("categoria") else None)
+    current_cat = ((current.get("categoria") or {}).get("id") if current.get("categoria") else None)
+    if desired_cat and current_cat != desired_cat:
+        return False
+    return True
+
+
 async def update_bling_product(
     product_id: int,
     current: dict,
@@ -626,14 +655,38 @@ async def update_bling_product(
     # Fornecedor + multiloja são aplicados em bling_multistore.apply (pós-enrich)
     _ = (parent_name, johndrop_id, cost)
 
+    if _core_patch_already_applied(current, patch_payload):
+        await add_log("info", f"Bling {product_id}: campos principais já estavam corretos — PATCH pulado")
+        return True
+
     # Send PATCH — this is parcial, never overwrites unspecified fields
-    resp = await bling_service.bling_request(
-        "PATCH", f"/produtos/{product_id}", json=patch_payload,
-    )
-    if resp.status_code >= 400:
+    for attempt in range(2):
+        resp = await bling_service.bling_request(
+            "PATCH", f"/produtos/{product_id}", json=patch_payload,
+        )
+        if resp.status_code < 400:
+            return True
+
+        latest = await _fetch_bling_product_full(product_id)
+        if _core_patch_already_applied(latest, patch_payload):
+            await add_log(
+                "warning",
+                f"Bling {product_id}: PATCH retornou HTTP {resp.status_code}, mas os campos ficaram corretos no produto",
+            )
+            return True
+
+        if resp.status_code in (502, 503, 504) and attempt == 0:
+            await add_log(
+                "warning",
+                f"Bling {product_id}: HTTP {resp.status_code} no PATCH — tentando novamente",
+            )
+            await asyncio.sleep(2)
+            continue
+
         await add_log("warning", f"Bling {product_id}: HTTP {resp.status_code} — {resp.text[:800]}")
         return False
-    return True
+
+    return False
 
 
 async def _fetch_bling_product_full(product_id: int) -> Optional[dict]:
@@ -666,6 +719,38 @@ async def apply_supplier_and_stores(product_id: int, sku: str, product: Optional
     except Exception as e:
         await add_log("warning", f"Fornecedor/Multiloja falhou para {sku}: {e}")
         return {"ok": False, "johndrop_id": johndrop_id, "supplier": f"error: {e}", "stores": {}}
+
+
+async def _ensure_variations_from_raw(
+    product_id: int,
+    full: dict,
+    raw_description: str,
+    images: Optional[list],
+    sku: str,
+) -> tuple[list[str], int]:
+    variations = _parse_variations(raw_description)
+    if variations:
+        await add_log("info", f"Variações detectadas para {sku}: {', '.join(variations)}")
+    variations_created = 0
+    if variations:
+        try:
+            import bling_variations
+            latest = await _fetch_bling_product_full(product_id) or full
+            explicit_qty = _parse_variation_quantities(raw_description, variations)
+            if explicit_qty:
+                await add_log("info", f"Quantidades específicas detectadas: {explicit_qty}")
+            result = await bling_variations.create_variations(
+                product_id,
+                latest,
+                variations,
+                total_stock=0,
+                parent_images=images,
+                explicit_quantities=explicit_qty or None,
+            )
+            variations_created = result.get("created", 0)
+        except Exception as e:
+            await add_log("warning", f"Variações pós-enrich falharam para {sku}: {e}")
+    return variations, variations_created
 
 
 async def _save_log(sku: str, status: str, message: str, **fields) -> None:
@@ -947,12 +1032,9 @@ async def enrich_product_by_sku(
         # Use the post-sync full product instead of an extra GET (the wait
         # already returned the latest version).
         full = full_after_sync or await _fetch_bling_product_full(product_id) or product
-        variations = _parse_variations(raw_description)
-        if variations:
-            await add_log("info", f"Variações detectadas para {sku}: {', '.join(variations)}")
         ok = await update_bling_product(
             product_id, full, payload,
-            johndrop_id=johndrop_id, cost=cost, variations=variations or None,
+            johndrop_id=johndrop_id, cost=cost, variations=None,
             images=images,
         )
     except Exception as e:
@@ -977,45 +1059,28 @@ async def enrich_product_by_sku(
                 )
             except Exception:
                 pass
+        # Cache for fast /ad/products listing
+        await _upsert_enriched_cache(product_id, sku)
+        variations, variations_created = await _ensure_variations_from_raw(
+            product_id, full, raw_description, images, sku,
+        )
+        _track(sku, "done", product_id=product_id,
+               variations_detected=len(variations) if variations else 0,
+               variations_created=variations_created)
+        # AFTER everything: fornecedor (JONH VARIEDADES + ID JohnDrop) e multiloja.
+        multistore = await apply_supplier_and_stores(product_id, sku, full, johndrop_id, cost)
         await _save_log(
             sku, "success", "enriquecido",
             product_id=product_id,
             short_description=short_desc,
             bullets=bullets,
             category_id=category_id,
-            johndrop_id=johndrop_id,
+            johndrop_id=multistore.get("johndrop_id") or johndrop_id,
             cost=cost,
             variations=variations,
+            supplier=multistore.get("supplier"),
+            stores=multistore.get("stores"),
         )
-        # Cache for fast /ad/products listing
-        await _upsert_enriched_cache(product_id, sku)
-        # AFTER successful enrichment: try to create variations (color/size).
-        # This NEVER raises — if Bling rejects, only a warning is logged.
-        variations_created = 0
-        if variations:
-            try:
-                import bling_variations
-                # Re-fetch product to get latest state (after the PUT just done)
-                latest = await _fetch_bling_product_full(product_id) or full
-                # Parse explicit per-variation quantities from description (e.g. "Rosa: 5")
-                explicit_qty = _parse_variation_quantities(raw_description, variations)
-                if explicit_qty:
-                    await add_log(
-                        "info",
-                        f"Quantidades específicas detectadas: {explicit_qty}",
-                    )
-                result = await bling_variations.create_variations(
-                    product_id, latest, variations, total_stock=0,
-                    parent_images=images, explicit_quantities=explicit_qty or None,
-                )
-                variations_created = result.get("created", 0)
-            except Exception as e:
-                await add_log("warning", f"Variações pós-enrich falharam para {sku}: {e}")
-        _track(sku, "done", product_id=product_id,
-               variations_detected=len(variations) if variations else 0,
-               variations_created=variations_created)
-        # AFTER everything: fornecedor (JONH VARIEDADES + ID JohnDrop) e multiloja.
-        multistore = await apply_supplier_and_stores(product_id, sku, full, johndrop_id, cost)
         return {
             "ok": True,
             "product_id": product_id,
@@ -1028,9 +1093,24 @@ async def enrich_product_by_sku(
         }
 
     await add_log("warning", f"Bling: PUT retornou erro para {sku}")
-    await _save_log(sku, "error", "PUT retornou status >= 400", product_id=product_id)
+    multistore = await apply_supplier_and_stores(product_id, sku, full_after_sync or product, johndrop_id, cost)
+    await _save_log(
+        sku,
+        "error",
+        "PUT retornou status >= 400",
+        product_id=product_id,
+        johndrop_id=multistore.get("johndrop_id"),
+        supplier=multistore.get("supplier"),
+        stores=multistore.get("stores"),
+    )
     _track(sku, "failed", error="put_failed")
-    return {"ok": False, "reason": "put_failed"}
+    return {
+        "ok": False,
+        "reason": "put_failed",
+        "johndrop_id": multistore.get("johndrop_id"),
+        "supplier": multistore.get("supplier"),
+        "stores": multistore.get("stores"),
+    }
 
 
 async def get_enrichment_logs(limit: int = 100) -> list:

@@ -17,68 +17,150 @@ from robot_service import add_log
 
 # ---------------------------------------------------------------- helpers
 
-def _is_enriched(product: dict) -> bool:
-    """A product is considered 'already enriched' when it has both a short
-    description and a complementary description AND its brand is Generico/Generica."""
+def _is_core_enriched(product: dict) -> bool:
+    """Campos centrais do projeto já aplicados no produto."""
     short = (product.get("descricaoCurta") or "").strip()
     comp = (product.get("descricaoComplementar") or "").strip()
     brand = (product.get("marca") or "").strip().lower()
-    return bool(short) and bool(comp) and brand in ("generico", "generica")
+    return (
+        bool(short)
+        and bool(comp)
+        and brand in ("generico", "generica")
+        and int(product.get("condicao") or 0) == 1
+        and str(product.get("tipoProducao") or "").strip().upper() == "T"
+        and (product.get("gtin") or "") == ""
+        and (product.get("gtinEmbalagem") or "") == ""
+    )
 
 
 async def _fetch_full(product_id: int) -> Optional[dict]:
-    resp = await bling_service.bling_request("GET", f"/produtos/{product_id}")
+    try:
+        resp = await bling_service.bling_request("GET", f"/produtos/{product_id}")
+    except Exception:
+        return None
     if resp.status_code >= 400:
         return None
     body = resp.json()
     return body.get("data")
 
 
+async def _collect_top_level_overviews(busca: str = "", max_items: int = 5000) -> List[dict]:
+    """Lista pais/simples do Bling ordenados do mais antigo para o mais novo."""
+    items: List[dict] = []
+    pagina = 1
+    while pagina < 100 and len(items) < max_items:
+        params = {"pagina": pagina, "limite": 100, "criterio": 2}
+        if busca:
+            params["pesquisa"] = busca
+        try:
+            resp = await bling_service.bling_request("GET", "/produtos", params=params)
+        except Exception:
+            break
+        if resp.status_code >= 400:
+            break
+        page_items = (resp.json() or {}).get("data") or []
+        for it in page_items:
+            if it.get("id") and not it.get("idProdutoPai"):
+                items.append(it)
+                if len(items) >= max_items:
+                    break
+        if len(page_items) < 100:
+            break
+        pagina += 1
+    items.sort(key=lambda it: int(it.get("id") or 0))
+    return items[:max_items]
+
+
+async def _inspect_product_completion(product: dict) -> dict:
+    """Estado real do projeto para um produto pai/simples."""
+    import bling_multistore
+    import johndrop_products
+
+    product_id = product.get("id")
+    sku = (product.get("codigo") or "").strip()
+    johndrop_id = await johndrop_products.get_johndrop_id(sku) if sku else None
+    multistore_status = await bling_multistore.get_product_status(product_id) if product_id else {}
+    core_enriched = _is_core_enriched(product)
+    multistore_complete = bling_multistore.is_status_complete(multistore_status, johndrop_id)
+
+    reasons: list[str] = []
+    if not core_enriched:
+        reasons.append("conteúdo")
+    if not johndrop_id:
+        reasons.append("id_johndrop")
+    if not multistore_complete:
+        reasons.append("fornecedor_multiloja")
+
+    return {
+        "id": product_id,
+        "codigo": sku,
+        "nome": product.get("nome") or "",
+        "preco": product.get("preco") or 0,
+        "situacao": product.get("situacao") or "",
+        "marca": product.get("marca") or "",
+        "categoria_id": (product.get("categoria") or {}).get("id"),
+        "enriched": core_enriched and multistore_complete and bool(johndrop_id),
+        "core_enriched": core_enriched,
+        "johndrop_id": johndrop_id,
+        "supplier_complete": bool((multistore_status.get("supplier") or {}).get("linked")),
+        "stores_complete": multistore_complete,
+        "pending_reason": ", ".join(reasons) if reasons else "",
+    }
+
+
 async def list_products_with_status(
     pagina: int = 1, limite: int = 50, filtro: str = "all", busca: str = ""
 ) -> dict:
-    """Page through Bling products and tag each as enriched / not enriched.
-    Filter values: 'all', 'enriched', 'not_enriched'."""
-    params = {"pagina": pagina, "limite": min(max(limite, 1), 100)}
-    if busca:
-        params["pesquisa"] = busca
-    resp = await bling_service.bling_request("GET", "/produtos", params=params)
-    if resp.status_code >= 400:
-        return {"items": [], "pagina": pagina, "error": resp.text[:200]}
-    body = resp.json()
-    items_raw = body.get("data") or []
+    """Lista produtos do mais antigo para o mais novo e considera o projeto completo.
 
-    # The /produtos LIST does NOT return descriptions — we must fetch each item
-    # individually to know its enrichment state. To stay under Bling's rate limit,
-    # process sequentially (the global semaphore in bling_service already enforces this).
-    enriched_items: List[dict] = []
-    for it in items_raw:
-        pid = it.get("id")
+    'not_enriched' aqui significa faltar qualquer etapa do projeto: conteúdo,
+    ID JohnDrop, fornecedor ou multiloja.
+    """
+    limite = min(max(limite, 1), 100)
+    overviews = await _collect_top_level_overviews(busca=busca)
+    if not overviews and busca:
+        return {"items": [], "pagina": pagina, "limite": limite, "filtro": filtro, "has_more": False}
+    if not overviews:
+        return {
+            "items": [],
+            "pagina": pagina,
+            "limite": limite,
+            "filtro": filtro,
+            "has_more": False,
+            "error": "Bling temporariamente indisponível para listar produtos",
+        }
+
+    start = max(0, (pagina - 1) * limite)
+    matched: List[dict] = []
+    inspected = 0
+    for ov in overviews:
+        pid = ov.get("id")
         full = await _fetch_full(pid) if pid else None
-        product = full or it
-        is_enr = _is_enriched(product)
-        enriched_items.append({
-            "id": pid,
-            "codigo": product.get("codigo") or it.get("codigo") or "",
-            "nome": product.get("nome") or it.get("nome") or "",
-            "preco": product.get("preco") or it.get("preco") or 0,
-            "situacao": product.get("situacao") or it.get("situacao") or "",
-            "enriched": is_enr,
-            "marca": product.get("marca") or "",
-            "categoria_id": (product.get("categoria") or {}).get("id"),
-        })
+        if not full:
+            continue
+        item = await _inspect_product_completion(full)
+        include = (
+            filtro == "all"
+            or (filtro == "enriched" and item["enriched"])
+            or (filtro == "not_enriched" and not item["enriched"])
+        )
+        if include:
+            matched.append(item)
+        inspected += 1
+        if len(matched) >= start + limite + 1:
+            break
 
-    if filtro == "enriched":
-        enriched_items = [p for p in enriched_items if p["enriched"]]
-    elif filtro == "not_enriched":
-        enriched_items = [p for p in enriched_items if not p["enriched"]]
-
+    has_more = len(matched) > start + limite
+    page_items = matched[start:start + limite]
+    if not has_more and inspected < len(overviews):
+        # ainda havia itens a inspecionar, logo existe próxima página potencial
+        has_more = True
     return {
-        "items": enriched_items,
+        "items": page_items,
         "pagina": pagina,
         "limite": limite,
         "filtro": filtro,
-        "has_more": len(items_raw) >= params["limite"],
+        "has_more": has_more,
     }
 
 
@@ -89,6 +171,8 @@ class BulkJob:
         self.id: Optional[str] = None
         self.state: str = "idle"  # idle | running | stopped | done | error
         self.mode: str = "full"
+        self.phase: str = "idle"  # idle | collecting | processing
+        self.note: Optional[str] = None
         self.total: int = 0
         self.completed: int = 0
         self.success: int = 0
@@ -107,6 +191,8 @@ class BulkJob:
             "id": self.id,
             "state": self.state,
             "mode": self.mode,
+            "phase": self.phase,
+            "note": self.note,
             "total": self.total,
             "completed": self.completed,
             "success": self.success,
@@ -159,10 +245,12 @@ def _result_message(result: dict) -> str:
     return ("enriquecido · " if "variations_detected" in result else "") + (" · ".join(parts) or "ok")
 
 
-async def _run_job(product_ids: List[int], mode: str = "full") -> None:
+def _reset_job(mode: str) -> None:
     job.state = "running"
     job.mode = mode
-    job.total = len(product_ids)
+    job.phase = "processing"
+    job.note = None
+    job.total = 0
     job.completed = 0
     job.success = 0
     job.errors = 0
@@ -170,8 +258,60 @@ async def _run_job(product_ids: List[int], mode: str = "full") -> None:
     job.items = []
     job.started_at = datetime.now(timezone.utc).isoformat()
     job.finished_at = None
-    label = "Fornecedor + Multiloja" if mode == "supplier_stores" else "Enriquecimento"
+    job.current_sku = None
+    job.current_name = None
+
+
+async def _process_job_items(product_ids: List[int], mode: str, label: str) -> None:
+    job.phase = "processing"
+    job.total = len(product_ids)
     await add_log("info", f"{label} em lote iniciado: {job.total} produtos")
+    for pid in product_ids:
+        if job._stop:
+            job.state = "stopped"
+            await add_log("warning", f"{label} em lote interrompido pelo usuário")
+            break
+        preview = await _fetch_full(pid) or {}
+        job.current_sku = (preview.get("codigo") or "").strip() or str(pid)
+        job.current_name = (preview.get("nome") or "").strip()[:80]
+
+        try:
+            result = await _enrich_one(pid, mode)
+            if result.get("ok"):
+                job.success += 1
+                job.items.append({
+                    "product_id": pid,
+                    "sku": job.current_sku,
+                    "name": job.current_name,
+                    "status": "success",
+                    "message": _result_message(result),
+                })
+            else:
+                job.errors += 1
+                job.items.append({
+                    "product_id": pid,
+                    "sku": job.current_sku,
+                    "name": job.current_name,
+                    "status": "error",
+                    "message": result.get("reason", "falhou"),
+                })
+        except Exception as e:
+            job.errors += 1
+            job.items.append({
+                "product_id": pid,
+                "sku": job.current_sku,
+                "name": job.current_name,
+                "status": "error",
+                "message": str(e)[:200],
+            })
+            await add_log("error", f"Bulk enrich {pid}: {e}")
+
+        job.completed += 1
+
+
+async def _run_job(product_ids: List[int], mode: str = "full") -> None:
+    _reset_job(mode)
+    label = "Fornecedor + Multiloja" if mode == "supplier_stores" else "Enriquecimento"
 
     try:
         import johndrop_products
@@ -181,52 +321,61 @@ async def _run_job(product_ids: List[int], mode: str = "full") -> None:
         await add_log("warning", f"IDs JohnDrop: não foi possível atualizar antes do lote ({str(e)[:100]})")
 
     try:
-        for pid in product_ids:
-            if job._stop:
-                job.state = "stopped"
-                await add_log("warning", f"{label} em lote interrompido pelo usuário")
-                break
-            preview = await _fetch_full(pid) or {}
-            job.current_sku = (preview.get("codigo") or "").strip() or str(pid)
-            job.current_name = (preview.get("nome") or "").strip()[:80]
-
-            try:
-                result = await _enrich_one(pid, mode)
-                if result.get("ok"):
-                    job.success += 1
-                    job.items.append({
-                        "product_id": pid,
-                        "sku": job.current_sku,
-                        "name": job.current_name,
-                        "status": "success",
-                        "message": _result_message(result),
-                    })
-                else:
-                    job.errors += 1
-                    job.items.append({
-                        "product_id": pid,
-                        "sku": job.current_sku,
-                        "name": job.current_name,
-                        "status": "error",
-                        "message": result.get("reason", "falhou"),
-                    })
-            except Exception as e:
-                job.errors += 1
-                job.items.append({
-                    "product_id": pid,
-                    "sku": job.current_sku,
-                    "name": job.current_name,
-                    "status": "error",
-                    "message": str(e)[:200],
-                })
-                await add_log("error", f"Bulk enrich {pid}: {e}")
-
-            job.completed += 1
-        else:
+        await _process_job_items(product_ids, mode, label)
+        if job.state == "running":
             job.state = "done"
     except Exception as e:
         job.state = "error"
+        job.note = str(e)[:200]
         await add_log("error", f"Bulk enrich crash: {e}")
+    finally:
+        job.current_sku = None
+        job.current_name = None
+        job.finished_at = datetime.now(timezone.utc).isoformat()
+        await add_log(
+            "info" if job.state == "done" else "warning",
+            f"{label} em lote finalizado: {job.success} ok, {job.errors} erros, {job.skipped} pulados",
+        )
+
+
+async def _run_query_job(selection: str, max_items: int, mode: str = "full") -> None:
+    _reset_job(mode)
+    label = "Fornecedor + Multiloja" if mode == "supplier_stores" else "Enriquecimento"
+    job.phase = "collecting"
+    job.note = "varrendo catálogo do mais antigo para o mais novo"
+    await add_log("info", f"{label}: iniciando varredura do catálogo ({selection})")
+
+    try:
+        import johndrop_products
+        if await johndrop_products.is_stale():
+            await johndrop_products.refresh()
+    except Exception as e:
+        await add_log("warning", f"IDs JohnDrop: não foi possível atualizar antes da varredura ({str(e)[:100]})")
+
+    try:
+        if selection == "not_enriched":
+            product_ids = await collect_not_enriched_ids(max_items=max_items)
+        else:
+            product_ids = await collect_all_ids(max_items=max_items)
+        job.total = len(product_ids)
+        job.note = f"{job.total} produto(s) encontrados"
+        if not product_ids:
+            job.state = "done"
+            job.items.append({
+                "product_id": 0,
+                "sku": "—",
+                "name": "",
+                "status": "success",
+                "message": "nenhum produto pendente encontrado",
+            })
+        else:
+            await _process_job_items(product_ids, mode, label)
+            if job.state == "running":
+                job.state = "done"
+    except Exception as e:
+        job.state = "error"
+        job.note = str(e)[:200]
+        await add_log("error", f"{label}: falha ao varrer catálogo — {e}")
     finally:
         job.current_sku = None
         job.current_name = None
@@ -248,24 +397,28 @@ async def start(product_ids: List[int], mode: str = "full") -> dict:
     return {"ok": True, "job_id": job.id, "total": len(product_ids), "mode": mode}
 
 
+async def start_query(selection: str, max_items: int, mode: str = "full") -> dict:
+    if job.state == "running":
+        return {"ok": False, "reason": "job em execução"}
+    if selection not in ("not_enriched", "all_products"):
+        return {"ok": False, "reason": "selection inválido"}
+    job.id = str(uuid.uuid4())
+    job._stop = False
+    job._task = asyncio.create_task(_run_query_job(selection, max_items, mode))
+    return {
+        "ok": True,
+        "job_id": job.id,
+        "total": 0,
+        "mode": mode,
+        "phase": "collecting",
+        "selection": selection,
+    }
+
+
 async def collect_all_ids(max_items: int = 2000) -> List[int]:
-    """IDs de todos os produtos ativos do Bling (listagem paginada, sem GET individual)."""
-    ids: List[int] = []
-    pagina = 1
-    while pagina < 100 and len(ids) < max_items:
-        resp = await bling_service.bling_request(
-            "GET", "/produtos", params={"pagina": pagina, "limite": 100, "criterio": 2},
-        )
-        if resp.status_code >= 400:
-            break
-        items = (resp.json() or {}).get("data") or []
-        for it in items:
-            if it.get("id") and not it.get("idProdutoPai"):
-                ids.append(int(it["id"]))
-        if len(items) < 100:
-            break
-        pagina += 1
-    return ids[:max_items]
+    """IDs de todos os produtos pais/simples do mais antigo para o mais novo."""
+    overviews = await _collect_top_level_overviews(max_items=max_items)
+    return [int(it["id"]) for it in overviews if it.get("id")][:max_items]
 
 
 async def stop() -> dict:
@@ -400,17 +553,21 @@ async def list_recent_skus(limit: int = 50) -> dict:
 
 
 async def collect_not_enriched_ids(max_items: int = 500) -> List[int]:
-    """Walk through Bling pages collecting IDs of products that are NOT yet enriched."""
+    """Coleta os produtos pendentes do mais antigo para o mais novo.
+
+    Pendente = falta qualquer etapa do projeto (conteúdo, ID JohnDrop,
+    fornecedor ou multiloja).
+    """
     ids: List[int] = []
-    pagina = 1
-    while pagina < 50 and len(ids) < max_items:
-        data = await list_products_with_status(pagina=pagina, limite=100, filtro="not_enriched")
-        for it in data.get("items", []):
-            if it.get("id"):
-                ids.append(int(it["id"]))
-                if len(ids) >= max_items:
-                    break
-        if not data.get("has_more"):
-            break
-        pagina += 1
+    overviews = await _collect_top_level_overviews(max_items=5000)
+    for ov in overviews:
+        pid = ov.get("id")
+        full = await _fetch_full(pid) if pid else None
+        if not full:
+            continue
+        item = await _inspect_product_completion(full)
+        if not item["enriched"]:
+            ids.append(int(item["id"]))
+            if len(ids) >= max_items:
+                break
     return ids
