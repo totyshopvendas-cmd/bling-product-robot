@@ -34,6 +34,25 @@ export const endpoints = {
   blingProducts: (pagina = 1, limite = 20) =>
     api.get(`/bling/products?pagina=${pagina}&limite=${limite}`),
 
+  shopeeStatus: () => api.get("/shopee/status"),
+  shopeeSaveCredentials: (partner_id, partner_key) =>
+    api.post("/shopee/credentials", { partner_id, partner_key }),
+  shopeeAuthorizeUrl: () => api.get("/shopee/authorize-url"),
+  shopeeSyncCategories: (apply_to_bling = true) =>
+    api.post("/shopee/categories/sync", { apply_to_bling }),
+  shopeeSyncStatus: () => api.get("/shopee/categories/sync/status"),
+  shopeeMappings: (status = "", limit = 50) =>
+    api.get("/shopee/mappings", { params: { status, limit } }),
+  shopeeRunValidation: (limit = 1000, apply_to_bling = true) =>
+    api.post("/shopee/validation/run", { limit, apply_to_bling }),
+  shopeeSearchCategories: (q = "", limit = 30) =>
+    api.get("/shopee/categories/search", { params: { q, limit } }),
+  shopeeSetManualMapping: (bling_category_id, shopee_category_id) =>
+    api.post("/shopee/mappings/manual", { bling_category_id, shopee_category_id, apply_to_bling: true }),
+  shopeeValidationStatus: () => api.get("/shopee/validation/status"),
+  shopeeValidationProducts: (status = "BLOCKED", limit = 100) =>
+    api.get("/shopee/validation/products", { params: { status, limit } }),
+
   setJohnDropCreds: (username, password) =>
     api.post("/settings/johndrop", { username, password }),
   getJohnDropStatus: () => api.get("/settings/johndrop"),

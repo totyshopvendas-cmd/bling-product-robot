@@ -42,6 +42,7 @@ import stock_sync
 import stock_sync_bot
 import category_mapping
 import category_mapping_bot
+from shopee_guard import router as shopee_router
 
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s - %(message)s")
@@ -866,6 +867,7 @@ api.include_router(enrichment_tracker_router)
 api.include_router(enrich_worker_router)
 api.include_router(image_proxy_router)
 api.include_router(diag_router)
+api.include_router(shopee_router)
 app.include_router(api)
 
 app.add_middleware(

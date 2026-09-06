@@ -18,6 +18,7 @@ import CreateAd from "@/pages/CreateAd";
 import Schedule from "@/pages/Schedule";
 import Onboarding from "@/pages/Onboarding";
 import EnrichmentProgress from "@/pages/EnrichmentProgress";
+import ShopeeExportGuard from "@/pages/ShopeeExportGuard";
 
 function App() {
   return (
@@ -39,6 +40,7 @@ function App() {
           <Route path="/agenda" element={<Schedule />} />
           <Route path="/setup-redes" element={<Onboarding />} />
           <Route path="/progresso" element={<EnrichmentProgress />} />
+          <Route path="/shopee-export" element={<ShopeeExportGuard />} />
           <Route path="/configuracoes" element={<Settings />} />
         </Routes>
       </Layout>

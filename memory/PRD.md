@@ -464,3 +464,27 @@ categorias da loja marcadas (confirmado pelo usuário: lista completa da loja).
   - `AL-T12` → `ok:true`, `johndrop_id=139314`, fornecedor + 4 lojas completas.
 - `GET /api/bling/multistore/status/{id}` validou Amazon/Shopee/Kwai/Loja Virtual com `fornecedor_loja_id` correto e categorias > 0 para ambos os SKUs.
 - Frontend retestado com agente UI: botão **Iniciar** do modal de lote **funcionando**, fechando modal e iniciando o job com `phase=collecting`.
+
+### [2026-09-06/07] Shopee Guard — integração Shopee Open Platform + Bling (agent-tested, sem conexão real ainda)
+- **Objetivo**: sincronizar categorias oficiais Shopee → vínculos `/categorias/lojas` da loja Shopee no Bling; validar
+  produtos (categoria folha, imagens, preço, estoque, peso/dimensões, atributos obrigatórios da categoria, palavras
+  proibidas) e **bloquear** reprovados removendo o vínculo `/produtos/lojas` da loja Shopee (só a Shopee; outros canais intactos).
+- **Backend** `backend/shopee_guard.py` (router `/api/shopee/*`): `credentials` (Partner ID numérico + Partner Key Fernet),
+  `authorize-url` (`/api/v2/shop/auth_partner` assinado HMAC), `callback` (troca code→token, refresh automático),
+  `categories/sync` (+status), `categories/search`, `mappings`, `mappings/manual`, `validation/run` (+status, `apply_to_bling=false`
+  = prévia sem tocar no Bling), `validation/products`, `validation/product/{id}`. Host configurável via `SHOPEE_API_BASE_URL`
+  (default produção BR `https://openplatform.shopee.com.br`; sandbox exige outro host).
+- **Guardião automático** em `bling_multistore.ensure_store_links`: só atua quando Shopee conectada **e** categorias já
+  sincronizadas; caso contrário retorna APPROVED (sem regressão: `test_multistore_johndrop.py` 11/11).
+- Mapeamento automático só aplica com confiança ≥0.58 (praticamente nome exato); demais ficam em `review` com seletor
+  manual de categoria folha na UI (`ShopeeMappingPicker`). Mapeamento `manual` é preservado em re-sync.
+- Palavras proibidas usam regex com fronteira de palavra (ex.: "Armário" não bloqueia).
+- **Frontend** `/shopee-export` (`ShopeeExportGuard.js`), item "Shopee Guard" na sidebar e card em Configurações.
+- Coleções Mongo: `integration_credentials`(provider=shopee), `shopee_categories`, `shopee_attribute_rules`,
+  `shopee_category_mappings`, `shopee_validation_reports`, `shopee_category_sync_runs`, `shopee_validation_runs`.
+- Testes: `tests/test_shopee_guard.py` 7 passed; `tests/test_shopee_guard_api.py` (testing agent, iteration_9) 10/10; UI OK.
+- Corrigido pós-teste: status endpoints serializavam `asyncio.Task` (500) e partner_id não numérico (500 → 400).
+- **Pendente (usuário)**: salvar Partner ID/Key na tela, registrar o Redirect URL no console Shopee e clicar "Conectar Shopee";
+  depois rodar "Sincronizar categorias" e "Só analisar (prévia)" antes de "Validar e bloquear".
+- Aviso: hot reload do backend derruba jobs em memória; uma vez o worker uvicorn ficou travado (porta com backlog) e precisou de
+  `supervisorctl restart backend`.

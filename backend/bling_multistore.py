@@ -144,6 +144,14 @@ async def ensure_store_links(product_id: int, sku: str, preco: float,
     for store in stores:
         name = store["name"]
         try:
+            if name == "Shopee":
+                import shopee_guard
+
+                guard = await shopee_guard.validate_product_for_export_guard(product_id)
+                if guard.get("status") != "APPROVED":
+                    reason = "; ".join((guard.get("blocking_reasons") or ["reprovado"])[:2])
+                    results[name] = f"blocked: {reason}"
+                    continue
             cats = await get_store_category_ids(store["id"])
             existing = by_store.get(store["id"])
             # "ID na loja" NÃO deve ser preenchido pelo robô. Bling exige a chave; " " grava vazio.

@@ -1,8 +1,9 @@
 import { useEffect, useState, useCallback } from "react";
 import { useSearchParams } from "react-router-dom";
+import { Link } from "react-router-dom";
 import { endpoints } from "@/lib/api";
 import { logger } from "@/lib/logger";
-import { CheckCircle2, Link2, KeyRound, Save, Lock } from "lucide-react";
+import { CheckCircle2, Link2, KeyRound, Save, Lock, ShieldCheck } from "lucide-react";
 import { toast } from "sonner";
 
 export default function SettingsPage() {
@@ -223,6 +224,27 @@ export default function SettingsPage() {
         <p className="text-xs text-muted-foreground mt-3">
           Cadastre exatamente este Redirect URI no painel Bling antes de conectar.
         </p>
+      </div>
+
+      <div className="border border-border bg-white p-6 space-y-3" data-testid="settings-shopee-card">
+        <div className="flex items-start gap-3">
+          <div className="h-10 w-10 rounded-sm bg-[#F65314] grid place-items-center text-white font-display font-bold">
+            S
+          </div>
+          <div>
+            <div className="font-display text-lg font-bold tracking-tight">Shopee Guard</div>
+            <div className="text-xs text-muted-foreground">
+              Conecte a Shopee, sincronize categorias e bloqueie automaticamente produtos reprovados.
+            </div>
+          </div>
+        </div>
+        <Link
+          to="/shopee-export"
+          data-testid="open-shopee-guard-link"
+          className="inline-flex items-center gap-2 bg-zinc-900 text-white text-sm font-medium px-4 py-2 rounded-sm hover:bg-zinc-700"
+        >
+          <ShieldCheck className="h-4 w-4" /> Abrir Shopee Guard
+        </Link>
       </div>
     </div>
   );
