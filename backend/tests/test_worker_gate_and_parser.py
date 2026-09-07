@@ -15,7 +15,7 @@ import asyncio
 import pytest
 
 from enrich_worker import _is_ready_for_enrichment
-from bling_enrichment import _parse_variations
+from bling_enrichment import _parse_variation_quantities, _parse_variations
 
 
 # ---------- Worker gate ----------
@@ -235,3 +235,40 @@ def test_parse_nao_captura_secao_seguinte():
     )
     out = _parse_variations(raw)
     assert set(out) == {"Branco", "Marrom"}, out
+
+
+def test_parse_quantidades_com_zero_a_esquerda_tz002():
+    """REGRESSÃO TZ-002: '08 und' não pode virar estoque 0.
+
+    A descrição da JohnDrop informa a quantidade por cor entre parênteses.
+    O parser antigo via o primeiro dígito de '08' e marcava tudo como 0.
+    """
+    raw = (
+        "Disponível nas cores:\n"
+        "-Roxo (08 und)\n"
+        "-Pink (03 und)\n"
+        "-Azul (02 und)\n"
+        "-Branco (08 und)\n"
+        "-Ciano (08 und)\n"
+        "-Cinza (02 und)\n\n"
+        "-Amarelo (esgotado)\n"
+        "-Preto (esgotado)\n"
+    )
+    variations = _parse_variations(raw)
+    assert variations == ["Roxo", "Pink", "Azul", "Branco", "Ciano", "Cinza", "Amarelo", "Preto"]
+    assert _parse_variation_quantities(raw, variations) == {
+        "Roxo": 8,
+        "Pink": 3,
+        "Azul": 2,
+        "Branco": 8,
+        "Ciano": 8,
+        "Cinza": 2,
+        "Amarelo": 0,
+        "Preto": 0,
+    }
+
+
+def test_parse_quantidade_zero_explicita_continua_zero():
+    raw = "Cores disponíveis:\n-Rosa (0 und)\n-Azul (12 und)"
+    variations = _parse_variations(raw)
+    assert _parse_variation_quantities(raw, variations) == {"Rosa": 0, "Azul": 12}

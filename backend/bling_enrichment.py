@@ -168,6 +168,7 @@ def _parse_variation_quantities(raw_description: str, variations: List[str]) -> 
     if not raw_description or not variations:
         return out
     text = raw_description
+    unit_re = r"(?:un|und|unds|unid|unids|unidade?s?|pcs|peças?|pçs?)"
     for v in variations:
         v_re = re.escape(v)
         # Out-of-stock markers FIRST (force 0)
@@ -175,7 +176,7 @@ def _parse_variation_quantities(raw_description: str, variations: List[str]) -> 
             rf"{v_re}\s*[\(\-:]?\s*esgotad[oa]?",
             rf"{v_re}\s*[\(\-:]?\s*sem\s+estoque",
             rf"{v_re}\s*[\(\-:]?\s*indispon[ií]ve[il]",
-            rf"{v_re}\s*[\(\-:]?\s*0\s*(?:un|unidad|peças?)?\s*\)?",
+            rf"{v_re}\s*[\(\-:]?\s*0(?!\d)\s*{unit_re}?\s*\)?",
         ]
         is_oos = any(re.search(p, text, re.IGNORECASE) for p in oos_patterns)
         if is_oos:
@@ -184,8 +185,8 @@ def _parse_variation_quantities(raw_description: str, variations: List[str]) -> 
 
         patterns = [
             rf"{v_re}\s*[:\-–]\s*(\d{{1,4}})",
-            rf"{v_re}\s*\(\s*(\d{{1,4}})\s*(?:un|unidad|pcs|peças?)?\s*\)",
-            rf"(\d{{1,4}})\s+(?:un|unidade?s?|pcs)?\s*(?:de\s+)?{v_re}\b",
+            rf"{v_re}\s*\(\s*(\d{{1,4}})\s*{unit_re}?\s*\)",
+            rf"(\d{{1,4}})\s+{unit_re}?\s*(?:de\s+)?{v_re}\b",
         ]
         for pat in patterns:
             m = re.search(pat, text, re.IGNORECASE)

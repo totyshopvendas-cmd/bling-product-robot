@@ -526,3 +526,14 @@ categorias da loja marcadas (confirmado pelo usuário: lista completa da loja).
   `RecentLogs`; badge de não lidos no item "Painel" (Layout); `StockSyncSchedule` em /estoque-sync (explica que o sync lê
   TODOS os produtos da JohnDrop e só grava no Bling o que mudou). Horários exibidos no fuso de Brasília.
 - Agendamento está DESLIGADO por padrão; usuário decide o horário.
+
+### [2026-09-07] Bug fix: TZ-002 quantidades por cor com zero à esquerda (agent-tested, iteration_12 100%)
+- **Problema reportado pelo usuário**: ao enriquecer o SKU `TZ-002`, a descrição JohnDrop tinha cores com quantidades como
+  `Roxo (08 und)`, `Pink (03 und)`, `Azul (02 und)`, mas o robô interpretava estoque `0` para todas as variações.
+- **Causa raiz**: `_parse_variation_quantities()` tratava qualquer `0` após o nome da cor como "sem estoque", inclusive o
+  primeiro dígito de números com zero à esquerda (`08`, `03`, `02`).
+- **Correção**: o padrão de estoque zero agora exige zero isolado (`0(?!\d)`) e o parser aceita unidades `und`, `unid`,
+  `unidade(s)`, `pcs`, `peça(s)`.
+- **Resultado esperado para TZ-002**: `Roxo=8`, `Pink=3`, `Azul=2`, `Branco=8`, `Ciano=8`, `Cinza=2`, `Amarelo=0`, `Preto=0`.
+- **Validação**: `pytest /app/backend/tests/test_worker_gate_and_parser.py /app/backend/tests/test_stock_sync.py -q` →
+  **33 passed**; testing agent iteration_12 backend-only → **100%**.
