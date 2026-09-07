@@ -5,6 +5,9 @@ import {
   Activity, Database, KeyRound, Bot, CheckCircle2, AlertTriangle, Cog,
 } from "lucide-react";
 import { Link } from "react-router-dom";
+import { ActivityNow } from "@/components/ActivityNow";
+import { NoticeList } from "@/components/NoticeList";
+import { RecentLogs } from "@/components/RecentLogs";
 
 const StatCard = ({ icon: Icon, label, value, sub, tone = "default", testId }) => {
   const tones = {
@@ -30,11 +33,13 @@ const StatCard = ({ icon: Icon, label, value, sub, tone = "default", testId }) =
 
 export default function Dashboard() {
   const [stats, setStats] = useState(null);
+  const [activity, setActivity] = useState(null);
 
   const load = useCallback(async () => {
     try {
-      const { data } = await endpoints.dashboardStats();
+      const [{ data }, act] = await Promise.all([endpoints.dashboardStats(), endpoints.activityOverview()]);
       setStats(data);
+      setActivity(act.data);
     } catch (err) {
       logger.error("Failed to load dashboard stats:", err);
     }
@@ -64,7 +69,17 @@ export default function Dashboard() {
       <div>
         <div className="label-overline mb-1">Operações TotyShop</div>
         <h1 className="font-display text-3xl md:text-4xl font-bold tracking-tighter">Painel de Controle</h1>
-        <p className="text-sm text-muted-foreground mt-1">Visão geral de cadastros, robô e integrações.</p>
+        <p className="text-sm text-muted-foreground mt-1">Visão geral de cadastros, robô e integrações — atualiza sozinho a cada 5s.</p>
+      </div>
+
+      <section className="space-y-3">
+        <div className="label-overline">Acontecendo agora</div>
+        <ActivityNow data={activity} />
+      </section>
+
+      <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
+        <NoticeList items={activity?.notifications || []} onChanged={load} />
+        <RecentLogs items={activity?.recent_logs || []} />
       </div>
 
       <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-0 border border-border bg-white">

@@ -514,3 +514,15 @@ categorias da loja marcadas (confirmado pelo usuário: lista completa da loja).
   UI: banner com passos, card "Já estavam iguais", filtro "Já iguais", coluna "O que foi feito no Bling".
 - Preview hiberna ~15 min sem uso (plataforma). Para 24/7: Deploy (50 créditos/mês). Usuário não entendeu a pergunta sobre
   isso — explicar de forma simples quando perguntar.
+
+### [2026-09-07] Central de Atividade: Painel "Acontecendo agora", Avisos, Sync agendado (agent-tested, iteration_11 100%)
+- `backend/activity_center.py`: `GET /activity/overview` (lote, sync estoque + agendamento, worker automático, IDs JohnDrop,
+  avisos não lidos, últimos 12 logs); `notifications` Mongo (`notify()`), `GET /activity/notifications`, `POST .../{id}/read`,
+  `POST .../read-all`; `GET/PUT /stock-sync/schedule` (settings key `stock_sync_schedule`, tz America/Sao_Paulo) e loop
+  de 30s que dispara `server._start_stock_sync()` no horário (1x/dia, `last_auto_run_date`).
+- Aviso de término: `bulk_enrichment.job.missing_ids` (SKUs sem ID JohnDrop) + `_notify_finished()` → aviso `bulk_done` com
+  contagem e lista; Sync de Estoque gera `stock_sync_done`/`stock_sync_error`.
+- Frontend: Dashboard com `ActivityNow` (3 cards vivos), `NoticeList` (dismiss, lista de SKUs sem ID expansível),
+  `RecentLogs`; badge de não lidos no item "Painel" (Layout); `StockSyncSchedule` em /estoque-sync (explica que o sync lê
+  TODOS os produtos da JohnDrop e só grava no Bling o que mudou). Horários exibidos no fuso de Brasília.
+- Agendamento está DESLIGADO por padrão; usuário decide o horário.

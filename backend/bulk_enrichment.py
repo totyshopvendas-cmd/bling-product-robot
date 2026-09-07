@@ -191,6 +191,7 @@ class BulkJob:
         self.started_at: Optional[str] = None
         self.finished_at: Optional[str] = None
         self.items: List[dict] = []  # per-product result log
+        self.missing_ids: List[str] = []  # SKUs que ficaram sem ID JohnDrop
         self._stop = False
         self._task: Optional[asyncio.Task] = None
 
@@ -213,6 +214,7 @@ class BulkJob:
             "started_at": self.started_at,
             "finished_at": self.finished_at,
             "items": self.items[-200:],  # cap returned list
+            "missing_ids_count": len(self.missing_ids),
         }
 
 
@@ -237,8 +239,27 @@ async def _persist_progress() -> None:
     await _persist(
         state=job.state, phase=job.phase, completed=job.completed, success=job.success,
         errors=job.errors, skipped=job.skipped, total=job.total, items=job.items[-500:],
+        missing_ids=job.missing_ids[-500:],
         current_sku=job.current_sku, note=job.note, finished_at=job.finished_at,
     )
+
+
+async def _notify_finished(label: str) -> None:
+    try:
+        import activity_center
+        n_missing = len(job.missing_ids)
+        level = "success" if job.state == "done" and job.errors == 0 else "warning"
+        title = f"{label} em lote {'concluído' if job.state == 'done' else job.state}"
+        message = f"{job.success} ok, {job.errors} erro(s), {job.completed}/{job.total} processados"
+        if n_missing:
+            message += f" · {n_missing} produto(s) ficaram SEM ID JohnDrop"
+        await activity_center.notify(
+            "bulk_done", level, title, message,
+            job_id=job.id, mode=job.mode, order=job.order, success=job.success, errors=job.errors,
+            total=job.total, missing_ids=job.missing_ids[:200], missing_ids_count=n_missing,
+        )
+    except Exception:
+        pass
 
 
 # ---------------------------------------------------------------- runners
@@ -293,6 +314,7 @@ def _reset_job(mode: str, order: str = "asc") -> None:
     job.errors = 0
     job.skipped = 0
     job.items = []
+    job.missing_ids = []
     job.started_at = datetime.now(timezone.utc).isoformat()
     job.finished_at = None
     job.current_sku = None
@@ -318,6 +340,8 @@ async def _process_job_items(product_ids: List[int], mode: str, label: str, star
 
         try:
             result = await _enrich_one(pid, mode)
+            if result.get("ok") and not result.get("johndrop_id") and job.current_sku not in job.missing_ids:
+                job.missing_ids.append(job.current_sku)
             if result.get("ok"):
                 job.success += 1
                 job.items.append({
@@ -379,6 +403,7 @@ async def _run_job(product_ids: List[int], mode: str = "full", order: str = "asc
         job.current_name = None
         job.finished_at = datetime.now(timezone.utc).isoformat()
         await _persist_progress()
+        await _notify_finished(label)
         await add_log(
             "info" if job.state == "done" else "warning",
             f"{label} em lote finalizado: {job.success} ok, {job.errors} erros, {job.skipped} pulados",
@@ -433,6 +458,7 @@ async def _run_query_job(selection: str, max_items: int, mode: str = "full", ord
         job.current_name = None
         job.finished_at = datetime.now(timezone.utc).isoformat()
         await _persist_progress()
+        await _notify_finished(label)
         await add_log(
             "info" if job.state == "done" else "warning",
             f"{label} em lote finalizado: {job.success} ok, {job.errors} erros, {job.skipped} pulados",
@@ -499,6 +525,7 @@ async def resume_interrupted() -> Optional[dict]:
     job.errors = int(doc.get("errors") or 0)
     job.skipped = int(doc.get("skipped") or 0)
     job.items = list(doc.get("items") or [])
+    job.missing_ids = list(doc.get("missing_ids") or [])
     job.note = "retomado após reinício do servidor"
     await add_log("warning", f"Lote {job.id[:8]} retomado após reinício ({completed}/{job.total})")
     if product_ids and completed < len(product_ids):

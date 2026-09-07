@@ -12,6 +12,11 @@ export const api = axios.create({
 
 export const endpoints = {
   dashboardStats: () => api.get("/dashboard/stats"),
+  activityOverview: () => api.get("/activity/overview"),
+  notificationRead: (id) => api.post(`/activity/notifications/${id}/read`),
+  notificationsReadAll: () => api.post("/activity/notifications/read-all"),
+  stockSyncSchedule: () => api.get("/stock-sync/schedule"),
+  saveStockSyncSchedule: (payload) => api.put("/stock-sync/schedule", payload),
 
   cleanTitle: (raw_title, sku, use_llm_fallback = false) =>
     api.post("/titles/clean", { raw_title, sku, use_llm_fallback }),

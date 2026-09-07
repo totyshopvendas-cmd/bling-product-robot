@@ -6,6 +6,7 @@ import {
 } from "lucide-react";
 import { api } from "@/lib/api";
 import { logger } from "@/lib/logger";
+import { StockSyncSchedule } from "@/components/StockSyncSchedule";
 
 const POLL_MS = 4000;
 
@@ -118,6 +119,8 @@ export default function StockSyncPage() {
       </div>
 
       {/* Summary cards */}
+      <StockSyncSchedule />
+
       <div className="grid grid-cols-2 md:grid-cols-5 gap-3">
         <Card
           testid="sync-card-total"

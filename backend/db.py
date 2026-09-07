@@ -25,3 +25,5 @@ async def init_indexes() -> None:
     await db.shopee_validation_reports.create_index("product_id", unique=True)
     await db.shopee_category_sync_runs.create_index([("started_at", -1)])
     await db.shopee_validation_runs.create_index([("started_at", -1)])
+    await db.notifications.create_index([("read", 1), ("created_at", -1)])
+    await db.bulk_jobs.create_index([("state", 1), ("started_at", -1)])

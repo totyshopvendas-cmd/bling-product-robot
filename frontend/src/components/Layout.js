@@ -37,12 +37,15 @@ const STATE_LABEL = {
 export default function Layout({ children }) {
   const location = useLocation();
   const [robotState, setRobotState] = useState("idle");
+  const [unread, setUnread] = useState(0);
   const [open, setOpen] = useState(false);
 
   const fetchStatus = useCallback(async () => {
     try {
       const { data } = await endpoints.robotStatus();
       setRobotState(data.state);
+      const act = await endpoints.activityOverview();
+      setUnread((act.data?.notifications || []).length);
     } catch (err) {
       logger.error("Failed to fetch robot status:", err);
     }
@@ -94,6 +97,11 @@ export default function Layout({ children }) {
               >
                 <Icon className="h-4 w-4" strokeWidth={2} />
                 <span>{label}</span>
+                {to === "/" && unread > 0 && (
+                  <span data-testid="nav-unread-badge" className={`ml-auto text-[11px] font-semibold px-1.5 py-0.5 rounded-sm ${active ? "bg-white text-[#EE7B22]" : "bg-[#EE7B22] text-white"}`}>
+                    {unread}
+                  </span>
+                )}
               </Link>
             );
           })}

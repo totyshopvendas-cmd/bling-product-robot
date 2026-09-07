@@ -1,0 +1,26 @@
+{
+  "summary": "Validated 'Central de Atividade' feature (Painel Acontecendo Agora + Avisos + Recent Logs + Sync Estoque schedule + notification badge). Backend: 7/7 pytest in test_activity_center.py — non-regression (dashboard/stats, bling/status connected), GET /api/activity/overview shape (bulk_job.order/resumed/missing_ids_count/missing_ids, stock_sync.running/last_run/schedule{enabled,time,tz,next_run_at}, worker.pending/processing/done/running/last_tick/current_skus, johndrop_ids, notifications[], recent_logs[]), PUT /api/stock-sync/schedule enable @23:45 (200, next_run_at populated) + GET reflects, PUT invalid time '99:99' (400), full bulk notification flow (POST /api/bling/enrich-bulk mode=supplier_stores order=asc with 2 SKUs → polled bulk-job to done ~15s → GET /api/activity/notifications?unread_only=true returns bulk_done notification titled 'Fornecedor + Multiloja em lote concluído' with details.missing_ids_count=0 → POST /notifications/{id}/read ok → item disappears from unread → POST /read-all ok), final cleanup PUT enabled:false restored. Frontend: '/' Painel — activity-now, live-bulk-job, live-stock-sync (contains live-sync-schedule), live-worker, notice-list, recent-logs all rendered; nav-unread-badge='1' shown in sidebar; clicked notice-dismiss-<id> → notice removed and badge disappeared after next poll (~4s). /estoque-sync — stock-sync-schedule-card + schedule-enabled/time/save/status all present; enable+set 23:45+save produced toast 'Sync automático ligado' and status 'Ligado · próxima execução: ter., 08/09, 02:45'; then uncheck+save produced toast 'Sync automático desligado' and status 'Desligado — ...'. 'Rodar agora' was NOT clicked.",
+  "backend_issues": { "critical": [], "minor": [] },
+  "frontend_issues": { "ui_bugs": [], "integration_issues": [], "design_issues": [] },
+  "test_report_links": [
+    "/app/backend/tests/test_activity_center.py",
+    "/app/test_reports/pytest/iteration_11.xml"
+  ],
+  "action_items": [],
+  "critical_code_review_comments": [
+    "activity_center.py: notification insert_one keeps mongo _id in memory only; API responses use projection {_id:0} — good.",
+    "activity_center._scheduler_loop: uses now.strftime('%H:%M') == sched['time'] — 30s poll granularity means schedule fires within the correct minute; robust once-per-day via last_auto_run_date. OK.",
+    "Layout.js: unread count is derived from overview.notifications length (which is already filtered to unread on backend, limit=20). If unread > 20, badge underreports — minor cosmetic; could use notifications endpoint 'unread' counter for accuracy, but not blocking.",
+    "ActivityNow live-sync-schedule text uses fmtTime on next_run_at which is ISO from server — renders localized 'pt-BR'. Working.",
+    "bulk_enrichment._notify_finished includes missing_ids[:200] + missing_ids_count in details — NoticeList uses that to render expandable SKU chips. Wired correctly."
+  ],
+  "updated_files": [
+    "/app/backend/tests/test_activity_center.py (new — 7 tests)"
+  ],
+  "success_rate": { "backend": "100%", "frontend": "100%" },
+  "test_credentials": "not required (Bling pre-connected)",
+  "seed_data_creation": "Ran 2 supplier_stores bulk jobs (product_ids=[16683835458,16683836927]) — created 2 bulk_done notifications; both marked read during test. Schedule left DISABLED at 06:00 default per instructions.",
+  "retest_needed": false,
+  "main_agent_can_self_test": true,
+  "context_for_next_testing_agent": "Iteration 11 (Central de Atividade) fully validated. Schedule is DISABLED. Do NOT trigger POST /api/stock-sync/run. Safe to re-run test_activity_center.py — the flow re-enables and disables the schedule as final step."
+}

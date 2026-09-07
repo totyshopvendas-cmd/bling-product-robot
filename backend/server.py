@@ -40,6 +40,7 @@ from image_proxy import router as image_proxy_router
 from diag_service import router as diag_router
 import stock_sync
 import stock_sync_bot
+import activity_center
 import category_mapping
 import category_mapping_bot
 from shopee_guard import router as shopee_router
@@ -103,6 +104,13 @@ async def _startup() -> None:
             logger.warning(f"Bulk job resumed: {resumed.get('id')} {resumed.get('completed')}/{resumed.get('total')}")
     except Exception as e:
         logger.warning(f"bulk job resume failed: {e}")
+    # Agendador diário do Sync de Estoque
+    try:
+        activity_center.STOCK_STATE = _STOCK_SYNC_STATE
+        activity_center.start_stock_sync_scheduler(_start_stock_sync)
+        logger.info("Stock sync scheduler started")
+    except Exception as e:
+        logger.warning(f"stock sync scheduler failed: {e}")
 
 
 @api.get("/")
@@ -504,18 +512,23 @@ async def _stock_sync_task() -> None:
         summary["catalog_count"] = scrape.get("catalog_count")
         summary["alerts_count"] = scrape.get("alerts_count")
         _STOCK_SYNC_STATE["last_summary"] = summary
+        await activity_center.notify(
+            "stock_sync_done", "success", "Sync de Estoque concluído",
+            f"{summary.get('total', 0)} SKUs verificados · {summary.get('stock_updates', 0)} estoque alterado · "
+            f"{summary.get('price_updates', 0)} preço alterado · {summary.get('unchanged', 0)} já iguais · "
+            f"{summary.get('not_found', 0)} sem cadastro no Bling",
+            run_id=run_id, **{k: summary.get(k) for k in ("total", "stock_updates", "price_updates", "unchanged", "not_found", "errors")},
+        )
     except Exception as e:
         logger.exception("stock_sync task failed: %s", e)
         _STOCK_SYNC_STATE["last_summary"] = {"error": str(e)[:200]}
         await stock_sync.fail_run(run_id, str(e)[:200])
+        await activity_center.notify("stock_sync_error", "error", "Sync de Estoque falhou", str(e)[:200], run_id=run_id)
     finally:
         _STOCK_SYNC_STATE["running"] = False
 
 
-@api.post("/stock-sync/run")
-async def stock_sync_run() -> dict:
-    """Trigger a manual stock-sync run (JohnDrop catalog + alerts → Bling).
-    Returns immediately; consult /stock-sync/status for progress."""
+async def _start_stock_sync() -> dict:
     if _STOCK_SYNC_STATE["running"]:
         return {"ok": False, "running": True, "message": "Sync já em execução"}
     import asyncio as _aio
@@ -523,6 +536,13 @@ async def stock_sync_run() -> dict:
     _STOCK_SYNC_STATE["started_at"] = datetime.now(timezone.utc).isoformat()
     _aio.create_task(_stock_sync_task())
     return {"ok": True, "running": True, "started_at": _STOCK_SYNC_STATE["started_at"]}
+
+
+@api.post("/stock-sync/run")
+async def stock_sync_run() -> dict:
+    """Trigger a manual stock-sync run (JohnDrop catalog + alerts → Bling).
+    Returns immediately; consult /stock-sync/status for progress."""
+    return await _start_stock_sync()
 
 
 @api.get("/stock-sync/status")
@@ -893,6 +913,7 @@ api.include_router(enrich_worker_router)
 api.include_router(image_proxy_router)
 api.include_router(diag_router)
 api.include_router(shopee_router)
+api.include_router(activity_center.router)
 app.include_router(api)
 
 app.add_middleware(
