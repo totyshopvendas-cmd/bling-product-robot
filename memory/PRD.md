@@ -488,3 +488,9 @@ categorias da loja marcadas (confirmado pelo usuário: lista completa da loja).
   depois rodar "Sincronizar categorias" e "Só analisar (prévia)" antes de "Validar e bloquear".
 - Aviso: hot reload do backend derruba jobs em memória; uma vez o worker uvicorn ficou travado (porta com backlog) e precisou de
   `supervisorctl restart backend`.
+
+### [2026-09-07] Usuário desistiu da parte Shopee
+- Pedido: "esquecer" a integração Shopee e manter o restante funcionando. Removidos o item "Shopee Guard" da sidebar e o card
+  em Configurações. Código backend/rota `/shopee-export` permanecem inertes (guardião só age com Shopee conectada — está
+  desconectada). Verificado: `multistore/apply` KA-192-5G → Amazon/Shopee/Kwai/Loja Virtual "ok"; Bling conectado.
+- NÃO retomar Shopee sem o usuário pedir explicitamente.
