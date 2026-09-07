@@ -6,6 +6,7 @@ import {
   AlertTriangle, Loader2, ChevronLeft, ChevronRight, Store,
 } from "lucide-react";
 import { toast } from "sonner";
+import { OrderPicker } from "@/components/OrderPicker";
 
 const PAGE_SIZE = 50;
 const JOB_POLL_MS = 2500;
@@ -33,6 +34,7 @@ export default function BlingBulkEnrichPage() {
   const [jdStatus, setJdStatus] = useState(null);
   const [multiAllOpen, setMultiAllOpen] = useState(false);
   const [multiMax, setMultiMax] = useState(500);
+  const [order, setOrder] = useState("asc");
   const pollRef = useRef(null);
 
   const fetchJdStatus = useCallback(async () => {
@@ -56,7 +58,7 @@ export default function BlingBulkEnrichPage() {
 
   const startMultistore = async (payload) => {
     try {
-      const { data } = await api.post("/bling/enrich-bulk", { ...payload, mode: "supplier_stores" });
+      const { data } = await api.post("/bling/enrich-bulk", { ...payload, mode: "supplier_stores", order });
       toast.success(`Fornecedor + Multiloja: ${data.total} produtos na fila`);
       setMultiAllOpen(false);
       fetchJob();
@@ -152,7 +154,7 @@ export default function BlingBulkEnrichPage() {
       return;
     }
     try {
-      const { data } = await api.post("/bling/enrich-bulk", { product_ids: ids });
+      const { data } = await api.post("/bling/enrich-bulk", { product_ids: ids, order });
       toast.success(`Lote iniciado: ${data.total} produtos`);
       refreshJob();
     } catch (err) {
@@ -165,8 +167,11 @@ export default function BlingBulkEnrichPage() {
       const { data } = await api.post("/bling/enrich-bulk", {
         enrich_all_not_enriched: true,
         max_items: maxItems,
+        order,
       });
-      toast.success("Varredura iniciada — estou buscando os pendentes mais antigos em segundo plano");
+      toast.success(order === "desc"
+        ? "Varredura iniciada — buscando os pendentes mais novos primeiro"
+        : "Varredura iniciada — buscando os pendentes mais antigos primeiro");
       setEnrichAllOpen(false);
       refreshJob();
     } catch (err) {
@@ -197,10 +202,11 @@ export default function BlingBulkEnrichPage() {
         <p className="text-sm text-muted-foreground mt-1 max-w-3xl">
           Aba <strong>Últimos 50</strong> mostra os SKUs mais recentes cadastrados pelo robô da JohnDrop
           (selecione apenas os que precisam ser revisados). Os demais filtros varrem todo o catálogo
-          Bling <strong>do mais antigo para o mais novo</strong>. Re-enriquecer revê <strong>todo o cadastro</strong>: descrição, bullets, marca,
-          categoria, fornecedor, variações com códigos (SKU + sigla) e distribuição de estoque.
-          Ao final de cada produto, grava o <strong>ID JohnDrop</strong> no fornecedor JONH VARIEDADES e
-          configura as lojas (Loja Virtual, Amazon, Kwai, Shopee).
+          Bling na ordem que você escolher (<strong>antigo → novo</strong> ou <strong>novo → antigo</strong>). Cada produto sai
+          <strong> completo</strong>: descrição, bullets, marca, categoria, variações com códigos, ID JohnDrop,
+          fornecedor JONH VARIEDADES e as 4 lojas (Loja Virtual, Amazon, Kwai, Shopee). Produtos que já têm
+          descrição pronta <strong>não gastam IA</strong> — só completam o que falta. Se o servidor reiniciar,
+          o lote <strong>continua sozinho</strong> de onde parou.
         </p>
       </div>
 
@@ -221,6 +227,8 @@ export default function BlingBulkEnrichPage() {
               )}
               <span className="label-overline">
                 {job.mode === "supplier_stores" ? "Fornecedor + Multiloja" : "Enriquecimento"} · {job.phase === "collecting" ? "coletando" : job.state}{" "}— {job.completed}/{job.total} ({pct}%)
+                {job.order === "desc" ? " · novo → antigo" : " · antigo → novo"}
+                {job.resumed ? " · retomado" : ""}
               </span>
             </div>
             {running && (
@@ -373,7 +381,7 @@ export default function BlingBulkEnrichPage() {
           className="bg-zinc-900 text-white text-sm font-medium px-4 py-2 rounded-sm hover:bg-zinc-700 disabled:opacity-40 inline-flex items-center gap-2"
         >
           <Layers className="h-4 w-4" />
-          Revisar todos pendentes (antigos → novos)
+          Revisar todos pendentes (antigo → novo ou novo → antigo)
         </button>
 
         <button
@@ -518,6 +526,7 @@ export default function BlingBulkEnrichPage() {
               com o ID da JohnDrop e configura Loja Virtual, Amazon, Kwai e Shopee (ID do fornecedor
               + todas as categorias). Produtos já corretos são apenas conferidos.
             </p>
+            <OrderPicker value={order} onChange={setOrder} idPrefix="multistore-order" />
             <div className="flex flex-col gap-1">
               <span className="label-overline">Limite máximo de produtos</span>
               <input
@@ -554,12 +563,13 @@ export default function BlingBulkEnrichPage() {
       {enrichAllOpen && (
         <div className="fixed inset-0 bg-black/40 flex items-center justify-center z-50 p-4">
           <div className="bg-white border border-border rounded-sm max-w-md w-full p-6 space-y-4">
-            <h2 className="font-display text-xl font-bold">Enriquecer TODOS não enriquecidos</h2>
+            <h2 className="font-display text-xl font-bold">Enriquecer TODOS os pendentes</h2>
             <p className="text-sm text-zinc-600">
-              O sistema vai varrer seu catálogo Bling <strong>do mais antigo para o mais novo</strong>, encontrar os produtos pendentes e
-              colocá-los na fila. Cada produto consome ~3 chamadas à IA (descrição curta,
-              8 bullets, categoria).
+              O sistema vai varrer seu catálogo Bling na ordem escolhida, encontrar os produtos pendentes
+              (falta conteúdo, ID JohnDrop, fornecedor ou lojas) e completar cada um. A IA só é usada
+              quando o produto ainda não tem descrição/bullets (~3 chamadas).
             </p>
+            <OrderPicker value={order} onChange={setOrder} idPrefix="bulk-order" />
             <div className="flex flex-col gap-1">
               <span className="label-overline">Limite máximo de produtos</span>
               <input

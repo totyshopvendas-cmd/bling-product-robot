@@ -12,10 +12,16 @@ from typing import Optional, List
 
 import bling_service
 import bling_enrichment
+from db import db
 from robot_service import add_log
 
 
 # ---------------------------------------------------------------- helpers
+
+def _has_content(product: dict) -> bool:
+    """Descrição curta + complementar já preenchidas → não gastar IA de novo."""
+    return bool((product.get("descricaoCurta") or "").strip()) and bool((product.get("descricaoComplementar") or "").strip())
+
 
 def _is_core_enriched(product: dict) -> bool:
     """Campos centrais do projeto já aplicados no produto."""
@@ -44,8 +50,8 @@ async def _fetch_full(product_id: int) -> Optional[dict]:
     return body.get("data")
 
 
-async def _collect_top_level_overviews(busca: str = "", max_items: int = 5000) -> List[dict]:
-    """Lista pais/simples do Bling ordenados do mais antigo para o mais novo."""
+async def _collect_top_level_overviews(busca: str = "", max_items: int = 5000, order: str = "asc") -> List[dict]:
+    """Lista pais/simples do Bling ordenados por ID (asc = antigo→novo, desc = novo→antigo)."""
     items: List[dict] = []
     pagina = 1
     while pagina < 100 and len(items) < max_items:
@@ -67,7 +73,7 @@ async def _collect_top_level_overviews(busca: str = "", max_items: int = 5000) -
         if len(page_items) < 100:
             break
         pagina += 1
-    items.sort(key=lambda it: int(it.get("id") or 0))
+    items.sort(key=lambda it: int(it.get("id") or 0), reverse=(order == "desc"))
     return items[:max_items]
 
 
@@ -171,6 +177,8 @@ class BulkJob:
         self.id: Optional[str] = None
         self.state: str = "idle"  # idle | running | stopped | done | error
         self.mode: str = "full"
+        self.order: str = "asc"
+        self.resumed: bool = False
         self.phase: str = "idle"  # idle | collecting | processing
         self.note: Optional[str] = None
         self.total: int = 0
@@ -191,6 +199,8 @@ class BulkJob:
             "id": self.id,
             "state": self.state,
             "mode": self.mode,
+            "order": self.order,
+            "resumed": self.resumed,
             "phase": self.phase,
             "note": self.note,
             "total": self.total,
@@ -207,6 +217,28 @@ class BulkJob:
 
 
 job = BulkJob()
+
+
+async def _persist(**fields) -> None:
+    """Espelha o estado do job no Mongo para retomar após reinício do servidor."""
+    if not job.id:
+        return
+    try:
+        await db.bulk_jobs.update_one(
+            {"job_id": job.id},
+            {"$set": {"job_id": job.id, "updated_at": datetime.now(timezone.utc).isoformat(), **fields}},
+            upsert=True,
+        )
+    except Exception:
+        pass
+
+
+async def _persist_progress() -> None:
+    await _persist(
+        state=job.state, phase=job.phase, completed=job.completed, success=job.success,
+        errors=job.errors, skipped=job.skipped, total=job.total, items=job.items[-500:],
+        current_sku=job.current_sku, note=job.note, finished_at=job.finished_at,
+    )
 
 
 # ---------------------------------------------------------------- runners
@@ -228,6 +260,8 @@ async def _enrich_one(product_id: int, mode: str = "full") -> dict:
             res["reason"] = res.get("supplier") if str(res.get("supplier", "")).startswith("error") else \
                 "; ".join(f"{k}: {v}" for k, v in (res.get("stores") or {}).items() if str(v).startswith("error"))
         return res
+    if _has_content(full):
+        return await bling_enrichment.complete_existing_product(product_id, sku, full)
     return await bling_enrichment.enrich_product_by_sku(sku, name, raw_desc)
 
 
@@ -242,12 +276,15 @@ def _result_message(result: dict) -> str:
         parts.append("lojas: " + ", ".join(f"{k}={v}" for k, v in stores.items()))
     if not result.get("johndrop_id"):
         parts.append("sem ID JohnDrop")
-    return ("enriquecido · " if "variations_detected" in result else "") + (" · ".join(parts) or "ok")
+    prefix = "completado sem IA · " if result.get("skipped_llm") else ("enriquecido · " if "variations_detected" in result else "")
+    return prefix + (" · ".join(parts) or "ok")
 
 
-def _reset_job(mode: str) -> None:
+def _reset_job(mode: str, order: str = "asc") -> None:
     job.state = "running"
     job.mode = mode
+    job.order = order
+    job.resumed = False
     job.phase = "processing"
     job.note = None
     job.total = 0
@@ -262,11 +299,15 @@ def _reset_job(mode: str) -> None:
     job.current_name = None
 
 
-async def _process_job_items(product_ids: List[int], mode: str, label: str) -> None:
+async def _process_job_items(product_ids: List[int], mode: str, label: str, start_index: int = 0) -> None:
     job.phase = "processing"
     job.total = len(product_ids)
-    await add_log("info", f"{label} em lote iniciado: {job.total} produtos")
-    for pid in product_ids:
+    await _persist(product_ids=product_ids, total=job.total, phase="processing")
+    if start_index:
+        await add_log("info", f"{label} em lote retomado: {start_index}/{job.total} já feitos")
+    else:
+        await add_log("info", f"{label} em lote iniciado: {job.total} produtos")
+    for pid in product_ids[start_index:]:
         if job._stop:
             job.state = "stopped"
             await add_log("warning", f"{label} em lote interrompido pelo usuário")
@@ -307,11 +348,16 @@ async def _process_job_items(product_ids: List[int], mode: str, label: str) -> N
             await add_log("error", f"Bulk enrich {pid}: {e}")
 
         job.completed += 1
+        await _persist_progress()
 
 
-async def _run_job(product_ids: List[int], mode: str = "full") -> None:
-    _reset_job(mode)
+async def _run_job(product_ids: List[int], mode: str = "full", order: str = "asc", start_index: int = 0, resumed: bool = False) -> None:
+    if not resumed:
+        _reset_job(mode, order)
+    job.resumed = resumed
+    job.total = len(product_ids)
     label = "Fornecedor + Multiloja" if mode == "supplier_stores" else "Enriquecimento"
+    await _persist(mode=mode, order=order, selection="ids", state="running", started_at=job.started_at, product_ids=product_ids)
 
     try:
         import johndrop_products
@@ -321,7 +367,7 @@ async def _run_job(product_ids: List[int], mode: str = "full") -> None:
         await add_log("warning", f"IDs JohnDrop: não foi possível atualizar antes do lote ({str(e)[:100]})")
 
     try:
-        await _process_job_items(product_ids, mode, label)
+        await _process_job_items(product_ids, mode, label, start_index=start_index)
         if job.state == "running":
             job.state = "done"
     except Exception as e:
@@ -332,18 +378,24 @@ async def _run_job(product_ids: List[int], mode: str = "full") -> None:
         job.current_sku = None
         job.current_name = None
         job.finished_at = datetime.now(timezone.utc).isoformat()
+        await _persist_progress()
         await add_log(
             "info" if job.state == "done" else "warning",
             f"{label} em lote finalizado: {job.success} ok, {job.errors} erros, {job.skipped} pulados",
         )
 
 
-async def _run_query_job(selection: str, max_items: int, mode: str = "full") -> None:
-    _reset_job(mode)
+async def _run_query_job(selection: str, max_items: int, mode: str = "full", order: str = "asc", resumed: bool = False) -> None:
+    _reset_job(mode, order)
+    job.resumed = resumed
+    if resumed:
+        job.note = "retomado após reinício do servidor"
     label = "Fornecedor + Multiloja" if mode == "supplier_stores" else "Enriquecimento"
     job.phase = "collecting"
-    job.note = "varrendo catálogo do mais antigo para o mais novo"
-    await add_log("info", f"{label}: iniciando varredura do catálogo ({selection})")
+    job.note = "varrendo catálogo " + ("do mais novo para o mais antigo" if order == "desc" else "do mais antigo para o mais novo")
+    await _persist(mode=mode, order=order, selection=selection, max_items=max_items, state="running",
+                   started_at=job.started_at, phase="collecting", product_ids=[])
+    await add_log("info", f"{label}: iniciando varredura do catálogo ({selection}, {order})")
 
     try:
         import johndrop_products
@@ -354,9 +406,9 @@ async def _run_query_job(selection: str, max_items: int, mode: str = "full") -> 
 
     try:
         if selection == "not_enriched":
-            product_ids = await collect_not_enriched_ids(max_items=max_items)
+            product_ids = await collect_not_enriched_ids(max_items=max_items, order=order)
         else:
-            product_ids = await collect_all_ids(max_items=max_items)
+            product_ids = await collect_all_ids(max_items=max_items, order=order)
         job.total = len(product_ids)
         job.note = f"{job.total} produto(s) encontrados"
         if not product_ids:
@@ -380,44 +432,91 @@ async def _run_query_job(selection: str, max_items: int, mode: str = "full") -> 
         job.current_sku = None
         job.current_name = None
         job.finished_at = datetime.now(timezone.utc).isoformat()
+        await _persist_progress()
         await add_log(
             "info" if job.state == "done" else "warning",
             f"{label} em lote finalizado: {job.success} ok, {job.errors} erros, {job.skipped} pulados",
         )
 
 
-async def start(product_ids: List[int], mode: str = "full") -> dict:
+async def start(product_ids: List[int], mode: str = "full", order: str = "asc") -> dict:
     if job.state == "running":
         return {"ok": False, "reason": "job em execução"}
     if not product_ids:
         return {"ok": False, "reason": "lista vazia"}
+    product_ids = sorted(product_ids, reverse=(order == "desc"))
     job.id = str(uuid.uuid4())
     job._stop = False
-    job._task = asyncio.create_task(_run_job(product_ids, mode))
-    return {"ok": True, "job_id": job.id, "total": len(product_ids), "mode": mode}
+    job._task = asyncio.create_task(_run_job(product_ids, mode, order))
+    return {"ok": True, "job_id": job.id, "total": len(product_ids), "mode": mode, "order": order}
 
 
-async def start_query(selection: str, max_items: int, mode: str = "full") -> dict:
+async def start_query(selection: str, max_items: int, mode: str = "full", order: str = "asc") -> dict:
     if job.state == "running":
         return {"ok": False, "reason": "job em execução"}
     if selection not in ("not_enriched", "all_products"):
         return {"ok": False, "reason": "selection inválido"}
     job.id = str(uuid.uuid4())
     job._stop = False
-    job._task = asyncio.create_task(_run_query_job(selection, max_items, mode))
+    job._task = asyncio.create_task(_run_query_job(selection, max_items, mode, order))
     return {
         "ok": True,
         "job_id": job.id,
         "total": 0,
         "mode": mode,
+        "order": order,
         "phase": "collecting",
         "selection": selection,
     }
 
 
-async def collect_all_ids(max_items: int = 2000) -> List[int]:
-    """IDs de todos os produtos pais/simples do mais antigo para o mais novo."""
-    overviews = await _collect_top_level_overviews(max_items=max_items)
+async def resume_interrupted() -> Optional[dict]:
+    """No boot do servidor: retoma o último lote que estava rodando quando o processo caiu."""
+    if job.state == "running":
+        return None
+    doc = await db.bulk_jobs.find_one({"state": "running"}, sort=[("started_at", -1)])
+    if not doc:
+        return None
+    await db.bulk_jobs.update_many(
+        {"state": "running", "job_id": {"$ne": doc["job_id"]}},
+        {"$set": {"state": "interrupted"}},
+    )
+    mode = doc.get("mode") or "full"
+    order = doc.get("order") or "asc"
+    product_ids = [int(x) for x in (doc.get("product_ids") or [])]
+    completed = int(doc.get("completed") or 0)
+    job.id = doc["job_id"]
+    job._stop = False
+    job.mode = mode
+    job.order = order
+    job.state = "running"
+    job.resumed = True
+    job.started_at = doc.get("started_at") or datetime.now(timezone.utc).isoformat()
+    job.finished_at = None
+    job.total = int(doc.get("total") or len(product_ids))
+    job.completed = completed
+    job.success = int(doc.get("success") or 0)
+    job.errors = int(doc.get("errors") or 0)
+    job.skipped = int(doc.get("skipped") or 0)
+    job.items = list(doc.get("items") or [])
+    job.note = "retomado após reinício do servidor"
+    await add_log("warning", f"Lote {job.id[:8]} retomado após reinício ({completed}/{job.total})")
+    if product_ids and completed < len(product_ids):
+        job._task = asyncio.create_task(_run_job(product_ids, mode, order, start_index=completed, resumed=True))
+    elif product_ids:
+        job.state = "done"
+        job.finished_at = datetime.now(timezone.utc).isoformat()
+        await _persist_progress()
+    else:
+        job._task = asyncio.create_task(
+            _run_query_job(doc.get("selection") or "not_enriched", int(doc.get("max_items") or 500), mode, order, resumed=True)
+        )
+    return job.to_dict()
+
+
+async def collect_all_ids(max_items: int = 2000, order: str = "asc") -> List[int]:
+    """IDs de todos os produtos pais/simples na ordem pedida."""
+    overviews = await _collect_top_level_overviews(max_items=max_items, order=order)
     return [int(it["id"]) for it in overviews if it.get("id")][:max_items]
 
 
@@ -552,14 +651,14 @@ async def list_recent_skus(limit: int = 50) -> dict:
     }
 
 
-async def collect_not_enriched_ids(max_items: int = 500) -> List[int]:
-    """Coleta os produtos pendentes do mais antigo para o mais novo.
+async def collect_not_enriched_ids(max_items: int = 500, order: str = "asc") -> List[int]:
+    """Coleta os produtos pendentes na ordem pedida.
 
     Pendente = falta qualquer etapa do projeto (conteúdo, ID JohnDrop,
     fornecedor ou multiloja).
     """
     ids: List[int] = []
-    overviews = await _collect_top_level_overviews(max_items=5000)
+    overviews = await _collect_top_level_overviews(max_items=5000, order=order)
     for ov in overviews:
         pid = ov.get("id")
         full = await _fetch_full(pid) if pid else None

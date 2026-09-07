@@ -57,10 +57,14 @@ export default function StockSyncPage() {
   const lastRun = status?.last_run;
   const liveSummary = status?.in_memory_summary;
   const report = lastRun?.reports || liveSummary?.reports || [];
-  const liveProgress = status?.running ? (lastRun || {}) : (lastRun || {});
+  const liveProgress = lastRun || {};
+  const phaseLabel = lastRun?.phase_label || (lastRun?.phase ? lastRun.phase : null);
+  const PHASES = ["login", "catalogo", "alertas", "aplicando_bling"];
+  const phaseIndex = PHASES.indexOf(lastRun?.phase);
 
   const counts = {
     updated: report.filter((r) => r.stock_applied || r.price_applied).length,
+    unchanged: report.filter((r) => r.found_in_bling && !r.error && !r.stock_applied && !r.price_applied).length,
     not_found: report.filter((r) => r.error === "not_in_bling").length,
     errors: report.filter((r) => r.error && r.error !== "not_in_bling").length,
     total: report.length,
@@ -69,6 +73,7 @@ export default function StockSyncPage() {
   const filtered = report.filter((r) => {
     if (filter === "all") return true;
     if (filter === "updated") return r.stock_applied || r.price_applied;
+    if (filter === "unchanged") return r.found_in_bling && !r.error && !r.stock_applied && !r.price_applied;
     if (filter === "not_found") return r.error === "not_in_bling";
     if (filter === "errors") return r.error && r.error !== "not_in_bling";
     return true;
@@ -83,12 +88,10 @@ export default function StockSyncPage() {
             Sincronização de Estoque
           </h1>
           <p className="text-sm text-muted-foreground mt-1 max-w-3xl">
-            O robô faz login na JohnDrop, varre <strong>Meus Produtos</strong> + os{" "}
-            <strong>Alertas</strong> do sino e atualiza estoque e preço no Bling.
-            Variações são distribuídas conforme a descrição (cores esgotadas ficam
-            em 0; com número específico recebem aquele valor; o restante é dividido
-            igualmente). Agora a tela mostra o <strong>progresso real</strong>, o SKU atual e o
-            resumo do que foi alterado.
+            O robô entra na JohnDrop, lê <strong>Meus Produtos</strong> + os <strong>Alertas</strong> do sino
+            e compara com o Bling. Só grava quando o valor mudou: cada linha abaixo diz em texto simples
+            o que foi feito (<em>antes → depois</em>). Variações: cor esgotada fica em 0, cor com número
+            recebe aquele número, o restante é dividido igualmente.
           </p>
         </div>
         <button
@@ -115,19 +118,26 @@ export default function StockSyncPage() {
       </div>
 
       {/* Summary cards */}
-      <div className="grid grid-cols-2 md:grid-cols-4 gap-3">
+      <div className="grid grid-cols-2 md:grid-cols-5 gap-3">
         <Card
           testid="sync-card-total"
           icon={<Package className="h-4 w-4" />}
-          label="SKUs processados"
+          label="SKUs verificados"
           value={counts.total}
         />
         <Card
           testid="sync-card-updated"
           icon={<CheckCircle2 className="h-4 w-4 text-emerald-600" />}
-          label="Atualizados"
+          label="Alterados no Bling"
           value={counts.updated}
           tone="emerald"
+        />
+        <Card
+          testid="sync-card-unchanged"
+          icon={<CheckCircle2 className="h-4 w-4 text-zinc-400" />}
+          label="Já estavam iguais"
+          value={counts.unchanged}
+          tone="zinc"
         />
         <Card
           testid="sync-card-notfound"
@@ -149,21 +159,47 @@ export default function StockSyncPage() {
       {running && (
         <div
           data-testid="sync-running-banner"
-          className="border border-orange-200 bg-orange-50 px-4 py-3 text-sm text-orange-900 flex items-center gap-3"
+          className="border border-orange-200 bg-orange-50 px-4 py-3 text-sm text-orange-900 space-y-2"
         >
-          <Loader2 className="h-4 w-4 animate-spin" />
-          <span>
-            Sincronização em andamento desde{" "}
-            <strong>{(status?.started_at || "").slice(11, 19)}</strong> — pode demorar
-            até 10-15 min para varrer todo o catálogo.
-            {liveProgress?.processed ? (
-              <>
-                {" "}Processados: <strong>{liveProgress.processed}</strong>
-                {liveProgress?.total ? <> / <strong>{liveProgress.total}</strong></> : null}
-                {liveProgress?.current_sku ? <> · atual: <strong>{liveProgress.current_sku}</strong></> : null}
-              </>
-            ) : null}
-          </span>
+          <div className="flex items-center gap-3">
+            <Loader2 className="h-4 w-4 animate-spin" />
+            <span>
+              <strong data-testid="sync-phase-label">{phaseLabel || "Iniciando"}</strong>
+              {" "}· desde {(status?.started_at || "").slice(11, 19)}
+              {lastRun?.phase === "aplicando_bling" && liveProgress?.total ? (
+                <>
+                  {" "}— SKU <strong>{liveProgress.processed || 0}</strong> de <strong>{liveProgress.total}</strong>
+                  {liveProgress?.current_sku ? <> (atual: <span className="font-mono">{liveProgress.current_sku}</span>)</> : null}
+                  {" "}· alterados: <strong>{liveProgress.stock_updates || 0}</strong> estoque, <strong>{liveProgress.price_updates || 0}</strong> preço
+                </>
+              ) : null}
+            </span>
+          </div>
+          <ol className="flex flex-wrap gap-2 text-xs" data-testid="sync-phase-steps">
+            {[
+              ["login", "1. Entrar na JohnDrop"],
+              ["catalogo", "2. Ler Meus Produtos"],
+              ["alertas", "3. Ler Alertas"],
+              ["aplicando_bling", "4. Aplicar no Bling"],
+            ].map(([id, label], i) => (
+              <li
+                key={id}
+                className={`px-2 py-1 border rounded-sm ${
+                  i < phaseIndex ? "border-emerald-300 bg-emerald-50 text-emerald-800"
+                    : i === phaseIndex ? "border-orange-400 bg-white font-semibold"
+                    : "border-orange-200 text-orange-700/60"
+                }`}
+              >
+                {label}
+              </li>
+            ))}
+          </ol>
+        </div>
+      )}
+
+      {lastRun?.status === "error" && !running && (
+        <div className="border border-rose-200 bg-rose-50 px-4 py-3 text-sm text-rose-900" data-testid="sync-error-banner">
+          A última sincronização falhou em <strong>{lastRun.phase_label || lastRun.phase}</strong>: {lastRun.error}
         </div>
       )}
 
@@ -178,7 +214,8 @@ export default function StockSyncPage() {
       <div className="flex items-center gap-2 text-sm">
         {[
           { id: "all", label: "Todos" },
-          { id: "updated", label: "Atualizados" },
+          { id: "updated", label: "Alterados" },
+          { id: "unchanged", label: "Já iguais" },
           { id: "not_found", label: "Sem Bling" },
           { id: "errors", label: "Erros" },
         ].map((f) => (
@@ -215,10 +252,10 @@ export default function StockSyncPage() {
               <tr>
                 <th className="px-3 py-2 text-left">SKU</th>
                 <th className="px-3 py-2 text-left">Fonte</th>
-                <th className="px-3 py-2 text-right">Novo Estoque</th>
-                <th className="px-3 py-2 text-right">Novo Preço</th>
+                <th className="px-3 py-2 text-right">Estoque JohnDrop</th>
+                <th className="px-3 py-2 text-right">Preço JohnDrop</th>
                 <th className="px-3 py-2 text-center">Formato</th>
-                <th className="px-3 py-2 text-left">Resultado</th>
+                <th className="px-3 py-2 text-left">O que foi feito no Bling</th>
               </tr>
             </thead>
             <tbody>
@@ -261,37 +298,28 @@ export default function StockSyncPage() {
                         </span>
                       ) : "—"}
                     </td>
-                    <td className="px-3 py-2">
+                    <td className="px-3 py-2" data-testid={`sync-summary-${r.sku}`}>
                       {r.error === "not_in_bling" ? (
                         <span className="inline-flex items-center gap-1 text-xs text-zinc-600">
-                          <AlertTriangle className="h-3 w-3" /> Sem cadastro
+                          <AlertTriangle className="h-3 w-3" /> Sem cadastro no Bling — nada feito
                         </span>
                       ) : r.error ? (
                         <span className="inline-flex items-center gap-1 text-xs text-rose-700">
-                          <XCircle className="h-3 w-3" /> {r.error}
+                          <XCircle className="h-3 w-3" /> {r.summary || r.error}
                         </span>
                       ) : (
-                        <span className="inline-flex flex-wrap items-center gap-1 text-xs">
+                        <span className="inline-flex flex-wrap items-center gap-2 text-xs">
+                          <span className={r.stock_applied || r.price_applied ? "text-emerald-800 font-medium" : "text-zinc-500"}>
+                            {r.summary || (r.stock_applied || r.price_applied ? "Alterado" : "Sem mudança")}
+                          </span>
                           {r.stock_applied && (
                             <span className="inline-flex items-center gap-1 px-2 py-0.5 bg-emerald-50 text-emerald-800 border border-emerald-200">
-                              <Package className="h-3 w-3" /> estoque ok
+                              <Package className="h-3 w-3" /> estoque gravado
                             </span>
                           )}
                           {r.price_applied && (
                             <span className="inline-flex items-center gap-1 px-2 py-0.5 bg-blue-50 text-blue-800 border border-blue-200">
-                              <Tag className="h-3 w-3" /> preço ok
-                            </span>
-                          )}
-                          {!r.stock_applied && !r.price_applied && r.found_in_bling && (
-                            <span className="text-xs text-zinc-500">sem mudança</span>
-                          )}
-                          {r.distribution && Object.keys(r.distribution).length > 0 && (
-                            <span className="text-xs text-zinc-500">
-                              {Object.entries(r.distribution)
-                                .slice(0, 4)
-                                .map(([k, v]) => `${k}:${v}`)
-                                .join(" • ")}
-                              {Object.keys(r.distribution).length > 4 ? " …" : ""}
+                              <Tag className="h-3 w-3" /> preço gravado
                             </span>
                           )}
                         </span>
@@ -314,7 +342,8 @@ export default function StockSyncPage() {
           Catálogo: {lastRun.catalog_count ?? liveSummary?.catalog_count ?? "—"} •
           Alertas: {lastRun.alerts_count ?? liveSummary?.alerts_count ?? "—"} •
           Estoque alterado: {lastRun.stock_updates ?? "—"} •
-          Preço alterado: {lastRun.price_updates ?? "—"}
+          Preço alterado: {lastRun.price_updates ?? "—"} •
+          Já iguais: {lastRun.unchanged ?? counts.unchanged}
         </div>
       )}
     </div>

@@ -494,3 +494,23 @@ categorias da loja marcadas (confirmado pelo usuário: lista completa da loja).
   em Configurações. Código backend/rota `/shopee-export` permanecem inertes (guardião só age com Shopee conectada — está
   desconectada). Verificado: `multistore/apply` KA-192-5G → Amazon/Shopee/Kwai/Loja Virtual "ok"; Bling conectado.
 - NÃO retomar Shopee sem o usuário pedir explicitamente.
+
+### [2026-09-07] Lote resumível + ordem novo→antigo + IA só quando falta + Sync Estoque claro (agent-tested, iteration_10 100%)
+- **Retomar lote após reinício**: `bulk_enrichment` espelha o job em Mongo `bulk_jobs` (product_ids, completed, items…);
+  `server._startup` chama `bulk_enrichment.resume_interrupted()` que continua do índice `completed`. Verificado com
+  `supervisorctl restart backend` no meio de um lote (3/3 concluído, `resumed:true`, nota "retomado após reinício").
+- **Causa raiz do "servidor travado" após hot reload**: processo antigo do uvicorn ficava vivo esperando filho Playwright
+  (node driver) → o novo processo nunca subia (porta 8001 com backlog, curl 000). Fix: `@app.on_event("shutdown")` agenda
+  `os._exit(0)` em 5s. Se acontecer de novo: `kill -9` do `spawn_main` antigo + `supervisorctl restart backend`.
+- **Ordem do lote**: `order` (`asc`|`desc`) em `POST /bling/enrich-bulk` (ids, not_enriched, all_products); UI `OrderPicker`
+  nos dois modais de "/bling-lote"; card do job mostra "antigo → novo"/"novo → antigo" e "retomado".
+- **Enriquecimento completo sem gastar IA**: modo `full` no lote usa `bling_enrichment.complete_existing_product()` quando o
+  produto já tem descricaoCurta+descricaoComplementar (metadados + variações + fornecedor + 4 lojas, sem LLM). Mensagem
+  "completado sem IA". Escolha explícita do usuário.
+- **Sync Estoque**: fases (`login`→`catalogo`→`alertas`→`aplicando_bling`, `phase_label` em pt) gravadas em `stock_sync_runs`
+  via `start_run/set_phase/fail_run`; `stock_sync_bot.collect_supplier_items(on_phase=...)`; por SKU `summary` legível
+  ("Estoque 12 → 20 (Preto 10, Rosa 10) · Preço R$ 9,90 → R$ 12,00" / "Estoque já estava em 20"); não grava no Bling quando
+  igual (`stock_unchanged`, contador `unchanged`); variações só gravam filhos cujo saldo mudou e pai só zera se algo mudou.
+  UI: banner com passos, card "Já estavam iguais", filtro "Já iguais", coluna "O que foi feito no Bling".
+- Preview hiberna ~15 min sem uso (plataforma). Para 24/7: Deploy (50 créditos/mês). Usuário não entendeu a pergunta sobre
+  isso — explicar de forma simples quando perguntar.

@@ -53,6 +53,14 @@ app = FastAPI(title="TotyShop Automation")
 api = APIRouter(prefix="/api")
 
 
+@app.on_event("shutdown")
+async def _shutdown() -> None:
+    # Processos filhos do Playwright podem travar o encerramento e impedir o
+    # reload/restart de subir o novo servidor. Garante saída em até 5s.
+    import threading
+    threading.Timer(5.0, lambda: os._exit(0)).start()
+
+
 @app.on_event("startup")
 async def _startup() -> None:
     try:
@@ -88,6 +96,13 @@ async def _startup() -> None:
         logger.info("Enrich worker started")
     except Exception as e:
         logger.warning(f"enrich worker start failed: {e}")
+    # Retoma lote interrompido por reinício do servidor
+    try:
+        resumed = await bulk_enrichment.resume_interrupted()
+        if resumed:
+            logger.warning(f"Bulk job resumed: {resumed.get('id')} {resumed.get('completed')}/{resumed.get('total')}")
+    except Exception as e:
+        logger.warning(f"bulk job resume failed: {e}")
 
 
 @api.get("/")
@@ -476,16 +491,23 @@ _STOCK_SYNC_STATE = {"running": False, "started_at": None, "last_summary": None}
 
 
 async def _stock_sync_task() -> None:
+    import uuid as _uuid
+    run_id = str(_uuid.uuid4())
+    await stock_sync.start_run(run_id)
     try:
-        scrape = await stock_sync_bot.collect_supplier_items()
+        scrape = await stock_sync_bot.collect_supplier_items(
+            on_phase=lambda phase: stock_sync.set_phase(run_id, phase),
+        )
         items = scrape.get("items") or []
-        summary = await stock_sync.run_sync(items)
+        await stock_sync.set_phase(run_id, "aplicando_bling", catalog_count=scrape.get("catalog_count"), alerts_count=scrape.get("alerts_count"))
+        summary = await stock_sync.run_sync(items, run_id=run_id)
         summary["catalog_count"] = scrape.get("catalog_count")
         summary["alerts_count"] = scrape.get("alerts_count")
         _STOCK_SYNC_STATE["last_summary"] = summary
     except Exception as e:
         logger.exception("stock_sync task failed: %s", e)
         _STOCK_SYNC_STATE["last_summary"] = {"error": str(e)[:200]}
+        await stock_sync.fail_run(run_id, str(e)[:200])
     finally:
         _STOCK_SYNC_STATE["running"] = False
 
@@ -748,32 +770,35 @@ class BulkEnrichRequest(BaseModel):
     all_products: bool = False
     mode: str = "full"  # full | supplier_stores
     max_items: int = 500
+    order: str = "asc"  # asc = antigo→novo | desc = novo→antigo
 
 
 @api.post("/bling/enrich-bulk")
 async def bling_enrich_bulk(payload: BulkEnrichRequest) -> dict:
     """Start a background bulk job.
 
-    mode="full": enriquecimento completo (IA + fornecedor + multiloja).
+    mode="full": enriquecimento completo (IA só quando falta conteúdo + variações + fornecedor + multiloja).
     mode="supplier_stores": só fornecedor JONH + multiloja (sem IA) — ideal para
     preencher produtos antigos. `all_products=true` varre todo o catálogo ativo.
     """
     if payload.mode not in ("full", "supplier_stores"):
         raise HTTPException(400, "mode inválido")
+    if payload.order not in ("asc", "desc"):
+        raise HTTPException(400, "order inválido")
     ids = payload.product_ids or []
     if payload.enrich_all_not_enriched:
-        result = await bulk_enrichment.start_query("not_enriched", payload.max_items, mode=payload.mode)
+        result = await bulk_enrichment.start_query("not_enriched", payload.max_items, mode=payload.mode, order=payload.order)
         if not result.get("ok"):
             raise HTTPException(409, result.get("reason", "falha"))
         return result
     if payload.all_products:
-        result = await bulk_enrichment.start_query("all_products", payload.max_items, mode=payload.mode)
+        result = await bulk_enrichment.start_query("all_products", payload.max_items, mode=payload.mode, order=payload.order)
         if not result.get("ok"):
             raise HTTPException(409, result.get("reason", "falha"))
         return result
     if not ids:
         raise HTTPException(400, "Nenhum produto selecionado")
-    result = await bulk_enrichment.start(ids, mode=payload.mode)
+    result = await bulk_enrichment.start(ids, mode=payload.mode, order=payload.order)
     if not result.get("ok"):
         raise HTTPException(409, result.get("reason", "falha"))
     return result

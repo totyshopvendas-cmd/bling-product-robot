@@ -1113,6 +1113,41 @@ async def enrich_product_by_sku(
     }
 
 
+async def complete_existing_product(product_id: int, sku: str, full: dict) -> dict:
+    """Completa (SEM IA) um produto que já tem descrição/bullets: metadados,
+    variações, fornecedor JONH e multiloja. Idempotente."""
+    raw_doc = await db.product_raw.find_one({"sku": sku}) or {}
+    raw_description = raw_doc.get("raw_description") or ""
+    johndrop_id = raw_doc.get("johndrop_id")
+    cost = raw_doc.get("cost")
+    imgs = (full.get("midia") or {}).get("imagens") or {}
+    images = [i.get("link") for i in (imgs.get("internas") or []) + (imgs.get("externas") or []) if i.get("link")]
+    try:
+        ok = await update_bling_product(product_id, full, {}, johndrop_id=johndrop_id, cost=cost, variations=None, images=images)
+    except Exception as e:
+        await add_log("error", f"Bling: completar {sku} falhou no PATCH: {e}")
+        return {"ok": False, "reason": f"PATCH: {str(e)[:120]}", "skipped_llm": True}
+    variations, variations_created = await _ensure_variations_from_raw(product_id, full, raw_description, images, sku)
+    multistore = await apply_supplier_and_stores(product_id, sku, full, johndrop_id, cost)
+    await _upsert_enriched_cache(product_id, sku)
+    await _save_log(
+        sku, "success" if ok else "error", "completado sem IA (conteúdo já existia)",
+        product_id=product_id, johndrop_id=multistore.get("johndrop_id") or johndrop_id,
+        variations=variations, supplier=multistore.get("supplier"), stores=multistore.get("stores"),
+    )
+    return {
+        "ok": ok,
+        "reason": None if ok else "patch_failed",
+        "product_id": product_id,
+        "variations_detected": len(variations) if variations else 0,
+        "variations_created": variations_created,
+        "johndrop_id": multistore.get("johndrop_id"),
+        "supplier": multistore.get("supplier"),
+        "stores": multistore.get("stores"),
+        "skipped_llm": True,
+    }
+
+
 async def get_enrichment_logs(limit: int = 100) -> list:
     cur = db.bling_enrichment_logs.find({}, {"_id": 0}).sort("created_at", -1).limit(limit)
     return await cur.to_list(limit)

@@ -315,9 +315,16 @@ async def _scrape_alerts(page) -> List[dict]:
 
 
 # --------------------------------------------------------------- runner ----
-async def collect_supplier_items() -> dict:
+async def collect_supplier_items(on_phase=None) -> dict:
     """Open JohnDrop, login, scrape catalog + alerts. Returns
-    {items: [...], catalog_count, alerts_count}."""
+    {items: [...], catalog_count, alerts_count}. `on_phase(str)` é chamado a cada etapa."""
+    async def _phase(name: str) -> None:
+        if on_phase:
+            try:
+                await on_phase(name)
+            except Exception:
+                pass
+
     creds = await get_johndrop_credentials()
     if not creds or not creds.get("username") or not creds.get("password"):
         raise RuntimeError("JohnDrop credentials not configured")
@@ -338,6 +345,7 @@ async def collect_supplier_items() -> dict:
             ctx = await browser.new_context()
             page = await ctx.new_page()
             await add_log("info", "SyncEstoque: abrindo JohnDrop e fazendo login...")
+            await _phase("login")
             await page.goto(JOHNDROP_LOGIN_URL, wait_until="networkidle", timeout=60000)
             await page.fill('input[type="email"], input[name="email"]', creds["username"])
             await page.fill('input[type="password"], input[name="password"]', creds["password"])
@@ -347,6 +355,7 @@ async def collect_supplier_items() -> dict:
                 raise RuntimeError("Login JohnDrop falhou — credenciais inválidas")
             await add_log("success", "SyncEstoque: login JohnDrop OK")
 
+            await _phase("catalogo")
             catalog = await _scrape_catalog(page)
             catalog_count = len(catalog)
             items.extend(catalog)
@@ -356,6 +365,7 @@ async def collect_supplier_items() -> dict:
             except Exception as e:
                 logger.debug("store johndrop ids failed: %s", e)
 
+            await _phase("alertas")
             alerts = await _scrape_alerts(page)
             alerts_count = len(alerts)
             items.extend(alerts)

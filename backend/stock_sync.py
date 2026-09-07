@@ -211,8 +211,9 @@ async def _apply_to_variations(parent: dict, total: int, raw_desc: str) -> dict:
 
     plan = _distribute_among_variations(total, distribute_for, explicit_for)
 
-    # Apply to each child (one POST /estoques per child)
+    # Apply to each child (one POST /estoques per child) — só quando o saldo muda
     applied = 0
+    unchanged = 0
     distributed: dict = {}
     for name, qty in plan.items():
         child = child_map.get(_norm(name))
@@ -221,12 +222,17 @@ async def _apply_to_variations(parent: dict, total: int, raw_desc: str) -> dict:
         cid = child.get("id")
         if not cid:
             continue
+        current = _current_stock(child)
+        if current is not None and current == qty:
+            unchanged += 1
+            distributed[name] = qty
+            continue
         await _set_children_stock([cid], qty)
         applied += 1
         distributed[name] = qty
 
     # Zero parent so dashboard total isn't double-counted
-    if total > 0 and parent_id:
+    if total > 0 and parent_id and applied > 0:
         dep_id = await _get_default_deposito_id()
         if dep_id:
             try:
@@ -242,7 +248,86 @@ async def _apply_to_variations(parent: dict, total: int, raw_desc: str) -> dict:
                 )
             except Exception:
                 pass
-    return {"distributed": distributed, "applied": applied}
+    return {"distributed": distributed, "applied": applied, "unchanged": unchanged}
+
+
+def _current_stock(product: dict) -> Optional[int]:
+    est = product.get("estoque") or {}
+    val = est.get("saldoVirtualTotal", est.get("saldoFisicoTotal"))
+    try:
+        return int(val) if val is not None else None
+    except Exception:
+        return None
+
+
+def _fmt_money(v) -> str:
+    return f"R$ {float(v or 0):.2f}".replace(".", ",")
+
+
+def _summary_text(report: dict) -> str:
+    """Frase em português explicando exatamente o que foi feito com o SKU."""
+    if report.get("error") == "not_in_bling":
+        return "Sem cadastro no Bling — nada feito"
+    if report.get("error"):
+        return f"Erro: {report['error']}"
+    parts: List[str] = []
+    stock = report.get("stock")
+    was = report.get("stock_was")
+    if isinstance(stock, int):
+        if report.get("stock_applied"):
+            txt = f"Estoque {was if was is not None else '?'} → {stock}"
+            dist = report.get("distribution") or {}
+            if dist:
+                txt += " (" + ", ".join(f"{k} {v}" for k, v in list(dist.items())[:6]) + (", …" if len(dist) > 6 else "") + ")"
+            parts.append(txt)
+        elif report.get("stock_unchanged"):
+            parts.append(f"Estoque já estava em {stock}")
+        else:
+            parts.append("Estoque não aplicado")
+    if report.get("price_applied"):
+        parts.append(f"Preço {_fmt_money(report.get('price_was'))} → {_fmt_money(report.get('price'))}")
+    elif report.get("price") and report.get("found_in_bling"):
+        parts.append(f"Preço já estava em {_fmt_money(report.get('price'))}")
+    return " · ".join(parts) if parts else "Sem mudança"
+
+
+PHASE_LABELS = {
+    "iniciando": "Iniciando",
+    "login": "Entrando na JohnDrop",
+    "catalogo": "Lendo Meus Produtos",
+    "alertas": "Lendo Alertas do sino",
+    "aplicando_bling": "Aplicando no Bling",
+    "done": "Concluído",
+    "error": "Falhou",
+}
+
+
+async def start_run(run_id: str) -> None:
+    await db.stock_sync_runs.insert_one({
+        "run_id": run_id,
+        "started_at": datetime.now(timezone.utc).isoformat(),
+        "status": "running",
+        "phase": "iniciando",
+        "phase_label": PHASE_LABELS["iniciando"],
+        "total": 0,
+        "processed": 0,
+        "current_sku": None,
+    })
+
+
+async def set_phase(run_id: str, phase: str, **extra) -> None:
+    await db.stock_sync_runs.update_one(
+        {"run_id": run_id},
+        {"$set": {"phase": phase, "phase_label": PHASE_LABELS.get(phase, phase), **extra}},
+    )
+
+
+async def fail_run(run_id: str, error: str) -> None:
+    await db.stock_sync_runs.update_one(
+        {"run_id": run_id},
+        {"$set": {"status": "error", "phase": "error", "phase_label": PHASE_LABELS["error"],
+                  "error": error, "finished_at": datetime.now(timezone.utc).isoformat()}},
+    )
 
 
 # ---------------------------------------------------------------- single ----
@@ -264,22 +349,27 @@ async def sync_one_sku(item: dict) -> dict:
         "product_id": None,
         "formato": None,
         "stock_applied": False,
+        "stock_unchanged": False,
+        "stock_was": None,
         "price_applied": False,
         "distribution": None,
         "error": None,
     }
     if not sku:
         report["error"] = "sku_vazio"
+        report["summary"] = _summary_text(report)
         return report
 
     product = await _find_bling_product(sku)
     if not product:
         report["error"] = "not_in_bling"
+        report["summary"] = _summary_text(report)
         return report
 
     report["found_in_bling"] = True
     report["product_id"] = product.get("id")
     report["formato"] = product.get("formato")
+    report["stock_was"] = _current_stock(product)
 
     # --- STOCK ---
     if isinstance(new_stock, int) and new_stock >= 0:
@@ -289,9 +379,12 @@ async def sync_one_sku(item: dict) -> dict:
             try:
                 res = await _apply_to_variations(product, new_stock, raw_desc)
                 report["stock_applied"] = res.get("applied", 0) > 0
+                report["stock_unchanged"] = res.get("applied", 0) == 0 and res.get("unchanged", 0) > 0
                 report["distribution"] = res.get("distributed")
             except Exception as e:
                 report["error"] = f"vars_failed:{str(e)[:80]}"
+        elif report["stock_was"] == new_stock:
+            report["stock_unchanged"] = True
         else:
             ok = await _set_simple_stock(product["id"], new_stock)
             report["stock_applied"] = ok
@@ -304,6 +397,7 @@ async def sync_one_sku(item: dict) -> dict:
             report["price_applied"] = ok
             report["price_was"] = current
 
+    report["summary"] = _summary_text(report)
     return report
 
 
@@ -330,19 +424,25 @@ async def run_sync(items: List[dict], run_id: Optional[str] = None) -> dict:
         merged.update({k: v for k, v in it.items() if v is not None})
         by_sku[sku] = merged
 
-    await db.stock_sync_runs.insert_one({
-        "run_id": run_id,
-        "started_at": started,
-        "status": "running",
-        "total": len(by_sku),
-        "processed": 0,
-        "current_sku": None,
-    })
+    await db.stock_sync_runs.update_one(
+        {"run_id": run_id},
+        {"$set": {
+            "run_id": run_id,
+            "status": "running",
+            "phase": "aplicando_bling",
+            "phase_label": PHASE_LABELS["aplicando_bling"],
+            "total": len(by_sku),
+            "processed": 0,
+            "current_sku": None,
+        }, "$setOnInsert": {"started_at": started}},
+        upsert=True,
+    )
 
     reports: List[dict] = []
     success = 0
     not_found = 0
     errors = 0
+    unchanged = 0
     price_updates = 0
     stock_updates = 0
     for sku, item in by_sku.items():
@@ -354,18 +454,20 @@ async def run_sync(items: List[dict], run_id: Optional[str] = None) -> dict:
             errors += 1
         elif rep.get("stock_applied") or rep.get("price_applied"):
             success += 1
+        else:
+            unchanged += 1
         if rep.get("stock_applied"):
             stock_updates += 1
         if rep.get("price_applied"):
             price_updates += 1
         await add_log(
             "info" if not rep.get("error") else "warning",
-            f"SyncEstoque {sku}: stock={rep.get('stock_applied')} "
-            f"price={rep.get('price_applied')} err={rep.get('error')}",
+            f"SyncEstoque {sku}: {rep.get('summary')}",
         )
         await db.stock_sync_runs.update_one(
             {"run_id": run_id},
-            {"$set": {"processed": len(reports), "current_sku": sku}},
+            {"$set": {"processed": len(reports), "current_sku": sku, "stock_updates": stock_updates,
+                      "price_updates": price_updates, "unchanged": unchanged, "not_found": not_found, "errors": errors}},
         )
 
     finished = datetime.now(timezone.utc).isoformat()
@@ -375,6 +477,7 @@ async def run_sync(items: List[dict], run_id: Optional[str] = None) -> dict:
         "finished_at": finished,
         "total": len(by_sku),
         "success": success,
+        "unchanged": unchanged,
         "not_found": not_found,
         "errors": errors,
         "stock_updates": stock_updates,
@@ -386,8 +489,11 @@ async def run_sync(items: List[dict], run_id: Optional[str] = None) -> dict:
         {"run_id": run_id},
         {"$set": {
             "status": "done",
+            "phase": "done",
+            "phase_label": PHASE_LABELS["done"],
             "finished_at": finished,
             "success": success,
+            "unchanged": unchanged,
             "not_found": not_found,
             "errors": errors,
             "stock_updates": stock_updates,

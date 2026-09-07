@@ -1,0 +1,28 @@
+{
+  "summary": "Validated bulk-enrich 'order' feature (asc/desc + resume) and stock-sync summary UI. Backend: 21/21 tests pass (14 unit in test_bulk_order_and_stock_summary.py + test_stock_sync.py; 7 integration in new test_bulk_enrich_order_api.py — POST /bling/enrich-bulk with order=desc/asc/invalid, GET /bling/bulk-job persistence with order/resumed fields, MongoDB bulk_jobs doc, /stock-sync/status, /bling/status connected, /bling/multistore/apply non-regression). Ran a real desc job (3 SKUs, mode=supplier_stores): completed in ~15s, items in descending product_id order (EL-2727 → AL-B1323 → KA-192-5G), all success. Frontend /bling-lote: bulk-order-asc/desc + multistore-order-asc/desc data-testids present in both modals; clicking desc applies orange border (border-[#EE7B22] bg-orange-50); modals close via Cancelar; bulk-job-card renders 'FORNECEDOR + MULTILOJA · DONE — 3/3 (100%) · NOVO → ANTIGO' after a desc run. Frontend /estoque-sync: page loads, all 5 sync cards + 5 filter buttons present, 'O que foi feito no Bling' column header rendered, interrupted banner shown from previous run. No 'Rodar agora' / 'Iniciar' buttons were clicked (per instructions).",
+  "backend_issues": { "critical": [], "minor": [] },
+  "frontend_issues": { "ui_bugs": [], "integration_issues": [], "design_issues": [] },
+  "test_report_links": [
+    "/app/backend/tests/test_bulk_enrich_order_api.py",
+    "/app/backend/tests/test_bulk_order_and_stock_summary.py",
+    "/app/backend/tests/test_stock_sync.py",
+    "/app/test_reports/pytest/bulk_enrich_order.xml",
+    "/app/test_reports/pytest/iteration_10.xml"
+  ],
+  "action_items": [],
+  "critical_code_review_comments": [
+    "server.py: BulkEnrichRequest.order validation returns 400 'order inválido' correctly. Good.",
+    "bulk_enrichment.py: _has_content requires BOTH descricaoCurta and descricaoComplementar — matches the requirement 'produto que já tem descrição/bullets NÃO chama IA de novo'.",
+    "bulk-job endpoint currently returns only the latest job from memory; MongoDB bulk_jobs holds history — no concerns.",
+    "Frontend renders 'novo → antigo' with CSS uppercase (label-overline) so it appears as 'NOVO → ANTIGO' — semantics preserved."
+  ],
+  "updated_files": [
+    "/app/backend/tests/test_bulk_enrich_order_api.py (new, 7 integration tests)"
+  ],
+  "success_rate": { "backend": "100%", "frontend": "100%" },
+  "test_credentials": "not required (Bling pre-connected)",
+  "seed_data_creation": "Ran two real enrichment jobs via POST /api/bling/enrich-bulk (product_ids=[16683835458,16683836927,16683837779], mode=supplier_stores). No IA spend; only fornecedor + multiloja completions. bulk_jobs Mongo collection now holds several done docs.",
+  "retest_needed": false,
+  "main_agent_can_self_test": true,
+  "context_for_next_testing_agent": "test_bulk_enrich_order_api.py starts real jobs (mode=supplier_stores, no IA); safe to re-run but wait ~30s between full runs. Do NOT trigger POST /api/stock-sync/run (10-15 min Playwright). Frontend 'Rodar agora' on /estoque-sync and 'Iniciar' in bulk modals must not be clicked in tests."
+}
