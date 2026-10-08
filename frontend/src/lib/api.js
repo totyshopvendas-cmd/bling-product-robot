@@ -17,6 +17,8 @@ export const endpoints = {
   notificationsReadAll: () => api.post("/activity/notifications/read-all"),
   stockSyncSchedule: () => api.get("/stock-sync/schedule"),
   saveStockSyncSchedule: (payload) => api.put("/stock-sync/schedule", payload),
+  magaluPreview: (payload) => api.post("/magalu/preview", payload),
+  magaluExport: (payload) => api.post("/magalu/export", payload, { responseType: "blob" }),
 
   cleanTitle: (raw_title, sku, use_llm_fallback = false) =>
     api.post("/titles/clean", { raw_title, sku, use_llm_fallback }),

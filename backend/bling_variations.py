@@ -26,7 +26,7 @@ SIZE_HINTS = re.compile(
 # Short-form abbreviations for variation codes (parent_sku + "-" + abbr)
 COLOR_ABBR = {
     "preto": "PR", "branco": "BR", "azul": "AZ", "vermelho": "VM", "verde": "VD",
-    "amarelo": "AM", "rosa": "RS", "roxo": "RX", "laranja": "LR", "cinza": "CZ",
+    "amarelo": "AM", "rosa": "RS", "pink": "PK", "roxo": "RX", "laranja": "LR", "cinza": "CZ", "ciano": "CI",
     "marrom": "MR", "bege": "BG", "dourado": "DR", "prata": "PT", "vinho": "VH",
 }
 
@@ -343,10 +343,10 @@ _SIGLA_MAP = {
     "preto": "PT", "preta": "PT",
     "verde": "VD",
     "vermelho": "VM", "vermelha": "VM",
-    "rosa": "RS", "roxo": "RX", "roxa": "RX",
+    "rosa": "RS", "pink": "PK", "roxo": "RX", "roxa": "RX",
     "laranja": "LJ", "marrom": "MR",
     "cinza": "CZ", "prata": "PR", "dourado": "DR", "dourada": "DR",
-    "bege": "BG", "lilas": "LL", "ciano": "CN",
+    "bege": "BG", "lilas": "LL", "ciano": "CI",
     # Sizes
     "pequeno": "P", "pequena": "P",
     "medio": "M", "media": "M", "médio": "M", "média": "M",

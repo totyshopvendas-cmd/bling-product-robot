@@ -537,3 +537,30 @@ categorias da loja marcadas (confirmado pelo usuário: lista completa da loja).
 - **Resultado esperado para TZ-002**: `Roxo=8`, `Pink=3`, `Azul=2`, `Branco=8`, `Ciano=8`, `Cinza=2`, `Amarelo=0`, `Preto=0`.
 - **Validação**: `pytest /app/backend/tests/test_worker_gate_and_parser.py /app/backend/tests/test_stock_sync.py -q` →
   **33 passed**; testing agent iteration_12 backend-only → **100%**.
+
+### [2026-10-07] Planilhas oficiais Marketplace: Magalu, Shopee e Amazon (agent-tested, iteration_13 100%)
+- **Pedido do usuário**: preencher ao máximo as planilhas oficiais de cadastro da Magazine Luiza, Shopee e Amazon consultando
+  Bling + JohnDrop, usando IA quando necessário e começando com poucos SKUs para validação.
+- **Templates oficiais salvos**:
+  - `/app/backend/templates/magalu_template.xlsx`
+  - `/app/backend/templates/shopee_template.xlsx`
+  - `/app/backend/templates/amazon_template.xlsm`
+- **Backend**: novo módulo `/app/backend/magalu_export.py` com endpoints `POST /api/magalu/preview` e `POST /api/magalu/export`.
+  O payload aceita `marketplace: magalu|shopee|amazon`, `skus`, `limit`, `use_ai`, `include_variations`.
+- **Preenchimento máximo implementado**:
+  - Magalu: abas `PRODUTO`, `ESTOQUE`, `PREÇO`; título, descrição, marca, EAN, NCM quando existir, origem, peso, medidas,
+    tipo de produto, imagens, ficha técnica, variações, preço e estoque.
+  - Shopee: aba `Modelo` preservada via edição XML direta porque o XLSX enviado não abre corretamente com openpyxl; preenche
+    título, descrição, SKU principal/variação, variação, imagem por variação, preço, estoque, GTIN, imagens, peso, medidas,
+    logística e campos fiscais conservadores quando seguro. Categoria oficial Shopee fica marcada para revisão quando não há ID.
+  - Amazon: preserva `.xlsm` com `keep_vba=True`; preenche aba `Modelo` a partir da linha 7 com SKU, ação, EAN, peso,
+    condição, imagens, NCM, origem, estoque, preço, envio, dimensões, bateria/não perigoso quando seguro.
+- **Fallback**: se Bling não responder, o gerador usa `product_raw` JohnDrop + `bling_enriched_cache` para não travar a planilha.
+- **TZ-002 validado**: exporta 8 linhas/variações com estoques `RX=8`, `PK=3`, `AZ=2`, `BR=8`, `CI=8`, `CZ=2`, `AM=0`, `PT=0`.
+- **Frontend**: página `/magalu` virou “Planilhas Marketplace”, com seletor Magalu/Shopee/Amazon, SKUs, IA, variações, prévia,
+  avisos de revisão e download.
+- **Validação**: `pytest /app/backend/tests/test_marketplace_exports.py /app/backend/tests/test_marketplace_exports_api.py -q`
+  → **7 passed**; build frontend passou; testing agent iteration_13 backend+frontend → **100%**, sem mocks.
+- **Limite importante**: não há integração OAuth/API com Seller Shopee/Amazon/Magalu; o robô gera as planilhas oficiais para upload.
+  Campos que exigem taxonomia/categoria oficial do seller ou decisão contábil são preenchidos apenas quando seguro ou sinalizados
+  para revisão.

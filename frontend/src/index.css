@@ -77,6 +77,19 @@
 }
 .status-pulse { animation: status-pulse 1.4s ease-in-out infinite; }
 
+@media (max-width: 480px) {
+    [data-sonner-toaster] {
+        left: 12px !important;
+        right: 12px !important;
+        width: auto !important;
+    }
+    [data-sonner-toaster] > ol,
+    [data-sonner-toast] {
+        width: 100% !important;
+        max-width: calc(100vw - 24px) !important;
+    }
+}
+
 /* Scrollbar */
 ::-webkit-scrollbar { width: 8px; height: 8px; }
 ::-webkit-scrollbar-track { background: transparent; }
