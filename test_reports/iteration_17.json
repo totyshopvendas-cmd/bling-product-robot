@@ -1,0 +1,53 @@
+{
+  "summary": "Retested Bling audit safety fixes: 25/25 pytest cases passed (10 live public API cases, 15 isolated rules/safety cases); 8/8 final grouped UI checks passed. Explicit-action PATCH preserves existing brands and excludes GTIN fields; missing-brand fallback, accepted Generico, positive dimensions, pending-only selection/count queries, disconnected queue preservation, zero=>1 and disabled apply are verified. No real Bling product was changed or deleted. Remaining issues below are code-review findings except the visible disabled spinner.",
+  "backend_issues": {
+    "critical": [
+      {"endpoint": "/api/bling-audit/preview/start", "issue": "Code review: full_catalog remains unused. _fetch_full_products always stops at max_products (UI default 1000), so whole-catalog preview requested by the user is not guaranteed; no truncation indication is returned. Real catalog pagination could not be exercised while disconnected.", "priority": "HIGH"}
+    ],
+    "minor": []
+  },
+  "frontend_issues": {
+    "ui_bugs": [
+      {"component": "BlingAudit Marcas metric", "issue": "Code review: metric still uses counts.safe_pending rather than the new counts.brand_pending. Rows needing only condicao/tipoProducao inflate the displayed brand count. Live queue is empty, so populated reproduction remains untested.", "selector": "[data-testid='audit-brand-count']", "priority": "MEDIUM"}
+    ],
+    "integration_issues": [],
+    "design_issues": [
+      {"screen": "BlingAudit controls", "issues": ["Disabled Apply shows an endlessly spinning Loader2 even when idle/disconnected, incorrectly suggesting an active operation. ActionButton equates disabled with loading. Desktop/mobile otherwise have no observed horizontal overflow or alignment issue."]}
+    ]
+  },
+  "test_report_links": [
+    "/app/backend/tests/test_bling_audit.py",
+    "/app/backend/tests/test_bling_audit_review.py",
+    "/app/backend/tests/test_bling_audit_safety_retest.py",
+    "/app/tests/bling_audit_ui_retest.py",
+    "/app/test_reports/bling_audit_ui_iteration17.json",
+    "/app/test_reports/pytest/iteration_17.xml",
+    "/app/test_reports/pytest/iteration_17_safety.xml"
+  ],
+  "action_items": [
+    "Honor whole-catalog mode or explicitly distinguish a limited preview and indicate truncation.",
+    "Use brand_pending for the Marcas metric; reserve safe_pending for availability of all safe corrections.",
+    "Separate loading state from disabled state in ActionButton.",
+    "After an authorized reconnection, validate populated issue rendering, true catalog pagination and reviewed PATCH against Bling. Do not enable deletion; approval is metadata only."
+  ],
+  "critical_code_review_comments": [
+    "Confirmed _safe_patch_from_actions whitelists only brand/tipoProducao/condicao; captured exact PATCH payload contains no GTIN or other product fields. Existing Acme stays unchanged without explicit brand action.",
+    "Confirmed preview no longer deletes local queue. Live failure preserves an initially empty queue; isolated failed fetch preserves a synthetic already-approved old row without update/delete calls.",
+    "Confirmed apply find query requires pending, delete_review_required=false and nonempty actions. Status queries match the requested pending-specific predicates, including separate brand_pending; tests inspect exact queries, not a real populated Mongo collection.",
+    "Reviewed all audit endpoints: no product DELETE path exists. Positive approval is isolated and missing-ID approval is live; both return executed_delete=false.",
+    "Known remaining visibility gaps: load errors are logged without a visible error state, issue rows omit status, and needs_ai remains a review flag rather than an implemented AI repair workflow. These were reviewed, not reproduced via outage/AI calls."
+  ],
+  "updated_files": [
+    "/app/backend/tests/test_bling_audit_safety_retest.py",
+    "/app/tests/bling_audit_ui_retest.py",
+    "/app/test_reports/bling_audit_ui_iteration17.json",
+    "/app/test_reports/iteration_17.json"
+  ],
+  "success_rate": {"backend": "100% (25/25 final pytest cases)", "frontend": "100% (8/8 final grouped checks; not proof of untested populated/connected flows)"},
+  "test_credentials": "Credential guidance read; no credentials entered or OAuth reconnect attempted. Disconnected/needs_reconnect is intentional, not repaired. Auth playbook tool is unavailable; no auth-flow test was required.",
+  "seed_data_creation": "None. TEST_* unit fixtures are MOCKED/in-memory only. Live approval targets a nonexistent ID; guarded live safe-start ran only after verifying total issue count zero.",
+  "retest_needed": true,
+  "should_main_agent_self_test": false,
+  "context_for_next_testing_agent": "Public APIs and UI are NOT MOCKED. Unit DB/Bling dependencies are MOCKED to capture safe writes without touching real products. Existing 18 tests pass and new 7 tests pass. Initial new-test import error was fixed in the test only. Initial mobile navigation attempt was intercepted by the transient preview-success toast covering the menu; waiting for toast disappearance fixed sequencing, and fresh-page browser navigation also passed. No application code changed. Live queue remains empty and Bling disconnected. Final UI preview leaves audit state=error with readable reconnection message; no queue loss, product writes or DELETE occurred. Real populated preview/apply, actual counts over mixed Mongo rows and connected/no-applicable UI state remain unverified.",
+  "rca of the issue": "Outstanding full-catalog behavior comes from ignoring AuditStartRequest.full_catalog and enforcing len(products)<max_products. Brand metric mismatch is BlingAudit.js:82 reading safe_pending instead of brand_pending. Idle spinner comes from ActionButton rendering Loader2 whenever disabled rather than only while busy/running. Prior destructive GTIN/brand pipeline regressions are resolved by using an explicit safe-action whitelist and direct PATCH."
+}

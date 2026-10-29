@@ -26,6 +26,10 @@ export const endpoints = {
   dropperSupplierEnsure: () => api.post("/dropper/supplier/ensure"),
   dropperImportStart: (max_products = 5, dry_run = true) => api.post("/dropper/import/start", { max_products, dry_run }),
   dropperStop: () => api.post("/dropper/stop"),
+  blingAuditStatus: () => api.get("/bling-audit/status"),
+  blingAuditPreviewStart: (max_products = 1000) => api.post("/bling-audit/preview/start", { full_catalog: true, max_products }),
+  blingAuditIssues: (kind = "all", limit = 100) => api.get("/bling-audit/issues", { params: { kind, limit } }),
+  blingAuditSafeCorrectionsStart: (max_products = 50) => api.post("/bling-audit/safe-corrections/start", { max_products }),
 
   cleanTitle: (raw_title, sku, use_llm_fallback = false) =>
     api.post("/titles/clean", { raw_title, sku, use_llm_fallback }),

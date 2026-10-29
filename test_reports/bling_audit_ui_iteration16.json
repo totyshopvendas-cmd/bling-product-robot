@@ -1,0 +1,16 @@
+{
+  "execution": "Executed through browser automation tool against public preview; reusable Python runner saved separately.",
+  "checks": [
+    {"name": "Page, five metrics, safety warning and controls", "passed": true},
+    {"name": "Readable reconnect message after failed preview", "passed": true},
+    {"name": "All/safe/ai/delete filters reach real APIs", "passed": true},
+    {"name": "Refresh reaches live status API", "passed": true},
+    {"name": "Preview sends full_catalog=true/max_products=1 and fails gracefully", "passed": true},
+    {"name": "1920x800 desktop horizontal overflow", "passed": true, "overflow": []},
+    {"name": "390x844 mobile navigation", "passed": true, "note": "First attempt omitted visible-state wait; one corrected attempt passed."},
+    {"name": "390x844 mobile horizontal overflow", "passed": true, "overflow": []},
+    {"name": "Zero input clamps to minimum 1", "passed": false, "actual_payload": {"full_catalog": true, "max_products": 1000}},
+    {"name": "Decimal input returns readable 422 toast without React crash", "passed": true}
+  ],
+  "observations": ["Safe apply is enabled with disconnected Bling and zero issues; intentionally not clicked.", "No public APIs mocked; no real Bling mutations or paid AI calls."]
+}

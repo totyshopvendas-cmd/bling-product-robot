@@ -1,0 +1,12 @@
+[
+  "PASS disconnected apply disabled and reconnect warning",
+  "PASS disabled apply shows normal Wand icon without spinner",
+  "PASS live brand metric equals brand_pending (empty queue; binding also code-reviewed)",
+  "PASS all issue filters",
+  "PASS refresh",
+  "PASS zero sends max_products=1",
+  "PASS disconnected preview readable error and queue unchanged (0 initial rows)",
+  "PASS viewport {'width': 1920, 'height': 1080} no overflow",
+  "PASS viewport {'width': 390, 'height': 844} no overflow",
+  "PASS mobile navigation"
+]

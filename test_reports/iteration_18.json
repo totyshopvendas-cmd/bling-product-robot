@@ -1,0 +1,48 @@
+{
+  "summary": "Final audit retest: 29/29 pytest cases passed (10 public API cases, 19 isolated safety/pagination cases), and 10/10 grouped live UI checks passed. All three iteration_17 fixes confirmed. Full-catalog pagination exercised with MOCKED 205-product catalog; limited mode stops at 101. No real Bling product writes/deletes or OAuth reconnection. Desktop/mobile have no observed horizontal overflow.",
+  "backend_issues": {"critical": [], "minor": []},
+  "frontend_issues": {
+    "ui_bugs": [
+      {"component": "Preview maximum input", "issue": "Minor clarity mismatch, visible and code-reviewed: editable 'Máximo da prévia' implies a cap, but frontend always sends full_catalog=true and backend correctly ignores max_products in this mode. Whole-catalog behavior is fixed; input now has no limiting effect.", "selector": "[data-testid='audit-max-products-input']", "priority": "LOW"}
+    ],
+    "integration_issues": [],
+    "design_issues": [
+      {"screen": "Audit issue rows/load state", "issues": ["Previously noted code-review gaps persist: load failures only reach logger.error with no visible failure/stale-data indicator; Issue omits status, so applied versus pending versus approved rows cannot be distinguished. Not reproduced against a populated queue or outage in this run."]}
+    ]
+  },
+  "test_report_links": [
+    "/app/backend/tests/test_bling_audit.py",
+    "/app/backend/tests/test_bling_audit_review.py",
+    "/app/backend/tests/test_bling_audit_safety_retest.py",
+    "/app/backend/tests/test_bling_audit_full_catalog.py",
+    "/app/tests/bling_audit_ui_retest.py",
+    "/app/test_reports/bling_audit_ui_iteration18.json",
+    "/app/test_reports/pytest/iteration_18_core.xml",
+    "/app/test_reports/pytest/iteration_18_safety.xml"
+  ],
+  "action_items": [
+    "Hide/disable the maximum input in whole-catalog mode or clearly distinguish whole versus limited preview.",
+    "Add visible loading/failure/stale-data feedback and render issue review/application status (previously noted minor gaps).",
+    "Only after explicit authorization to reconnect: verify actual Bling pagination, populated queue counts/rendering and reviewed PATCH. This run intentionally did not reconnect or apply real corrections."
+  ],
+  "critical_code_review_comments": [
+    "Resolved: _run_preview passes None for full_catalog=true and max_products for false. New parameterized tests capture exact arguments and assert fetch precedes queue writes; existing failure test verifies old approved row survives failed fetch. No delete_many exists in audit module.",
+    "Resolved: Marcas uses counts.brand_pending at BlingAudit.js:82; safe_pending remains only in apply eligibility. Live empty-queue value equals API brand_pending, but mixed populated counts were not browser-tested.",
+    "Resolved: ActionButton always renders its supplied icon rather than treating disabled as loading. Live idle/disconnected apply has lucide-wand-sparkles and no animate-spin/loader.",
+    "Reconfirmed: explicit safe-action whitelist produces exact PATCH, preserves existing brand/GTIN without explicit brand action, excludes suspect/deletion-review rows from apply. Positive approval is MOCKED DB metadata only; live missing-ID approval also returns executed_delete=false. Code review finds no Bling product DELETE request in audit module.",
+    "Whole-catalog fetching remains unavailable live because Bling is intentionally disconnected. Preview POST starts successfully then background status reports readable 400 Token Bling expirou/reconnection message; no 500 observed. AI/campos remains a review flag, not a tested AI repair flow."
+  ],
+  "updated_files": [
+    "/app/backend/tests/test_bling_audit_full_catalog.py",
+    "/app/tests/bling_audit_ui_retest.py",
+    "/app/test_reports/bling_audit_ui_iteration18.json",
+    "/app/test_reports/iteration_18.json"
+  ],
+  "success_rate": {"backend": "100% (29/29 executed cases)", "frontend": "100% (10/10 grouped live checks; minor code-review gaps remain)"},
+  "test_credentials": "Credential guidance read; no credentials used or authentication/reconnection attempted.",
+  "seed_data_creation": "None. TEST_* unit DB/Bling dependencies are MOCKED/in-memory. Public API/UI are NOT MOCKED. Guarded live empty-queue safe-start executed with zero issues and applied zero products; missing-ID approval changes no stored row.",
+  "retest_needed": true,
+  "should_main_agent_self_test": true,
+  "context_for_next_testing_agent": "No application code modified. Core and review files run together (18 passed); safety and full_catalog files run together (11 passed), each under 20 cases. UI script updated for iteration18 and executed, covering filters/refresh, zero=>1 payload, readable disconnected preview error, unchanged empty queue, disabled apply, normal Wand icon, brand metric, desktop/mobile overflow and mobile navigation. Backend latest log has successful reload/startup and no new traceback. Queue remains empty and Bling disconnected. Full-catalog external pagination and real populated apply remain unverified; new pagination tests use MOCKED Bling GET/detail responses. No flaky failures.",
+  "rca of the issue": "The iteration17 root causes are fixed: full_catalog now chooses unlimited internal fetch; brand metric reads brand_pending; disabled no longer implies spinner. Remaining minor max-input mismatch comes from frontend always passing full_catalog=true while keeping an editable cap label. Load/status visibility gaps come from logger-only catch and omission of issue.status in row rendering."
+}

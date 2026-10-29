@@ -1,0 +1,59 @@
+{
+  "summary": "Bling audit reviewed and tested against public preview. Final pytest: 14/18 passed; all nine public API cases passed. Desktop/mobile UI: 9/10 grouped checks passed. Disconnected preview ends in a readable error without crash. Safety regression captured brand downgrade and GTIN clearing in an isolated unit run; no real Bling writes/deletions or AI calls.",
+  "backend_issues": {
+    "critical": [
+      {"endpoint": "/api/bling-audit/safe-corrections/start -> _run_apply_safe", "issue": "Isolated pipeline reproduction: product with existing marca=Acme and only tipoProducao correction is patched with marca=Generico, gtin='' and gtinEmbalagem=''. The preview proposed no brand action and never disclosed GTIN removal. The shared enrichment updater performs unpreviewed destructive metadata changes.", "priority": "HIGH"},
+      {"endpoint": "bling_audit._build_issue", "issue": "Missing brand with no confidently extracted brand produces desired_brand=Generico but no brand safe_action. A product already tipoProducao=T/condicao=1 therefore cannot receive a generic brand via safe corrections despite brand gap. Unit regression fails.", "priority": "HIGH"}
+    ],
+    "minor": [
+      {"endpoint": "bling_audit._field_gaps", "issue": "Partial dimensions {'altura':10,'largura':0,'profundidade':0} are treated as complete because any nonzero dimension suppresses the medidas gap. Unit regression fails."},
+      {"endpoint": "bling_audit._field_gaps", "issue": "Existing Generico is always reported as missing marca, although the existing manual accepts Generico. With no identifiable real brand the issue remains permanently unresolved. Unit regression fails; clarify generic-vs-missing policy."}
+    ]
+  },
+  "frontend_issues": {
+    "ui_bugs": [
+      {"component": "BlingAudit.safeMax", "issue": "Enter 0 and click preview: actual request max_products=1000, not minimum 1. Falsy fallback occurs before clamping, potentially requesting a large audit unexpectedly.", "selector": "[data-testid='audit-max-products-input']", "priority": "MEDIUM"}
+    ],
+    "integration_issues": [
+      {"flow": "Apply safe corrections availability", "issue": "Apply remains enabled while Bling connected=false/needs_reconnect=true and issue count=0. Availability should reflect valid preview and connection; no real apply request was executed.", "affected_selectors": ["[data-testid='audit-safe-apply-button']"]}
+    ],
+    "design_issues": []
+  },
+  "test_report_links": [
+    "/app/backend/tests/test_bling_audit.py",
+    "/app/backend/tests/test_bling_audit_review.py",
+    "/app/tests/bling_audit_ui_review.py",
+    "/app/test_reports/bling_audit_ui_iteration16.json",
+    "/app/test_reports/pytest/iteration_16.xml"
+  ],
+  "action_items": [
+    "Do not enable production safe corrections until writes are restricted to explicitly previewed actions; preserve existing brand and GTINs unless a separately reviewed correction authorizes a change.",
+    "Add safe missing-brand fallback when permitted, distinguish accepted generic brands from missing data, and require all mandatory positive dimensions.",
+    "Preserve previous audit queue until a successful replacement preview; do not delete the queue before confirming Bling connectivity.",
+    "Honor full_catalog by fetching every page or clearly label bounded preview; the current 1000 default/5000 maximum is not whole-catalog coverage.",
+    "Exclude reviewed-for-deletion and already-applied rows from actionable safe counts/selection; query pending state explicitly.",
+    "Clamp zero to 1, enforce integer input, and disable apply without connection plus applicable reviewed issues.",
+    "Reconnect Bling before real catalog scan/apply verification; AI marketplace correction is not implemented in this audit flow, only flagged for review."
+  ],
+  "critical_code_review_comments": [
+    "bling_audit.py:230 deletes the entire local audit queue before the first external request. On a disconnected/failed preview all prior review decisions disappear. Code-review finding; no existing queue was seeded or erased by this review (initial count was zero).",
+    "AuditStartRequest.full_catalog is never used; _fetch_full_products always stops at max_products. Catalogs exceeding the configured bound are silently truncated.",
+    "_run_apply_safe selects safe_actions != [] and delete_review_required=false but does not require status=pending; already applied issues are processed repeatedly. status.safe_pending also includes deletion-review rows that apply excludes; metric Marcas counts all safe actions, not just brands.",
+    "No LLM/marketplace field repair is invoked by the audit; needs_ai is only a flag, and weight/dimension/image gaps are listed without a repair workflow.",
+    "BlingAudit.load logs API errors without a visible loading/error state, leaving zero or stale values. Issue rows do not display pending/safe_applied/review-approved status.",
+    "Safety search found no Bling product DELETE in audit/robot paths. Existing shopee_guard DELETE /produtos/lojas/{link_id} removes a store link, not a product; it was not invoked. Positive approval unit check and missing-issue public approval both return executed_delete=false."
+  ],
+  "updated_files": [
+    "/app/backend/tests/test_bling_audit_review.py",
+    "/app/tests/bling_audit_ui_review.py",
+    "/app/test_reports/bling_audit_ui_iteration16.json",
+    "/app/test_reports/iteration_16.json"
+  ],
+  "success_rate": {"backend": "77.8% (14/18 final pytest; 9/9 public API cases)", "frontend": "90% (9/10 grouped checks; corrected mobile wait passes)"},
+  "test_credentials": "Read credential guidance; no credentials entered, guessed, logged or reconnected. Bling needs_reconnect is expected. Auth playbook tool is unavailable; no OAuth repair attempted.",
+  "seed_data_creation": "None. Synthetic TEST_* unit fixtures were not persisted. Public approval used a nonexistent issue ID. Preview runs only touched an initially empty audit collection.",
+  "retest_needed": true,
+  "should_main_agent_self_test": false,
+  "context_for_next_testing_agent": "No application code changed. Public APIs were NOT MOCKED. Unit safety tests use MOCKED external write/DB dependencies only to capture patch metadata safely. First pytest 13/16 passed; final extended run 14/18 passed. Four failures are preserved as regressions. Issue filter responses are empty: populated-row serialization and real preview/apply remain unverified until Bling reconnects. Positive delete approval was isolated-unit only; missing approval was live API. UI mobile initial force-click preceded React visibility; one explicit wait corrected sequencing, not application code. Final audit state is error with readable reconnect message. Real safe apply, real full-catalog scanning, AI repair and paid integrations were intentionally not executed.",
+  "rca of the issue": "Safe correction ignores safe_actions content, passes desired_brand even when no brand action exists, and reuses update_bling_product which unconditionally blanks GTINs. Missing-brand generation normalizes empty brand to Generico then refuses desired_brand=Generico actions. Dimensions use any() rather than complete mandatory measurements. Frontend Number(maxProducts)||1000 converts zero to default before clamping. Queue loss is delete_many({}) before fetch/connection validation."
+}

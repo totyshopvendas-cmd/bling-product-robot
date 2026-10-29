@@ -21,6 +21,7 @@ import EnrichmentProgress from "@/pages/EnrichmentProgress";
 import ShopeeExportGuard from "@/pages/ShopeeExportGuard";
 import MagaluExport from "@/pages/MagaluExport";
 import DropperRobot from "@/pages/DropperRobot";
+import BlingAudit from "@/pages/BlingAudit";
 
 function App() {
   return (
@@ -44,6 +45,7 @@ function App() {
           <Route path="/progresso" element={<EnrichmentProgress />} />
           <Route path="/magalu" element={<MagaluExport />} />
           <Route path="/dropper" element={<DropperRobot />} />
+          <Route path="/auditoria-bling" element={<BlingAudit />} />
           <Route path="/shopee-export" element={<ShopeeExportGuard />} />
           <Route path="/configuracoes" element={<Settings />} />
         </Routes>

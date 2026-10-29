@@ -607,3 +607,44 @@ categorias da loja marcadas (confirmado pelo usuário: lista completa da loja).
   - Investigar imagem real do Dropper caso o portal carregue imagens fora do DOM/API atual.
   - Completar paridade 100% com JohnDrop em importação real após Bling reconectado: estoque inicial, variações no Bling, fornecedor,
     enriquecimento IA, multiloja e marketplace end-to-end.
+
+### [2026-10-29] Auditoria Bling segura: revisão antes de excluir + marcas/campos marketplace (agent-tested iteration_18 100%)
+- **Pedido do usuário**: produtos cadastrados errado por JohnDrop/Dropper devem ser identificados; exclusão/recriação só após
+  revisão. Produtos já existentes no Bling devem ser revistos para aplicar o que foi atualizado hoje: marca e campos importantes
+  para exportação de marketplaces com IA quando seguro.
+- **Decisão de segurança confirmada via ask_human**:
+  - Produto errado: **revisar antes de excluir**.
+  - Produtos existentes: **corrigir automático seguro**.
+  - Escopo: **catálogo inteiro em prévia**.
+- **Backend criado**: `/app/backend/bling_audit.py`, rotas:
+  - `GET /api/bling-audit/status`
+  - `POST /api/bling-audit/preview/start`
+  - `GET /api/bling-audit/issues?kind=all|safe|ai|delete`
+  - `POST /api/bling-audit/safe-corrections/start`
+  - `POST /api/bling-audit/delete-plan/{issue_id}/approve`
+- **Sem exclusão automática**: não existe DELETE de produto Bling no módulo de auditoria. O endpoint de aprovação apenas marca
+  revisão e retorna `executed_delete=false`.
+- **Correções seguras permitidas**: PATCH no Bling apenas para ações explicitamente previstas em `safe_actions`: `marca`,
+  `tipoProducao=T`, `condicao=1`. O robô **não limpa GTIN/EAN**, preço, estoque, dimensões, imagens ou marca existente sem ação.
+- **Prévia catálogo inteiro**: quando `full_catalog=true`, `_run_preview()` chama `_fetch_full_products(None)` e pagina até acabar
+  o catálogo; em modo parcial interno, usa `max_products`.
+- **Fila preservada**: a auditoria não apaga a fila antes de conseguir buscar produtos; falha por Bling desconectado preserva
+  decisões anteriores.
+- **Critérios de revisão**:
+  - Marca ausente recebe ação segura para `Generico` ou marca extraída; marca `Generico` já existente é aceita como preenchida.
+  - Medidas exigem altura, largura e comprimento positivos.
+  - Produtos com nome muito incompatível com origem JohnDrop/Dropper vão para fila “revisar exclusão”, não são apagados.
+  - `needs_ai` sinaliza descrição/categoria/campos que precisam enriquecimento, mas aplicação IA real depende de Bling conectado.
+- **Frontend criado**: `/app/frontend/src/pages/BlingAudit.js`, menu “Auditoria Bling”. Mostra métricas, status, itens, filtros,
+  alerta de reconexão do Bling, botão de prévia e botão de aplicar marcas seguras desabilitado quando Bling está desconectado
+  ou sem itens pendentes.
+- **Estado atual**: Bling está `connected=false`, `needs_reconnect=true` por refresh token expirado. A tela mostra “Token Bling
+  expirou — reconecte em Configurações”. Varredura real e aplicação real ainda não foram executadas.
+- **Validação**:
+  - iteration_16 encontrou riscos (marca/GTIN e fila); corrigidos.
+  - iteration_17 confirmou segurança, restaram UI/full_catalog; corrigidos.
+  - iteration_18: **29/29 backend + 10/10 UI passaram**. APIs públicas/UI sem mocks; mocks apenas em testes isolados para não
+    tocar produtos reais.
+  - Self-test final após ajuste visual: `pytest ...test_bling_audit*.py -q` → **25 passed**; `yarn build` passou.
+- **Próximo passo necessário**: reconectar Bling em Configurações; depois rodar “Gerar prévia catálogo”, revisar resultados e só
+  então aplicar “marcas seguras”. Exclusão/recriação permanece bloqueada até nova autorização explícita.
