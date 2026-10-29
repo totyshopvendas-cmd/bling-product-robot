@@ -1,0 +1,23 @@
+<?xml version="1.0" encoding="utf-8"?><testsuites name="pytest tests"><testsuite name="pytest" errors="0" failures="2" skipped="0" tests="3" time="2.684" timestamp="2026-10-29T23:28:29.076577+00:00" hostname="agent-env-58fd3142-7fe5-4f7e-89e5-10de698b90d1"><testcase classname="tests.test_dropper_review" name="test_uppercase_compound_colors_preserved" time="1.634"><failure message="AssertionError: assert [] == ['Azul Claro', 'Verde Escuro']&#10;  &#10;  Right contains 2 more items, first extra item: 'Azul Claro'&#10;  &#10;  Full diff:&#10;  + []&#10;  - [&#10;  -     'Azul Claro',&#10;  -     'Verde Escuro',&#10;  - ]">tests/test_dropper_review.py:165: in test_uppercase_compound_colors_preserved
+    assert _parse_variations('Cores disponíveis: AZUL CLARO, VERDE ESCURO') == ['Azul Claro', 'Verde Escuro']
+E   AssertionError: assert [] == ['Azul Claro', 'Verde Escuro']
+E     
+E     Right contains 2 more items, first extra item: 'Azul Claro'
+E     
+E     Full diff:
+E     + []
+E     - [
+E     -     'Azul Claro',
+E     -     'Verde Escuro',
+E     - ]</failure></testcase><testcase classname="tests.test_dropper_review" name="test_dropper_explicit_options_respect_allocation_disclaimer" time="0.006"><failure message="AssertionError: assert ['Rosa', 'Azul'] == []&#10;  &#10;  Left contains 2 more items, first extra item: 'Rosa'&#10;  &#10;  Full diff:&#10;  - []&#10;  + [&#10;  +     'Rosa',&#10;  +     'Azul',&#10;  + ]">tests/test_dropper_review.py:175: in test_dropper_explicit_options_respect_allocation_disclaimer
+    assert product['variations'] == []
+E   AssertionError: assert ['Rosa', 'Azul'] == []
+E     
+E     Left contains 2 more items, first extra item: 'Rosa'
+E     
+E     Full diff:
+E     - []
+E     + [
+E     +     'Rosa',
+E     +     'Azul',
+E     + ]</failure></testcase><testcase classname="tests.test_dropper_review" name="test_dry_run_five_with_current_bling_connection" time="0.888" /></testsuite></testsuites>

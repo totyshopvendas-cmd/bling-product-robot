@@ -1,0 +1,23 @@
+<?xml version="1.0" encoding="utf-8"?><testsuites name="pytest tests"><testsuite name="pytest" errors="0" failures="3" skipped="0" tests="16" time="102.550" timestamp="2026-10-29T23:24:28.660196+00:00" hostname="agent-env-58fd3142-7fe5-4f7e-89e5-10de698b90d1"><testcase classname="tests.test_dropper_review" name="test_status_credentials_browser_and_cache" time="0.157" /><testcase classname="tests.test_dropper_review" name="test_login_safe_response" time="48.917"><failure message="assert False is True">tests/test_dropper_review.py:46: in test_login_safe_response
+    assert result['ok'] is True
+E   assert False is True</failure></testcase><testcase classname="tests.test_dropper_review" name="test_scrape_five_real_products_and_persistence" time="49.589"><failure message="AssertionError: login Dropper falhou&#10;assert 'error' == 'idle'&#10;  &#10;  - idle&#10;  + error">tests/test_dropper_review.py:56: in test_scrape_five_real_products_and_persistence
+    state = wait_for_job('scrape', previous['finished_at'])
+            ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+tests/test_dropper_review.py:29: in wait_for_job
+    assert state['state'] == 'idle', state.get('message')
+E   AssertionError: login Dropper falhou
+E   assert 'error' == 'idle'
+E     
+E     - idle
+E     + error</failure></testcase><testcase classname="tests.test_dropper_review" name="test_dry_run_five_with_current_bling_connection" time="0.810" /><testcase classname="tests.test_dropper_review" name="test_invalid_limits_rejected" time="0.650" /><testcase classname="tests.test_dropper_review" name="test_stop_idle_safe" time="0.395" /><testcase classname="tests.test_dropper_review" name="test_captured_product_keeps_explicit_color_variations" time="0.151" /><testcase classname="tests.test_dropper_review" name="test_captured_brand_not_contaminated_by_page_fields" time="1.747" /><testcase classname="tests.test_dropper_review" name="test_variation_allocation_disclaimers" time="0.001" /><testcase classname="tests.test_dropper_review" name="test_codes_ignored_voltages_accepted" time="0.002" /><testcase classname="tests.test_dropper_review" name="test_uppercase_real_colors_preserved" time="0.000" /><testcase classname="tests.test_dropper_review" name="test_letter_only_hyphenated_codes_not_variations" time="0.000" /><testcase classname="tests.test_dropper_review" name="test_dropper_explicit_options_respect_allocation_disclaimer" time="0.007"><failure message="AssertionError: assert ['Rosa', 'Azul'] == []&#10;  &#10;  Left contains 2 more items, first extra item: 'Rosa'&#10;  &#10;  Full diff:&#10;  - []&#10;  + [&#10;  +     'Rosa',&#10;  +     'Azul',&#10;  + ]">tests/test_dropper_review.py:170: in test_dropper_explicit_options_respect_allocation_disclaimer
+    assert product['variations'] == []
+E   AssertionError: assert ['Rosa', 'Azul'] == []
+E     
+E     Left contains 2 more items, first extra item: 'Rosa'
+E     
+E     Full diff:
+E     - []
+E     + [
+E     +     'Rosa',
+E     +     'Azul',
+E     + ]</failure></testcase><testcase classname="tests.test_dropper_review" name="test_image_module_compiles_and_no_images_graceful" time="0.002" /><testcase classname="tests.test_dropper_review" name="test_image_without_key_graceful" time="0.000" /><testcase classname="tests.test_dropper_review" name="test_image_unsupported_url_graceful" time="0.000" /></testsuite></testsuites>

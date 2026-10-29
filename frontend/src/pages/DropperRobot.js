@@ -1,0 +1,241 @@
+import { useCallback, useEffect, useState } from "react";
+import { toast } from "sonner";
+import { AlertTriangle, Bot, CheckCircle2, Loader2, PackageSearch, Play, RefreshCw, Square, UserPlus } from "lucide-react";
+import { endpoints } from "@/lib/api";
+import { logger } from "@/lib/logger";
+
+const POLL_MS = 2500;
+
+const stateLabel = {
+  idle: "Ocioso",
+  running: "Em execução",
+  error: "Erro",
+};
+
+export default function DropperRobot() {
+  const [status, setStatus] = useState(null);
+  const [products, setProducts] = useState([]);
+  const [maxProducts, setMaxProducts] = useState(5);
+  const [dryRun, setDryRun] = useState(true);
+  const [busy, setBusy] = useState(false);
+
+  const load = useCallback(async () => {
+    try {
+      const [{ data: s }, { data: p }] = await Promise.all([
+        endpoints.dropperStatus(),
+        endpoints.dropperProducts(20),
+      ]);
+      setStatus(s);
+      setProducts(p || []);
+    } catch (err) {
+      logger.error("dropper load", err);
+    }
+  }, []);
+
+  useEffect(() => {
+    load();
+    const timer = setInterval(load, POLL_MS);
+    return () => clearInterval(timer);
+  }, [load]);
+
+  const parseError = (err) => {
+    const detail = err?.response?.data?.detail;
+    if (Array.isArray(detail)) return detail.map((d) => d?.msg || JSON.stringify(d)).join("; ");
+    if (typeof detail === "object" && detail) return detail.message || JSON.stringify(detail);
+    return detail || err?.message || "Falha no robô Dropper";
+  };
+
+  const safeLimit = () => {
+    const n = Number(maxProducts);
+    if (!Number.isFinite(n)) return 5;
+    return Math.max(1, Math.min(n, 20));
+  };
+
+  const runAction = async (fn, okMessage) => {
+    setBusy(true);
+    try {
+      await fn();
+      toast.success(okMessage);
+      await load();
+    } catch (err) {
+      toast.error(parseError(err));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const running = status?.state === "running";
+  const credsOk = status?.credentials?.username_set && status?.credentials?.password_set;
+  const chromiumOk = status?.chromium?.installed;
+
+  return (
+    <div className="space-y-6" data-testid="dropper-page">
+      <div>
+        <div className="label-overline mb-1">Novo fornecedor</div>
+        <h1 className="font-display text-3xl font-bold tracking-tighter">Robô Dropper</h1>
+        <p className="text-sm text-muted-foreground mt-1 max-w-3xl">
+          Fluxo separado do JohnDrop: entra no Dropper, captura 5 produtos para validação, prepara dados para o Bling
+          e cria/localiza o fornecedor Dropper no cadastro de contatos.
+        </p>
+      </div>
+
+      <section className="grid grid-cols-1 md:grid-cols-3 gap-3" data-testid="dropper-status-grid">
+        <StatusCard testid="dropper-credentials-status" label="Credenciais" ok={credsOk} text={credsOk ? "Salvas" : "Pendentes"} />
+        <StatusCard testid="dropper-chromium-status" label="Navegador" ok={chromiumOk} text={chromiumOk ? "Pronto" : "Instalando/indisponível"} />
+        <StatusCard testid="dropper-state-status" label="Estado" ok={status?.state !== "error"} text={stateLabel[status?.state] || "—"} pulse={running} />
+      </section>
+
+      <section className="border border-border bg-white p-5 space-y-4" data-testid="dropper-controls-card">
+        <div className="grid gap-4 lg:grid-cols-[1fr_220px]">
+          <div className="bg-zinc-50 border border-border p-4 min-h-[86px]">
+            <div className="label-overline mb-1">Acontecendo agora</div>
+            <div className="text-sm font-mono break-words" data-testid="dropper-current-action">
+              {status?.current || status?.message || "Aguardando comando"}
+            </div>
+          </div>
+          <label className="block">
+            <span className="label-overline">Limite inicial</span>
+            <input
+              data-testid="dropper-limit-input"
+              type="number"
+              min="1"
+              max="20"
+              value={maxProducts}
+                onChange={(e) => setMaxProducts(e.target.value)}
+              className="mt-2 w-full border border-border px-3 py-2 text-sm outline-none focus:border-[#EE7B22]"
+            />
+          </label>
+        </div>
+
+        <label className="flex items-start gap-2 text-sm border border-amber-200 bg-amber-50 p-3" data-testid="dropper-dry-run-row">
+          <input
+            data-testid="dropper-dry-run-toggle"
+            type="checkbox"
+            checked={dryRun}
+            onChange={(e) => setDryRun(e.target.checked)}
+            className="mt-0.5"
+          />
+          <span>
+            <strong>{dryRun ? "Modo teste" : "Modo real"}</strong>: {dryRun ? "prepara e mostra o que faria no Bling" : "pode criar produtos novos no Bling"}.
+          </span>
+        </label>
+
+        <div className="flex flex-wrap gap-2">
+          <ActionButton testid="dropper-login-test-button" disabled={busy || running} icon={CheckCircle2} onClick={() => runAction(endpoints.dropperLoginTest, "Login Dropper validado")}>
+            Testar login
+          </ActionButton>
+          <ActionButton testid="dropper-scrape-button" disabled={busy || running} icon={PackageSearch} onClick={() => runAction(() => endpoints.dropperScrapeStart(safeLimit()), "Leitura Dropper iniciada")}>
+            Capturar {safeLimit()} {safeLimit() === 1 ? "produto" : "produtos"}
+          </ActionButton>
+          <ActionButton testid="dropper-supplier-button" disabled={busy || running} icon={UserPlus} onClick={() => runAction(endpoints.dropperSupplierEnsure, "Fornecedor Dropper conferido no Bling")}>
+            Criar fornecedor
+          </ActionButton>
+          <ActionButton testid="dropper-import-button" disabled={busy || running} icon={Play} primary onClick={() => runAction(() => endpoints.dropperImportStart(safeLimit(), dryRun), dryRun ? "Simulação iniciada" : "Importação iniciada")}>
+            {dryRun ? "Simular Bling" : "Importar no Bling"}
+          </ActionButton>
+          <ActionButton testid="dropper-stop-button" disabled={!running} icon={Square} onClick={() => runAction(endpoints.dropperStop, "Parada solicitada")}>
+            Parar
+          </ActionButton>
+          <ActionButton testid="dropper-refresh-button" disabled={busy} icon={RefreshCw} onClick={load}>
+            Atualizar
+          </ActionButton>
+        </div>
+      </section>
+
+      <section className="grid grid-cols-3 border border-border bg-white divide-x divide-border" data-testid="dropper-metrics-card">
+        <Metric testid="dropper-processed-count" label="Processados" value={status?.processed || 0} />
+        <Metric testid="dropper-success-count" label="Sucessos" value={status?.success || 0} tone="emerald" />
+        <Metric testid="dropper-failed-count" label="Falhas" value={status?.failed || 0} tone="rose" />
+      </section>
+
+      {status?.message && status.state === "error" && (
+        <div className="border border-rose-200 bg-rose-50 text-rose-800 p-4 text-sm flex gap-2" data-testid="dropper-error-alert">
+          <AlertTriangle className="h-4 w-4 mt-0.5 flex-shrink-0" />
+          <span>{status.message}</span>
+        </div>
+      )}
+
+      {status?.last_preview?.length > 0 && (
+        <section className="border border-border bg-white" data-testid="dropper-preview-card">
+          <div className="px-4 py-3 border-b border-border font-semibold text-sm">Prévia Bling</div>
+          <div className="divide-y divide-border">
+            {status.last_preview.map((item) => (
+              <div key={item.sku} className="p-4 text-sm" data-testid={`dropper-preview-${item.sku}`}>
+                <div className="flex flex-wrap gap-2 items-center">
+                  <span className="font-mono font-semibold">{item.sku}</span>
+                  <span className="text-zinc-600">{item.action}</span>
+                  {item.payload?.marca ? <span className="text-zinc-600">Marca {item.payload.marca}</span> : null}
+                  {item.payload?.preco ? <span className="text-zinc-600">R$ {Number(item.payload.preco).toFixed(2).replace('.', ',')}</span> : null}
+                </div>
+                {item.payload?.nome ? <div className="mt-1 break-words">{item.payload.nome}</div> : null}
+              </div>
+            ))}
+          </div>
+        </section>
+      )}
+
+      <section className="border border-border bg-white" data-testid="dropper-products-card">
+        <div className="px-4 py-3 border-b border-border flex items-center gap-2">
+          <Bot className="h-4 w-4 text-[#EE7B22]" />
+          <span className="font-semibold text-sm">Produtos Dropper capturados</span>
+        </div>
+        {products.length === 0 ? (
+          <div className="p-6 text-sm text-muted-foreground" data-testid="dropper-empty-products">Nenhum produto capturado ainda.</div>
+        ) : (
+          <div className="divide-y divide-border">
+            {products.map((p) => (
+              <div key={p.sku} className="p-4 text-sm" data-testid={`dropper-product-${p.sku}`}>
+                <div className="flex flex-wrap items-center gap-2">
+                  <span className="font-mono font-semibold">{p.sku}</span>
+                  <span className="text-zinc-500">Estoque {p.stock ?? 0}</span>
+                  {p.cost ? <span className="text-zinc-500">Custo R$ {Number(p.cost).toFixed(2).replace('.', ',')}</span> : null}
+                  {p.variations?.length ? <span className="text-emerald-700 bg-emerald-50 border border-emerald-200 px-2 py-0.5">{p.variations.length} variações</span> : null}
+                </div>
+                <div className="mt-1 font-medium break-words">{p.raw_title}</div>
+                <div className="mt-1 text-xs text-zinc-500 line-clamp-2">{p.raw_description}</div>
+              </div>
+            ))}
+          </div>
+        )}
+      </section>
+    </div>
+  );
+}
+
+function StatusCard({ label, ok, text, pulse, testid }) {
+  return (
+    <div className={`border p-4 bg-white ${ok ? "border-emerald-200" : "border-amber-200"}`} data-testid={testid}>
+      <div className="label-overline mb-1">{label}</div>
+      <div className="flex items-center gap-2 text-sm font-semibold">
+        <span className={`h-2.5 w-2.5 rounded-full ${ok ? "bg-emerald-500" : "bg-amber-500"} ${pulse ? "status-pulse" : ""}`} />
+        {text}
+      </div>
+    </div>
+  );
+}
+
+function Metric({ label, value, tone = "zinc", testid }) {
+  const color = tone === "emerald" ? "text-emerald-600" : tone === "rose" ? "text-rose-600" : "text-zinc-900";
+  return (
+    <div className="p-4" data-testid={testid}>
+      <div className="label-overline">{label}</div>
+      <div className={`font-display text-2xl font-bold ${color}`}>{value}</div>
+    </div>
+  );
+}
+
+function ActionButton({ children, icon: Icon, primary, disabled, onClick, testid }) {
+  return (
+    <button
+      data-testid={testid}
+      disabled={disabled}
+      onClick={onClick}
+      className={`inline-flex items-center gap-2 px-4 py-2 text-sm font-medium border disabled:opacity-50 transition-colors ${
+        primary ? "bg-[#EE7B22] border-[#EE7B22] text-white hover:bg-[#d96d1c]" : "bg-white border-border hover:bg-zinc-50"
+      }`}
+    >
+      {disabled ? <Loader2 className="h-4 w-4 animate-spin" /> : <Icon className="h-4 w-4" />}
+      {children}
+    </button>
+  );
+}

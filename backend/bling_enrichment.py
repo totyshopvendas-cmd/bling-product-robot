@@ -129,13 +129,82 @@ def _strip_emojis_and_special(text: str) -> str:
 
 # Abbreviation map for common Portuguese color/size names → 2-letter code
 VARIATION_ABBR = {
-    "rosa": "RS", "azul": "AZ", "verde": "VD", "amarelo": "AM", "preto": "PR",
-    "branco": "BR", "vermelho": "VM", "cinza": "CZ", "roxo": "RX", "laranja": "LR",
+    "rosa": "RS", "pink": "PK", "azul": "AZ", "verde": "VD", "amarelo": "AM", "preto": "PR",
+    "branco": "BR", "vermelho": "VM", "cinza": "CZ", "ciano": "CI", "roxo": "RX", "laranja": "LR",
     "marrom": "MR", "bege": "BG", "dourado": "DR", "prata": "PT", "vinho": "VH",
     "azul claro": "AC", "azul escuro": "AE", "rosa claro": "RC", "verde claro": "VC",
     "pequeno": "PQ", "medio": "MD", "grande": "GD", "extra grande": "XG",
     "p": "P", "m": "M", "g": "G", "gg": "GG", "pp": "PP", "xg": "XG", "xs": "XS",
 }
+
+
+def _variation_choice_blocked(raw_description: str) -> bool:
+    """Fornecedor envia cor/modelo conforme estoque? Então NÃO é variação."""
+    text = raw_description or ""
+    patterns = [
+        r"conforme\s+(?:a\s+)?disponibilidade\s+(?:do\s+|de\s+)?estoque",
+        r"seguindo\s+(?:a\s+)?disponibilidade",
+        r"de\s+acordo\s+com\s+(?:o\s+|a\s+)?(?:estoque|disponibilidade)",
+        r"enviad[oa]s?\s+conforme\s+(?:a\s+)?(?:disponibilidade|estoque)",
+        r"ser[aã]o\s+enviad[oa]s?\s+conforme\s+(?:a\s+)?(?:disponibilidade|estoque)",
+        r"cor(?:es)?\s+(?:ser[aã]o\s+)?enviad[oa]s?\s+conforme",
+        r"modelo(?:s)?\s+(?:ser[aã]o\s+)?enviad[oa]s?\s+conforme",
+        r"n[aã]o\s+(?:é|e)\s+poss[ií]vel\s+escolher",
+        r"sem\s+op[cç][aã]o\s+de\s+escolha",
+        r"escolha\s+aleat[óo]ria",
+        r"envio\s+aleat[óo]rio",
+        r"cor(?:es)?\s+aleat[óo]ri[ao]s?",
+        r"modelo(?:s)?\s+aleat[óo]ri[ao]s?",
+        r"\bsortid[ao]s?\b",
+        r"varia[cç][aã]o\s+sortida",
+    ]
+    return any(re.search(p, text, re.IGNORECASE) for p in patterns)
+
+
+def _is_sku_like_variation(value: str) -> bool:
+    value = (value or "").strip()
+    known_colors = {
+        "preto", "branco", "rosa", "pink", "azul", "verde", "amarelo", "vermelho",
+        "cinza", "ciano", "roxo", "lilás", "lilas", "laranja", "marrom", "bege",
+        "dourado", "prata", "vinho", "castor", "caramelo",
+    }
+    color_terms = known_colors | {"claro", "clara", "escuro", "escura", "marinho", "bebê", "bebe", "neon", "fluorescente", "militar"}
+    if value.lower() in known_colors:
+        return False
+    words = [w.lower() for w in re.split(r"\s+", value) if w.strip()]
+    if words and all(w in color_terms for w in words):
+        return False
+    if re.fullmatch(r"\d{2,4}\s*[vV]", value):
+        return False
+    if re.fullmatch(r"\d+", value):
+        return True
+    if re.search(r"\d", value) and re.search(r"[A-Za-z]", value):
+        return True
+    if re.fullmatch(r"[A-Z]{2,}[-_ ]?[A-Z0-9]{2,}", value):
+        return True
+    if re.search(r"\b(?:SKU|REF|COD|C[ÓO]DIGO)\b", value, re.IGNORECASE):
+        return True
+    return False
+
+
+def _extract_brand(raw_title: str, raw_description: str, image_inspection: Optional[dict] = None) -> str:
+    text = f"{raw_title or ''}\n{raw_description or ''}"
+    patterns = [
+        r"^\s*marca\s*[:\-]\s*([^\n\r;.]{2,80})",
+        r"^\s*fabricante\s*[:\-]\s*([^\n\r;.]{2,80})",
+        r"\bmarca\s+(.+?)(?:\s+(?:categoria|classe|unidade|ean|ncm|estoque|informa[cç][õo]es)\b|[\n\r.;]|$)",
+        r"\bmarca\s+([A-Za-zÀ-ÿ0-9&+ .'-]{2,40})",
+    ]
+    for pat in patterns:
+        m = re.search(pat, text, re.IGNORECASE | re.MULTILINE)
+        if m:
+            brand = re.sub(r"\s+", " ", m.group(1)).strip(" -:.;")
+            if brand and not re.search(r"(não|sem marca|generico|gen[eé]rico)", brand, re.IGNORECASE):
+                return brand[:80]
+    ai_brand = ((image_inspection or {}).get("brand") or "").strip()
+    if ai_brand and ai_brand.lower() not in {"vazia", "none", "null", "generico", "genérico"}:
+        return ai_brand[:80]
+    return "Generico"
 
 
 def _abbreviate_variation(name: str) -> str:
@@ -225,22 +294,8 @@ def _parse_variations(raw_description: str) -> List[str]:
     if not raw_description:
         return []
 
-    # GATE 1: "conforme disponibilidade do estoque" → buyer doesn't choose → no variations
-    # Estes disclaimers bloqueiam qualquer tipo de variação (o vendedor manda
-    # o que tiver, comprador não escolhe).
-    global_disclaimers = [
-        r"conforme\s+(?:a\s+)?disponibilidade\s+(?:do\s+|de\s+)?estoque",
-        r"seguindo\s+(?:a\s+)?disponibilidade",
-        r"de\s+acordo\s+com\s+(?:o\s+|a\s+)?(?:estoque|disponibilidade)",
-        r"enviad[oa]s?\s+conforme\s+(?:a\s+)?disponibilidade",
-        r"sujeit[oa]s?\s+(?:à|a)\s+disponibilidade",
-        r"\bsortid[ao]s?\b",
-        r"\bcor(?:es)?\s+aleat[óo]ri[ao]s?\b",
-        r"\benvio\s+aleat[óo]rio\b",
-    ]
-    for dp in global_disclaimers:
-        if re.search(dp, raw_description, re.IGNORECASE):
-            return []
+    if _variation_choice_blocked(raw_description):
+        return []
 
     # GATE 1b: disclaimers ESPECÍFICOS por tipo — "cor única" só bloqueia
     # variações de COR; "tamanho único" só bloqueia TAMANHO; etc.
@@ -315,6 +370,8 @@ def _parse_variations(raw_description: str) -> List[str]:
             break
         item_lines.append(no_dot)
     body = "\n".join(item_lines)
+    body = re.sub(r"\b[A-Z]{2,}[-_][A-Z]{2,}\b", "", body)
+    body = re.sub(r"\b[A-Z]{1,8}[-_ ]?\d{2,}[A-Z0-9-]*\b", "", body)
     if not body:
         return []
 
@@ -334,6 +391,8 @@ def _parse_variations(raw_description: str) -> List[str]:
         # status em si é extraído depois por _parse_variation_quantities.
         p_clean = _STATUS_SUFFIX_RE.sub("", p_clean).strip(" -–:.")
         if not p_clean or p_clean.lower() in _NON_VARIATION_WORDS:
+            continue
+        if _is_sku_like_variation(p_clean):
             continue
         if ":" in p_clean:
             continue
@@ -582,7 +641,8 @@ def _core_patch_already_applied(current: Optional[dict], payload: dict) -> bool:
     """
     current = current or {}
     marca = (current.get("marca") or "").strip().lower()
-    if marca not in ("generico", "generica"):
+    desired_brand = (payload.get("marca") or "Generico").strip().lower()
+    if marca != desired_brand:
         return False
     if str(current.get("tipoProducao") or "").strip().upper() != "T":
         return False
@@ -611,6 +671,7 @@ async def update_bling_product(
     cost: Optional[float] = None,
     variations: Optional[List[str]] = None,
     images: Optional[list] = None,
+    brand: Optional[str] = None,
 ) -> bool:
     """PATCH the Bling product, sending ONLY the 7 fields the TotyShop manual asks
     us to change. Every other field (nome, código, preço, peso, dimensões, imagens,
@@ -619,7 +680,7 @@ async def update_bling_product(
     Fields we touch:
       1. descricaoCurta (sanitized + bullets)
       2. descricaoComplementar (8 bullets)
-      3. marca = "Generico"
+      3. marca = marca real quando identificada; senão "Generico"
       4. condicao = 1 (Novo)
       5. tipoProducao = "T" (Terceiros)
       6. gtin = ""
@@ -631,7 +692,7 @@ async def update_bling_product(
     # Build a STRICTLY MINIMAL PATCH — never include nome, código, preço, peso,
     # dimensões, imagens, estoque, formato, etc.
     patch_payload: dict = {
-        "marca": "Generico",
+        "marca": (brand or "Generico")[:80],
         "condicao": 1,
         "tipoProducao": "T",
         "gtin": "",
@@ -728,8 +789,26 @@ async def _ensure_variations_from_raw(
     raw_description: str,
     images: Optional[list],
     sku: str,
+    image_inspection: Optional[dict] = None,
 ) -> tuple[list[str], int]:
+    if _variation_choice_blocked(raw_description):
+        await add_log("info", f"Variações bloqueadas para {sku}: fornecedor informa envio conforme estoque/disponibilidade")
+        return [], 0
     variations = _parse_variations(raw_description)
+    if not variations and image_inspection and image_inspection.get("ok"):
+        colors = image_inspection.get("visible_colors") or []
+        if (image_inspection.get("variation_allowed_from_image")
+                and image_inspection.get("confidence") in {"high", "medium"}
+                and len(colors) >= 2):
+            variations = colors[:10]
+            await add_log("info", f"Variações sugeridas por imagem para {sku}: {', '.join(variations)}")
+    elif variations and image_inspection and image_inspection.get("ok"):
+        visible_colors = {str(v).lower(): v for v in (image_inspection.get("visible_colors") or [])}
+        if visible_colors:
+            keep = [v for v in variations if v.lower() in visible_colors]
+            if len(keep) >= 2 and len(keep) < len(variations):
+                await add_log("info", f"Variações ajustadas pela imagem para {sku}: {', '.join(keep)}")
+                variations = keep
     if variations:
         await add_log("info", f"Variações detectadas para {sku}: {', '.join(variations)}")
     variations_created = 0
@@ -998,6 +1077,22 @@ async def enrich_product_by_sku(
            saldo=int(sync_saldo) if sync_saldo else 0,
            imagens=len(bling_urls))
 
+    image_inspection = None
+    if images:
+        try:
+            from product_ai_inspector import inspect_product_images
+            image_inspection = await inspect_product_images(raw_title, raw_description, images)
+            if image_inspection.get("ok"):
+                await add_log("info", f"Imagem analisada para {sku}: cores={image_inspection.get('visible_colors')}, marca={image_inspection.get('brand') or '—'}")
+                await db.product_raw.update_one(
+                    {"sku": sku},
+                    {"$set": {"image_inspection": image_inspection, "updated_at": datetime.now(timezone.utc).isoformat()}},
+                    upsert=True,
+                )
+        except Exception as e:
+            await add_log("warning", f"Análise de imagem falhou para {sku}: {str(e)[:120]}")
+    brand = _extract_brand(raw_title, raw_description, image_inspection)
+
     llm_failed = False
     llm_error = None
     try:
@@ -1036,7 +1131,7 @@ async def enrich_product_by_sku(
         ok = await update_bling_product(
             product_id, full, payload,
             johndrop_id=johndrop_id, cost=cost, variations=None,
-            images=images,
+            images=images, brand=brand,
         )
     except Exception as e:
         await add_log("error", f"Bling: PUT falhou para {sku}: {e}")
@@ -1063,7 +1158,7 @@ async def enrich_product_by_sku(
         # Cache for fast /ad/products listing
         await _upsert_enriched_cache(product_id, sku)
         variations, variations_created = await _ensure_variations_from_raw(
-            product_id, full, raw_description, images, sku,
+            product_id, full, raw_description, images, sku, image_inspection=image_inspection,
         )
         _track(sku, "done", product_id=product_id,
                variations_detected=len(variations) if variations else 0,
@@ -1079,6 +1174,7 @@ async def enrich_product_by_sku(
             johndrop_id=multistore.get("johndrop_id") or johndrop_id,
             cost=cost,
             variations=variations,
+            brand=brand,
             supplier=multistore.get("supplier"),
             stores=multistore.get("stores"),
         )
@@ -1123,12 +1219,14 @@ async def complete_existing_product(product_id: int, sku: str, full: dict) -> di
     cost = raw_doc.get("cost")
     imgs = (full.get("midia") or {}).get("imagens") or {}
     images = [i.get("link") for i in (imgs.get("internas") or []) + (imgs.get("externas") or []) if i.get("link")]
+    image_inspection = raw_doc.get("image_inspection") or None
+    brand = _extract_brand(full.get("nome") or sku, raw_description, image_inspection)
     try:
-        ok = await update_bling_product(product_id, full, {}, johndrop_id=johndrop_id, cost=cost, variations=None, images=images)
+        ok = await update_bling_product(product_id, full, {}, johndrop_id=johndrop_id, cost=cost, variations=None, images=images, brand=brand)
     except Exception as e:
         await add_log("error", f"Bling: completar {sku} falhou no PATCH: {e}")
         return {"ok": False, "reason": f"PATCH: {str(e)[:120]}", "skipped_llm": True}
-    variations, variations_created = await _ensure_variations_from_raw(product_id, full, raw_description, images, sku)
+    variations, variations_created = await _ensure_variations_from_raw(product_id, full, raw_description, images, sku, image_inspection=image_inspection)
     multistore = await apply_supplier_and_stores(product_id, sku, full, johndrop_id, cost)
     await _upsert_enriched_cache(product_id, sku)
     await _save_log(

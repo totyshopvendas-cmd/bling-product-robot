@@ -1,0 +1,23 @@
+<?xml version="1.0" encoding="utf-8"?><testsuites name="pytest tests"><testsuite name="pytest" errors="0" failures="2" skipped="0" tests="13" time="34.192" timestamp="2026-10-29T23:16:46.174447+00:00" hostname="agent-env-58fd3142-7fe5-4f7e-89e5-10de698b90d1"><testcase classname="tests.test_dropper_review" name="test_status_credentials_browser_and_cache" time="4.276" /><testcase classname="tests.test_dropper_review" name="test_login_safe_response" time="5.824" /><testcase classname="tests.test_dropper_review" name="test_scrape_five_real_products_and_persistence" time="20.673" /><testcase classname="tests.test_dropper_review" name="test_dry_run_five_with_current_bling_connection" time="0.688" /><testcase classname="tests.test_dropper_review" name="test_invalid_limits_rejected" time="0.687" /><testcase classname="tests.test_dropper_review" name="test_stop_idle_safe" time="0.263" /><testcase classname="tests.test_dropper_review" name="test_variation_allocation_disclaimers" time="1.623" /><testcase classname="tests.test_dropper_review" name="test_codes_ignored_voltages_accepted" time="0.002" /><testcase classname="tests.test_dropper_review" name="test_uppercase_real_colors_preserved" time="0.000"><failure message="AssertionError: assert [] == ['Preto', 'Branco']&#10;  &#10;  Right contains 2 more items, first extra item: 'Preto'&#10;  &#10;  Full diff:&#10;  + []&#10;  - [&#10;  -     'Preto',&#10;  -     'Branco',&#10;  - ]">tests/test_dropper_review.py:122: in test_uppercase_real_colors_preserved
+    assert _parse_variations('Cores disponíveis: PRETO, BRANCO') == ['Preto', 'Branco']
+E   AssertionError: assert [] == ['Preto', 'Branco']
+E     
+E     Right contains 2 more items, first extra item: 'Preto'
+E     
+E     Full diff:
+E     + []
+E     - [
+E     -     'Preto',
+E     -     'Branco',
+E     - ]</failure></testcase><testcase classname="tests.test_dropper_review" name="test_letter_only_hyphenated_codes_not_variations" time="0.000"><failure message="AssertionError: assert ['Ab', 'Cd', ...reto', 'Azul'] == ['Preto', 'Azul']&#10;  &#10;  At index 0 diff: 'Ab' != 'Preto'&#10;  Left contains 4 more items, first extra item: 'Xy'&#10;  &#10;  Full diff:&#10;    [&#10;  +     'Ab',...&#10;  &#10;  ...Full output truncated (6 lines hidden), use '-vv' to show">tests/test_dropper_review.py:127: in test_letter_only_hyphenated_codes_not_variations
+    assert _parse_variations('Modelos disponíveis: AB-CD, XY-ZW, Preto, Azul') == ['Preto', 'Azul']
+E   AssertionError: assert ['Ab', 'Cd', ...reto', 'Azul'] == ['Preto', 'Azul']
+E     
+E     At index 0 diff: 'Ab' != 'Preto'
+E     Left contains 4 more items, first extra item: 'Xy'
+E     
+E     Full diff:
+E       [
+E     +     'Ab',...
+E     
+E     ...Full output truncated (6 lines hidden), use '-vv' to show</failure></testcase><testcase classname="tests.test_dropper_review" name="test_image_module_compiles_and_no_images_graceful" time="0.002" /><testcase classname="tests.test_dropper_review" name="test_image_without_key_graceful" time="0.000" /><testcase classname="tests.test_dropper_review" name="test_image_unsupported_url_graceful" time="0.000" /></testsuite></testsuites>

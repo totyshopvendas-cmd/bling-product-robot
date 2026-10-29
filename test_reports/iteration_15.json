@@ -1,0 +1,64 @@
+{
+  "summary": "Retested iteration_14 fixes using public APIs, real Dropper capture, safe dry-runs and desktop/mobile Playwright. 28/30 unique backend checks passed after one login/capture retry; 7/8 grouped UI checks passed after correcting navigation waits. Core reported fixes pass, but compound uppercase colors, structured-options allocation disclaimers and zero-limit clamping remain defective. No application functionality changed, no MOCKED APIs, no paid image calls or real Bling writes.",
+  "backend_issues": {
+    "critical": [
+      {"endpoint": "_parse_variations / _is_sku_like_variation", "issue": "Uppercase single colors PRETO/BRANCO now pass, but 'Cores disponíveis: AZUL CLARO, VERDE ESCURO' still returns [] instead of two colors. Compound uppercase colors are mistaken for SKU tokens.", "priority": "HIGH"},
+      {"endpoint": "dropper_bot._normalize_product", "issue": "Structured 'variações inclusas' overrides allocation disclaimer: '2 variações inclusas: ROSA — SKU ProdDP2024 5 un AZUL — SKU ProdDP2025 6 un Anunciar. As cores serão enviadas conforme disponibilidade do estoque.' returns Rosa/Azul with quantities instead of empty variations. Reproduced twice.", "priority": "HIGH"}
+    ],
+    "minor": [
+      {"endpoint": "/api/dropper/login-test; /api/dropper/scrape/start", "issue": "Initial login returned HTTP 200 with ok=false and capture finished state=error, message='login Dropper falhou'. One login retry and one capture retry passed. Supplier authentication is intermittent; logs contain failure/success but no supplier reason."}
+    ]
+  },
+  "frontend_issues": {
+    "ui_bugs": [
+      {"component": "DropperRobot.safeLimit", "issue": "Entering 0 displays 'Capturar 5 produtos', not the minimum 1. Number(maxProducts) || 5 substitutes zero before clamping; both capture/import callbacks share this wrong boundary behavior. 21 correctly becomes 20 and negative values become 1.", "selector": "[data-testid='dropper-limit-input'], [data-testid='dropper-scrape-button']", "priority": "MEDIUM"}
+    ],
+    "integration_issues": [],
+    "design_issues": []
+  },
+  "test_report_links": [
+    "/app/backend/tests/test_dropper_review.py",
+    "/app/backend/tests/test_worker_gate_and_parser.py",
+    "/app/tests/dropper_ui_review.py",
+    "/app/test_reports/dropper_ui_iteration15.json",
+    "/app/test_reports/pytest/iteration_15.xml",
+    "/app/test_reports/pytest/iteration_15_worker.xml",
+    "/app/test_reports/pytest/iteration_15_retry.xml",
+    "/app/test_reports/pytest/iteration_15_edges.xml"
+  ],
+  "action_items": [
+    "Apply _variation_choice_blocked before both Dropper structured and generic variation extraction; clear quantities when blocked.",
+    "Recognize uppercase compound color names before SKU rejection without relaxing actual code filtering.",
+    "Treat zero as numeric zero before clamping; use fallback only for empty/invalid input.",
+    "Diagnose intermittent supplier login with sanitized page error/final URL diagnostics; do not treat HTTP 200 ok=false as UI success.",
+    "Reconnect Bling before real supplier creation/import testing; no actual writes were tested.",
+    "Retain previous review's unresolved Dropper enrichment/image/variation/stock gaps; all five newly captured products still have images=[]."
+  ],
+  "critical_code_review_comments": [
+    "_normalize_product lines 238-242 call structured options before the disclaimer-aware generic parser; _extract_dropper_variation_options has no allocation gate.",
+    "_is_sku_like_variation recognizes only single known colors before its uppercase regex; AZUL CLARO and VERDE ESCURO match the code rule.",
+    "runAction still ignores response.data.ok and always emits the success toast for HTTP 200. False login response was observed through API; false-success UI is a code-review finding, not dynamically reproduced because UI retry passed.",
+    "_bling_product_exists collapses authentication/API errors into 'not found'; with Bling connected=false/needs_reconnect=true, preview actions say would_create without proving product absence. Surface unknown lookup status before users rely on these actions.",
+    "Real capture still flattens whole-page/account text into raw_description; descricaoCurta sends its first 2000 characters, including wallet/subscription/navigation text, into proposed Bling payload. Brand extraction itself now correctly returns Dropping.",
+    "Dropper import still prepares formato S without captured variations, stock, images or AI enrichment; no real-import parity claim is justified by passing dry-runs.",
+    "Cache preservation on empty scrape now works by code inspection and failed-capture observation. Successful replacement remains delete-then-save, not atomic.",
+    "dropper_bot.py is 748 lines and bling_enrichment.py is 1257 lines; optional image downloader still truncates bytes, trusts HTTP MIME, and leaves temporary files. Image inference intentionally untested."
+  ],
+  "updated_files": [
+    "/app/backend/tests/test_dropper_review.py",
+    "/app/tests/dropper_ui_review.py",
+    "/app/test_reports/dropper_ui_iteration15.json",
+    "/app/test_reports/iteration_15.json"
+  ],
+  "success_rate": {"backend": "93.3% (28/30 unique checks after retries; initial Dropper run 13/16)", "frontend": "87.5% (7/8 grouped checks after mobile wait correction)"},
+  "flaky_tests": [
+    {"test": "Dropper login", "failure_rate": "1/2 attempts (50%)", "retry": "Public UI retry succeeded using saved server credentials"},
+    {"test": "Five-product capture", "failure_rate": "1/2 attempts (50%)", "retry": "Public API retry captured five real products and verified persistence"}
+  ],
+  "test_credentials": "Read memory/test_credentials.md; Dropper credentials are absent there but backend saved secrets are set. Never entered, guessed or printed supplier credentials. Auth playbook tool is unavailable in this toolset; auth_testing.md is absent.",
+  "seed_data_creation": "No synthetic database data. Safe capture refreshed PRODDP2023/2089/2416/2439/2471. Synthetic disclaimer fixture was method-only, not persisted. No supplier ensure call, dry_run=false or image inference.",
+  "retest_needed": true,
+  "should_main_agent_self_test": false,
+  "context_for_next_testing_agent": "All original iteration_14 reproductions now pass: PRETO/BRANCO, AB-CD/XY-ZW, 110v/220v, generic allocation disclaimers; live PRODDP2023 Rosa/Azul/Lilás quantities match actual section text, other products have no Tela/Lote; brand Dropping; dry-run processes five with action/payload/name/brand/price preview. UI 21 sends {max_products:20,dry_run:true}, remains mounted; real decimal input produces 422 and a readable toast without React crash. Capture label matches 3/20/negative clamps; capture request with 21 was code-reviewed, not executed. UI mobile initial navigation failed due missing visible-state wait; final browser-tool run passed mobile navigation, overflow and fresh dry-run preview. Raw UI JSON preserves initial mobile failure and is superseded by final browser result. Preview is in-memory and disappears on backend hot reload; do not assume it exists before running simulation. Initial screenshot preview wait failed for that reason, not a blank frontend. A parser collection command selected zero tests; corrected explicit 13-test worker/parser run passed. Final defect-focused backend run failed 2/3, so no further backend testing was performed. Preserve all failed tests as real regressions.",
+  "rca of the issue": "Compound colors: known-color whitelist checks whole string, then uppercase multiword SKU regex rejects it. Structured disclaimer bypass: _normalize_product returns explicit child options without consulting _variation_choice_blocked. Zero limit: falsy fallback occurs before range clamp. Auth intermittent root cause unresolved: _login waits up to 45 seconds then checks only URL; job/supervisor logs did not expose supplier rejection details. No authentication workaround or functional fix applied."
+}

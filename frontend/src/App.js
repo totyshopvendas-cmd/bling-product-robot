@@ -20,6 +20,7 @@ import Onboarding from "@/pages/Onboarding";
 import EnrichmentProgress from "@/pages/EnrichmentProgress";
 import ShopeeExportGuard from "@/pages/ShopeeExportGuard";
 import MagaluExport from "@/pages/MagaluExport";
+import DropperRobot from "@/pages/DropperRobot";
 
 function App() {
   return (
@@ -42,6 +43,7 @@ function App() {
           <Route path="/setup-redes" element={<Onboarding />} />
           <Route path="/progresso" element={<EnrichmentProgress />} />
           <Route path="/magalu" element={<MagaluExport />} />
+          <Route path="/dropper" element={<DropperRobot />} />
           <Route path="/shopee-export" element={<ShopeeExportGuard />} />
           <Route path="/configuracoes" element={<Settings />} />
         </Routes>

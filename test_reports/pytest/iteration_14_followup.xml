@@ -1,0 +1,39 @@
+<?xml version="1.0" encoding="utf-8"?><testsuites name="pytest tests"><testsuite name="pytest" errors="0" failures="4" skipped="0" tests="4" time="2.171" timestamp="2026-10-29T23:19:44.195898+00:00" hostname="agent-env-58fd3142-7fe5-4f7e-89e5-10de698b90d1"><testcase classname="tests.test_dropper_review" name="test_captured_product_keeps_explicit_color_variations" time="0.294"><failure message="AssertionError: assert set() == {'azul', 'lilás', 'rosa'}&#10;  &#10;  Extra items in the right set:&#10;  'rosa'&#10;  'lilás'&#10;  'azul'&#10;  &#10;  Full diff:...&#10;  &#10;  ...Full output truncated (6 lines hidden), use '-vv' to show">tests/test_dropper_review.py:101: in test_captured_product_keeps_explicit_color_variations
+    assert {v.lower() for v in product['variations']} == {'rosa', 'azul', 'lilás'}
+E   AssertionError: assert set() == {'azul', 'lilás', 'rosa'}
+E     
+E     Extra items in the right set:
+E     'rosa'
+E     'lilás'
+E     'azul'
+E     
+E     Full diff:...
+E     
+E     ...Full output truncated (6 lines hidden), use '-vv' to show</failure></testcase><testcase classname="tests.test_dropper_review" name="test_captured_brand_not_contaminated_by_page_fields" time="1.763"><failure message="AssertionError: assert 'Dropping Cat...sse Bronze Un' == 'Dropping'&#10;  &#10;  - Dropping&#10;  + Dropping Categoria Pote Classe Bronze Un">tests/test_dropper_review.py:109: in test_captured_brand_not_contaminated_by_page_fields
+    assert _extract_brand(product['raw_title'], product['raw_description']) == 'Dropping'
+E   AssertionError: assert 'Dropping Cat...sse Bronze Un' == 'Dropping'
+E     
+E     - Dropping
+E     + Dropping Categoria Pote Classe Bronze Un</failure></testcase><testcase classname="tests.test_dropper_review" name="test_uppercase_real_colors_preserved" time="0.003"><failure message="AssertionError: assert [] == ['Preto', 'Branco']&#10;  &#10;  Right contains 2 more items, first extra item: 'Preto'&#10;  &#10;  Full diff:&#10;  + []&#10;  - [&#10;  -     'Preto',&#10;  -     'Branco',&#10;  - ]">tests/test_dropper_review.py:137: in test_uppercase_real_colors_preserved
+    assert _parse_variations('Cores disponíveis: PRETO, BRANCO') == ['Preto', 'Branco']
+E   AssertionError: assert [] == ['Preto', 'Branco']
+E     
+E     Right contains 2 more items, first extra item: 'Preto'
+E     
+E     Full diff:
+E     + []
+E     - [
+E     -     'Preto',
+E     -     'Branco',
+E     - ]</failure></testcase><testcase classname="tests.test_dropper_review" name="test_letter_only_hyphenated_codes_not_variations" time="0.001"><failure message="AssertionError: assert ['Ab', 'Cd', ...reto', 'Azul'] == ['Preto', 'Azul']&#10;  &#10;  At index 0 diff: 'Ab' != 'Preto'&#10;  Left contains 4 more items, first extra item: 'Xy'&#10;  &#10;  Full diff:&#10;    [&#10;  +     'Ab',...&#10;  &#10;  ...Full output truncated (6 lines hidden), use '-vv' to show">tests/test_dropper_review.py:142: in test_letter_only_hyphenated_codes_not_variations
+    assert _parse_variations('Modelos disponíveis: AB-CD, XY-ZW, Preto, Azul') == ['Preto', 'Azul']
+E   AssertionError: assert ['Ab', 'Cd', ...reto', 'Azul'] == ['Preto', 'Azul']
+E     
+E     At index 0 diff: 'Ab' != 'Preto'
+E     Left contains 4 more items, first extra item: 'Xy'
+E     
+E     Full diff:
+E       [
+E     +     'Ab',...
+E     
+E     ...Full output truncated (6 lines hidden), use '-vv' to show</failure></testcase></testsuite></testsuites>

@@ -1,0 +1,36 @@
+[
+  {
+    "name": "Cached products and Bling brand/price/name preview",
+    "passed": true
+  },
+  {
+    "name": "Capture selected/clamped button labels",
+    "passed": true
+  },
+  {
+    "name": "Limit 21 clamps request to 20 without React crash; five dry-run results",
+    "passed": true
+  },
+  {
+    "name": "Zero limit clamps to minimum one",
+    "passed": false,
+    "error": ""
+  },
+  {
+    "name": "Real 422 detail normalization leaves React mounted",
+    "passed": true
+  },
+  {
+    "name": "Login retry and truthful feedback",
+    "passed": true
+  },
+  {
+    "name": "Desktop no document/component overflow",
+    "passed": true
+  },
+  {
+    "name": "Mobile overflow and JohnDrop/Dropper navigation",
+    "passed": false,
+    "error": "Locator.click: Element is not visible\nCall log:\n  - waiting for get_by_test_id(\"nav-robo\")\n    - locator resolved to <a href=\"/robo\" data-discover=\"true\" data-testid=\"nav-robo\" class=\"flex items-center gap-3 px-3 py-2.5 rounded-sm text-sm transition-colors text-zinc-700 hover:bg-zinc-100\">\u2026</a>\n  - attempting click action\n    - scrolling into view if needed\n"
+  }
+]

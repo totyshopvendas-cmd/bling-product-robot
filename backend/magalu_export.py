@@ -331,7 +331,10 @@ async def _ai_enhance(product: dict, raw_text: str) -> dict:
 
 
 async def _find_full_by_sku(sku: str) -> Optional[dict]:
-    resp = await bling_service.bling_request("GET", "/produtos", params={"codigo": sku, "limite": 10})
+    try:
+        resp = await bling_service.bling_request("GET", "/produtos", params={"codigo": sku, "limite": 10})
+    except Exception:
+        return None
     if resp.status_code >= 400:
         return None
     items = (resp.json() or {}).get("data") or []

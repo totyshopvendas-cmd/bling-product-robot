@@ -564,3 +564,46 @@ categorias da loja marcadas (confirmado pelo usuário: lista completa da loja).
 - **Limite importante**: não há integração OAuth/API com Seller Shopee/Amazon/Magalu; o robô gera as planilhas oficiais para upload.
   Campos que exigem taxonomia/categoria oficial do seller ou decisão contábil são preenchidos apenas quando seguro ou sinalizados
   para revisão.
+
+### [2026-10-29] Robô Dropper separado + variações por política de escolha/imagem/marca (agent-tested/self-tested)
+- **Pedido do usuário**: manter o robô JohnDrop sem mudanças e criar um robô Dropper que faça o mesmo fluxo operacional com o
+  novo fornecedor, começando com 5 produtos, criando/localizando fornecedor Dropper no Bling e usando marca/IA/imagens quando
+  possível. Usuário autorizou uso do login Dropper via robô navegador.
+- **Credenciais**: `DROPPER_USERNAME` e `DROPPER_PASSWORD` foram salvos via ferramenta segura de secrets; nunca expor valores.
+- **Backend criado**: `/app/backend/dropper_bot.py`, rotas:
+  - `GET /api/dropper/status`
+  - `POST /api/dropper/login-test`
+  - `POST /api/dropper/scrape/start`
+  - `GET /api/dropper/products`
+  - `POST /api/dropper/import/start`
+  - `POST /api/dropper/supplier/ensure`
+  - `POST /api/dropper/stop`
+  - `GET /api/dropper/discovery` para análise segura do layout.
+- **Frontend criado**: `/app/frontend/src/pages/DropperRobot.js`; menu “Robô Dropper”. Mostra credenciais/navegador/estado,
+  limite inicial, modo teste, ações, métricas, produtos capturados e **Prévia Bling** por item antes de importação real.
+- **Captura real validada**: login Dropper ok; captura de 5 produtos reais com `PRODDP2023/2089/2416/2439/2471`, preços e estoques.
+  Exemplo `PRODDP2023`: variações estruturadas `Rosa=141`, `Azul=144`, `Lilás=142` detectadas da seção “variações inclusas”.
+- **Modo seguro**: `dry_run=true` processa e mostra payloads sem criar produtos reais. `dry_run=false` existe, mas não foi usado
+  nos testes porque o token Bling estava expirado/requer reconexão.
+- **Fornecedor Dropper**: endpoint/ação “Criar fornecedor” implementado para `DROPPER / DROPPING`; criação real ainda depende de
+  Bling reconectado.
+- **Variações reforçadas no robô JohnDrop/Bling sem mudar o fluxo principal**:
+  - Não cria variações quando descrição diz “enviado conforme estoque/disponibilidade”, “aleatório”, “sortido”, “sem opção de escolha”.
+  - Não separa códigos/SKUs como variações.
+  - Mantém voltagens válidas `110v/220v`.
+  - Preserva cores maiúsculas e compostas (`PRETO`, `BRANCO`, `AZUL CLARO`, `ROSA ESCURO`).
+- **Marca**: `_extract_brand()` agora identifica marca real por texto/imagem quando seguro; evita capturar campos vizinhos como
+  `Categoria`, `Classe`, `Unidade`, `EAN`, `NCM`. Dropper dry-run mostrou marcas como Dropping/Ipanema/BRACOL quando disponíveis.
+- **Imagem/IA**: `/app/backend/product_ai_inspector.py` criado como análise opcional de imagens com Emergent LLM Key quando houver
+  URLs reais de produto; falha de imagem/IA é graciosa e não aborta enriquecimento. Dropper atual não expôs URLs de imagem reais
+  nos 5 produtos capturados; portanto imagem AI não foi chamada no teste.
+- **Validação**:
+  - Testing agent iteration_14 achou defeitos; corrigidos.
+  - Testing agent iteration_15 confirmou correções principais e apontou 2 pendências finais; corrigidas por self-test.
+  - Self-test final: `pytest /app/backend/tests/test_dropper_review.py /app/backend/tests/test_worker_gate_and_parser.py /app/backend/tests/test_dropper_unit.py -q` → **45 passed**.
+  - Build frontend passou; screenshots desktop/mobile sem overflow; limite `0` vira `1`, `21` vira `20`, sem crash React.
+- **Pendências conhecidas**:
+  - Reconectar Bling para testar criação real do fornecedor Dropper e importação real.
+  - Investigar imagem real do Dropper caso o portal carregue imagens fora do DOM/API atual.
+  - Completar paridade 100% com JohnDrop em importação real após Bling reconectado: estoque inicial, variações no Bling, fornecedor,
+    enriquecimento IA, multiloja e marketplace end-to-end.

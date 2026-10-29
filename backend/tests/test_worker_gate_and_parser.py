@@ -272,3 +272,22 @@ def test_parse_quantidade_zero_explicita_continua_zero():
     raw = "Cores disponíveis:\n-Rosa (0 und)\n-Azul (12 und)"
     variations = _parse_variations(raw)
     assert _parse_variation_quantities(raw, variations) == {"Rosa": 0, "Azul": 12}
+
+
+def test_nao_cria_variacao_quando_for_conforme_estoque():
+    raw = (
+        "Produto disponível em cores sortidas. "
+        "As cores serão enviadas conforme disponibilidade do estoque, sem opção de escolha. "
+        "Cores disponíveis: Azul, Rosa, Preto"
+    )
+    assert _parse_variations(raw) == []
+
+
+def test_nao_trata_codigos_sku_como_variacoes():
+    raw = "Modelos disponíveis: TZ-002, ABC123, Preto, Azul"
+    assert _parse_variations(raw) == ["Preto", "Azul"]
+
+
+def test_cores_compostas_maiusculas_sao_variacoes_validas():
+    raw = "Cores disponíveis: AZUL CLARO, ROSA ESCURO, VERDE MILITAR"
+    assert _parse_variations(raw) == ["Azul Claro", "Rosa Escuro", "Verde Militar"]

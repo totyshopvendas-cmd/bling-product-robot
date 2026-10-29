@@ -19,6 +19,13 @@ export const endpoints = {
   saveStockSyncSchedule: (payload) => api.put("/stock-sync/schedule", payload),
   magaluPreview: (payload) => api.post("/magalu/preview", payload),
   magaluExport: (payload) => api.post("/magalu/export", payload, { responseType: "blob" }),
+  dropperStatus: () => api.get("/dropper/status"),
+  dropperLoginTest: () => api.post("/dropper/login-test"),
+  dropperScrapeStart: (max_products = 5) => api.post("/dropper/scrape/start", { max_products, dry_run: true }),
+  dropperProducts: (limit = 20) => api.get("/dropper/products", { params: { limit } }),
+  dropperSupplierEnsure: () => api.post("/dropper/supplier/ensure"),
+  dropperImportStart: (max_products = 5, dry_run = true) => api.post("/dropper/import/start", { max_products, dry_run }),
+  dropperStop: () => api.post("/dropper/stop"),
 
   cleanTitle: (raw_title, sku, use_llm_fallback = false) =>
     api.post("/titles/clean", { raw_title, sku, use_llm_fallback }),

@@ -1,0 +1,61 @@
+{
+  "summary": "Tested public Dropper APIs and desktop/mobile UI with real supplier login/capture and dry-run only. 37/41 unique backend checks passed (26 existing regressions + 15 new checks). Found four parsing/data defects, one React crash, and two UI gaps. No application functionality changed; no APIs mocked; no AI calls made.",
+  "backend_issues": {
+    "critical": [
+      {"endpoint": "_parse_variations", "issue": "Real uppercase colors are classified as SKUs: 'Cores disponíveis: PRETO, BRANCO' returns [] instead of two colors. Reproduced twice.", "priority": "HIGH"},
+      {"endpoint": "_parse_variations", "issue": "Alphabetic hyphenated codes are split before code validation: 'Modelos disponíveis: AB-CD, XY-ZW, Preto, Azul' produces Ab/Cd/Xy/Zw as bogus variations. Reproduced twice.", "priority": "HIGH"},
+      {"endpoint": "/api/dropper/products", "issue": "Real PRODDP2023 explicitly advertises three selectable colors (ROSA/AZUL/Lilás; child SKUs 2024/2025/2026), but captured variations is []. Product detail extraction flattens the entire page and does not parse the explicit variant section.", "priority": "HIGH"},
+      {"endpoint": "/api/dropper/import/start -> _extract_brand", "issue": "Brand derived from real PRODDP2023 is 'Dropping Categoria Pote Classe Bronze Un' rather than 'Dropping'. Unbounded inline brand regex consumes neighboring fields after description newline removal; this value feeds the import payload.", "priority": "HIGH"}
+    ],
+    "minor": []
+  },
+  "frontend_issues": {
+    "ui_bugs": [
+      {"component": "DropperRobot.runAction", "issue": "Enter limit 21 then click Simular Bling: API correctly returns 422, but the entire React app becomes blank. Console: Objects are not valid as a React child (keys type, loc, msg, input, ctx, url). toast.error receives FastAPI detail array instead of text.", "selector": "[data-testid='dropper-limit-input'], [data-testid='dropper-import-button']", "priority": "HIGH"},
+      {"component": "DropperRobot capture button", "issue": "After limit changes to 3, button still says 'Capturar 5 produtos'; actual request uses configurable limit.", "selector": "[data-testid='dropper-scrape-button']", "priority": "LOW"}
+    ],
+    "integration_issues": [
+      {"flow": "Dry-run preview", "issue": "UI promises to show what would happen in Bling, but only shows processed/success/failure counts. _run_import discards returned item actions/payloads; status exposes no preview and the UI cannot inspect proposed brands/prices/fields.", "affected_selectors": ["[data-testid='dropper-dry-run-row']", "[data-testid='dropper-import-button']", "[data-testid='dropper-metrics-card']"]}
+    ],
+    "design_issues": []
+  },
+  "test_report_links": [
+    "/app/backend/tests/test_dropper_review.py",
+    "/app/backend/tests/test_worker_gate_and_parser.py",
+    "/app/tests/dropper_ui_review.py",
+    "/app/test_reports/pytest/iteration_14.xml",
+    "/app/test_reports/pytest/iteration_14_parser.xml",
+    "/app/test_reports/pytest/iteration_14_worker.xml",
+    "/app/test_reports/pytest/iteration_14_followup.xml"
+  ],
+  "action_items": [
+    "Normalize FastAPI error detail into a string before displaying toast; validate input range client-side and add a 422 UI regression.",
+    "Keep known color names regardless of uppercase; reject complete SKU tokens before splitting hyphens, while retaining 110v/220v support.",
+    "Extract structured product-only Dropper fields, explicit color/child-SKU options, and brand without neighboring page/account text.",
+    "Persist and expose dry-run per-item payload/actions for human approval; make capture button label match selected limit.",
+    "Complete Dropper-specific enrichment integration before claiming JohnDrop feature parity: real import currently lacks stock/image/variation creation, AI descriptions/bullets/categories, and marketplace-store integration.",
+    "Reconnect Bling before later supplier creation/real import testing; neither was executed in this review. Resolve missing Dropper image extraction before validating real visual color analysis."
+  ],
+  "critical_code_review_comments": [
+    "dropper_bot.prepare_or_create_bling_products never invokes AI image inspection/enrichment, variation creation, stock initialization or marketplace-store setup. It creates formato S payloads and only links supplier; existing products do not receive the prepared field updates. This is a code-review finding, not a real-import test.",
+    "scrape_and_save deletes all cached products even when capture returns zero; preserve the previous cache on failure and replace successful captures atomically.",
+    "DropperRobot.runAction reports successful login on any HTTP 200 even if returned ok=false; load errors are only logged and can leave stale/unknown status without an error state.",
+    "Image inspector compiles/imports and gracefully handles no key/no images/unsupported URL. Real AI/model execution was intentionally untested. Downloads trust HTTP MIME, truncate files at 5MB rather than resize, do not detect actual format/animation, and never unlink temporary files. Enrichment caller catches import/inspection exceptions, so optional failures do not abort that caller.",
+    "dropper_bot.py (715 lines) and bling_enrichment.py (1248 lines) exceed 700-line module guideline; split supplier capture/import and parser/image/enrichment concerns."
+  ],
+  "updated_files": [
+    "/app/backend/tests/test_dropper_review.py",
+    "/app/tests/dropper_ui_review.py",
+    "/app/test_reports/iteration_14.json"
+  ],
+  "success_rate": {
+    "backend": "90.2% (37/41 unique checks; public safe API flows 6/6 passed)",
+    "frontend": "75% (9/12 grouped checks; core login/capture/dry-run/mobile passed)"
+  },
+  "test_credentials": "Read /app/memory/test_credentials.md before login. That file lacks Dropper credentials, but server-side saved environment credentials worked. No credentials entered, guessed, or included in this report.",
+  "seed_data_creation": "No synthetic seed data. Authorized capture refreshed five actual supplier cache entries: PRODDP2023/2089/2416/2439/2471. No real Bling import or supplier ensure call. No MOCKED APIs.",
+  "retest_needed": true,
+  "should_main_agent_self_test": false,
+  "context_for_next_testing_agent": "Use REACT_APP_BACKEND_URL from frontend/.env. Dropper saved credentials/browser status, login, five real products with positive price/cost/stock, persistence, request limit rejection, idle stop, and dry-run 5/5/0 all passed. Bling status confirmed connected=false, needs_reconnect=true; dry-run still passed. All five image lists are empty. Existing 26 tests ran as two subsets (20+6) and passed. New suite first ran 13 tests (11 passed/2 failed); follow-up added two real-product data tests and reconfirmed two parser failures (4 failed). Deduplicated total is 41 tests, 37 passed. Desktop 1920x800 and mobile 390x844 had no document or internal test-id horizontal overflow; mobile JohnDrop→Dropper navigation passed. UI initial capture click was attempted while login action still busy; explicit enabled-state wait resolved test sequencing and capture passed. Last UI edge test intentionally reproduced blank-app crash, not a selector issue. Saved standalone UI runner is reusable; live UI assertions were executed through browser tool. Stop while active, discovery, supplier creation, actual import and paid image inference were not executed. Follow-up defect-only run failed >50%, so testing stopped and defects are reported without functionality fixes.",
+  "rca of the issue": "React crash: min/max attributes are not enforced by button-driven requests; backend returns detail as object array; toast renders objects as children without error boundary. Uppercase loss: _is_sku_like_variation treats any sufficiently long uppercase alphabetic token as code. Bogus alphabetic code variants: _parse_variations splits hyphenated codes before SKU detection. Missing actual Dropper variants/incorrect brand: extraction uses whole body text and _normalize_product collapses line boundaries, losing variant headers while inline brand regex captures following labels. Dry-run invisibility: asynchronous import drops result.items rather than storing/exposing it."
+}

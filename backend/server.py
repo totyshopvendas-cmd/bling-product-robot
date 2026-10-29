@@ -45,6 +45,7 @@ import category_mapping
 import category_mapping_bot
 from shopee_guard import router as shopee_router
 from magalu_export import router as magalu_router
+from dropper_bot import router as dropper_router
 
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s - %(message)s")
@@ -916,6 +917,7 @@ api.include_router(diag_router)
 api.include_router(shopee_router)
 api.include_router(activity_center.router)
 api.include_router(magalu_router)
+api.include_router(dropper_router)
 app.include_router(api)
 
 app.add_middleware(
