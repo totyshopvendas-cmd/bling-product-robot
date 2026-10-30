@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?><testsuites name="pytest tests"><testsuite name="pytest" errors="0" failures="2" skipped="0" tests="2" time="1.886" timestamp="2026-10-30T00:16:45.650246+00:00" hostname="agent-env-58fd3142-7fe5-4f7e-89e5-10de698b90d1"><testcase classname="tests.test_bling_final_reconnect_retest" name="test_apply_auth_failure_aborts_queue[patch_response_401]" time="0.001"><failure message="AssertionError: {'fetched': [1, 2], 'logs': [('success', 'Auditoria Bling: 0 correções seguras aplicadas')], 'state': {'current': 'TEST_2', 'delete_review': 0, 'failed': 2, 'finished_at': '2026-10-30T00:16:47.467107+00:00', ...}}&#10;assert 'idle' == 'error'&#10;  &#10;  - error&#10;  + idle">tests/test_bling_final_reconnect_retest.py:65: in test_apply_auth_failure_aborts_queue
+    assert state['state'] == 'error', {'state': state, 'fetched': fetched, 'logs': logs}
+E   AssertionError: {'fetched': [1, 2], 'logs': [('success', 'Auditoria Bling: 0 correções seguras aplicadas')], 'state': {'current': 'TEST_2', 'delete_review': 0, 'failed': 2, 'finished_at': '2026-10-30T00:16:47.467107+00:00', ...}}
+E   assert 'idle' == 'error'
+E     
+E     - error
+E     + idle</failure></testcase><testcase classname="tests.test_bling_final_reconnect_retest" name="test_rate_limit_retry_401_is_normalized" time="0.001"><failure message="Failed: DID NOT RAISE &lt;class 'fastapi.exceptions.HTTPException'&gt;">tests/test_bling_final_reconnect_retest.py:107: in test_rate_limit_retry_401_is_normalized
+    with pytest.raises(HTTPException) as caught:
+E   Failed: DID NOT RAISE &lt;class 'fastapi.exceptions.HTTPException'&gt;</failure></testcase></testsuite></testsuites>

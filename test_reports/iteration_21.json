@@ -1,0 +1,51 @@
+{
+  "summary": "Final retest: prior two fixes verified. HTTPException(401, Unauthorized) is friendly; detail-fetch/PATCH auth exceptions stop two-item queues with state=error, failed=1, safe_applied=0, unchanged issues and no success log. Persistent initial-401 service regression passes. 17/19 unique backend cases passed; remaining raw-response 401 and 429-to-401 retry defects reproduced with MOCKED dependencies. UI passed 13/13 checks; no application API mutations.",
+  "backend_issues": {
+    "critical": [
+      {
+        "endpoint": "bling_audit._run_apply_safe /api/bling-audit/safe-corrections/start background",
+        "issue": "Returned PATCH response status=401 is still swallowed: two-item MOCKED queue processes both products, failed=2, safe_applied=0, state=idle, message=null and success log. Reproduced twice. Only raised exceptions enter the new auth handler.",
+        "priority": "HIGH"
+      },
+      {
+        "endpoint": "bling_service.bling_request 429 retry branch",
+        "issue": "MOCKED PATCH responses 429 then 401 return raw httpx.Response instead of a friendly HTTPException; reconnect marking is bypassed. This provides a real service code path into the remaining apply defect (also affects detail GET normalization).",
+        "priority": "HIGH"
+      }
+    ],
+    "minor": []
+  },
+  "frontend_issues": {"ui_bugs": [], "integration_issues": [], "design_issues": []},
+  "test_report_links": [
+    "/app/backend/tests/test_bling_audit_invalid_token.py",
+    "/app/backend/tests/test_bling_reconnect_review.py",
+    "/app/backend/tests/test_bling_final_reconnect_retest.py",
+    "/app/tests/bling_final_reconnect_ui.py",
+    "/app/test_reports/pytest/iteration_21_reconnect.xml",
+    "/app/test_reports/pytest/iteration_21_retry_edge.xml"
+  ],
+  "action_items": [
+    "Normalize authentication failures after every transport retry, including 429 retry; preserve refresh-once behavior and mark needs_reconnect on persistent invalid token.",
+    "Defensively raise friendly auth error for returned PATCH 401 before incrementing failed; route through the outer handler exactly once, stop queue and suppress success log.",
+    "Rerun new isolated regressions; do not trigger real reconnect/apply/delete/import."
+  ],
+  "critical_code_review_comments": [
+    "bling_audit.py:195-197 fixes marker-free HTTP 401 formatting; verified with Unauthorized.",
+    "bling_audit.py:349-352 correctly propagates raised authentication exceptions; verified fetch Unauthorized, generic invalid_token exception and PATCH Unauthorized with two pending products, counters and logs.",
+    "bling_audit.py:340-348 only increments failed for response errors, ignoring returned status=401. bling_service.py:229-239 retries 429 after the 401 normalization branch, so a retry 401 escapes raw. Both reproduced.",
+    "Frontend reconnect gating passed connected=false and connected=true combined with needs_reconnect=true on desktop/mobile. Public GET schemas passed without assuming mutable OAuth connection state.",
+    "Recent backend logs show successful startup/test-file hot reload, no new traceback; frontend logs contain existing webpack deprecation warnings. Production code unchanged."
+  ],
+  "updated_files": [
+    "/app/backend/tests/test_bling_final_reconnect_retest.py",
+    "/app/tests/bling_final_reconnect_ui.py",
+    "/app/test_reports/iteration_21.json"
+  ],
+  "success_rate": {"backend": "89.5% (17/19 unique cases; raw PATCH response failure repeated)", "frontend": "100% (13/13 checks plus initial load)"},
+  "test_credentials": "Credential guidance read. No credentials used and no login/OAuth/reconnect attempted.",
+  "seed_data_creation": "None. Bling transport, tokens, DB queue and logs MOCKED in isolated backend tests. Only /api/bling/status MOCKED in browser gating scenarios; other browser requests live/read-only. No real product writes or token changes.",
+  "retest_needed": true,
+  "should_main_agent_self_test": false,
+  "context_for_next_testing_agent": "First suite: 17 passed, 1 failed, 1 deselected. Focused edge run: 2 failed (one repeat, one new service edge). Stopped backend testing after concentrated edge run. Existing test_public_disconnected_status_and_readable_audit deliberately deselected due mutable live precondition; replacement public GET schema cases all passed. UI: desktop 1920x1080/mobile 390x844, four filters, refresh, editable limit, four MOCKED reconnect gates, no overflow/raw token text, zero /api/ mutations. No real preview/apply/delete/import/reconnect performed. New test-file writes trigger standard backend hot reload and reset in-memory audit state.",
+  "rca of the issue": "Original iteration_20 defects are fixed for raised exceptions. Remaining chain: bling_request first receives 429, retry receives 401, then returns at line 239 without revisiting lines 201-227. Apply receives that response, enters non-ok increment-only branch, continues queue and unconditionally logs success. Detail helper similarly returns None for raw 401. Normalize all retry results and handle response-level auth defensively."
+}

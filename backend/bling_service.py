@@ -222,6 +222,9 @@ async def bling_request(method: str, path: str, params=None, json=None) -> httpx
                     "Accept": "application/json",
                 })
             await asyncio.sleep(0.5)
+        if resp.status_code == 401:
+            await _mark_needs_reconnect(resp.text[:300])
+            raise HTTPException(status_code=401, detail="Token Bling expirou — reconecte em Configurações")
     # Bling sometimes returns 429 even with our throttle — retry once after 2s
     if resp.status_code == 429:
         await asyncio.sleep(2.0)
@@ -233,6 +236,9 @@ async def bling_request(method: str, path: str, params=None, json=None) -> httpx
                     "Accept": "application/json",
                 })
             await asyncio.sleep(0.5)
+        if resp.status_code == 401:
+            await _mark_needs_reconnect(resp.text[:300])
+            raise HTTPException(status_code=401, detail="Token Bling expirou — reconecte em Configurações")
     return resp
 
 

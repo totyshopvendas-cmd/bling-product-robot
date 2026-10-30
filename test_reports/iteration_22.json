@@ -1,0 +1,32 @@
+{
+  "summary": "Final retest after iteration_21: 20/20 backend cases and 13/13 UI checks passed. Both HIGH defects fixed: retry 429→401 raises friendly HTTPException and persists needs_reconnect; PATCH response 401 stops the two-item queue with failed=1, safe_applied=0, state=error, unchanged issues and no false success log. No real Bling operations triggered.",
+  "backend_issues": {"critical": [], "minor": []},
+  "frontend_issues": {"ui_bugs": [], "integration_issues": [], "design_issues": []},
+  "test_report_links": [
+    "/app/backend/tests/test_bling_final_reconnect_retest.py",
+    "/app/backend/tests/test_bling_audit_invalid_token.py",
+    "/app/backend/tests/test_bling_reconnect_review.py",
+    "/app/tests/bling_final_reconnect_ui.py",
+    "/app/test_reports/pytest/iteration_22_reconnect.xml"
+  ],
+  "action_items": ["No further fix required for the tested regressions. Real OAuth reconnection and real catalog/apply workflows remain deliberately unverified and require separate authorized validation."],
+  "critical_code_review_comments": [
+    "bling_service.py:239-241 now normalizes retry 401 and calls the actual reconnect marker; tested GET and PATCH with MOCKED transport and in-memory token collection, including persisted status and preserved tokens.",
+    "bling_audit.py:340-341 raises before result accounting; existing auth handler increments failure once, stops queue, leaves pending issues untouched and suppresses success log.",
+    "Raised fetch/PATCH 401, generic invalid_token, friendly Unauthorized, preview normalization, disconnected start guards and initial-401 refresh-once recovery/persistent failure remain green.",
+    "Public GET /api/bling/status, /api/bling-audit/status and /api/bling-audit/issues passed schema/content checks. UI filters, refresh, input, reconnect alerts and disabled actions passed without horizontal overflow on desktop/mobile.",
+    "Recent backend logs show normal startup/hot reload and GET 200 responses, no new traceback. Frontend compiles successfully; existing development dependency deprecation warnings remain. py_compile passed. Production code not changed during review."
+  ],
+  "updated_files": [
+    "/app/backend/tests/test_bling_final_reconnect_retest.py",
+    "/app/tests/bling_final_reconnect_ui.py",
+    "/app/test_reports/iteration_22.json"
+  ],
+  "success_rate": {"backend": "100% (20/20 executed; 1 deselected)", "frontend": "100% (13/13 checks plus initial load)"},
+  "test_credentials": "Credential guidance read; no credentials used, login/OAuth/reconnect not attempted.",
+  "seed_data_creation": "None. Bling transport, token operations, DB queues and logs MOCKED in isolated tests. Only Bling connection status MOCKED in browser gating scenarios; other browser calls live/read-only. Zero application API mutations observed.",
+  "retest_needed": false,
+  "should_main_agent_self_test": false,
+  "context_for_next_testing_agent": "Run the three linked backend suites with -k 'not test_public_disconnected_status_and_readable_audit'; excluded legacy case assumes mutable live connection/audit state, replaced by three public schema tests. GET/PATCH 429→401 regression now asserts status_code=401, exact friendly detail, two transport calls, one persisted reconnect marker, connected=false and unchanged tokens. Backend test-file hot reload resets in-memory audit status, so the initial friendly error became idle afterward. UI executed desktop 1920x1080/mobile 390x844, four live filters, refresh/input, four MOCKED reconnect gates and zero POST/PUT/PATCH/DELETE. No real preview, apply, deletion, import, token refresh or reconnection performed.",
+  "rca of the issue": "Iteration_21 raw-response defects resolved: the 429 retry now checks its own 401 result rather than bypassing earlier normalization; apply explicitly converts response-level PATCH 401 into the same auth exception path used by raised fetch/PATCH errors. This prevents continued processing and false success logging."
+}

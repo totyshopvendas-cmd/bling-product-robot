@@ -1,0 +1,56 @@
+{
+  "summary": "Persistent-401 fix verified with MOCKED Bling/DB: exactly one refresh, two requests, friendly exception, persisted needs_reconnect, connected=false, and no further requests after disconnection. Existing invalid-token tests and audit safety/pagination regressions passed. 20/23 unique pytest cases passed; two genuine edge-case failures and one changed-environment precondition failure. Browser: 10/10 functional checks passed plus independent no-API-mutations verification. No real reconnection, preview start, apply, import or deletion was performed.",
+  "backend_issues": {
+    "critical": [
+      {"endpoint": "/api/bling-audit/safe-corrections/start (background _run_apply_safe)", "issue": "If token becomes invalid during application, per-item except Exception swallows the friendly HTTPException. Reproduced with MOCKED detail GET: failed=1, safe_applied=0, state=idle, message=null; also logs success. Should stop and report reconnect instead of presenting successful completion.", "priority": "HIGH"}
+    ],
+    "minor": [
+      {"endpoint": "bling_audit._friendly_bling_error", "issue": "HTTPException(status_code=401, detail='Unauthorized') returns 'Unauthorized', not the Portuguese reconnect message. Reproduced twice. Detection examines detail text only and ignores HTTPException.status_code."}
+    ]
+  },
+  "frontend_issues": {
+    "ui_bugs": [],
+    "integration_issues": [],
+    "design_issues": []
+  },
+  "test_report_links": [
+    "/app/backend/tests/test_bling_reconnect_review.py",
+    "/app/backend/tests/test_bling_audit_invalid_token.py",
+    "/app/backend/tests/test_bling_audit.py",
+    "/app/backend/tests/test_bling_audit_full_catalog.py",
+    "/app/backend/tests/test_bling_audit_safety_retest.py",
+    "/app/tests/bling_reconnect_ui_review.py",
+    "/app/test_reports/pytest/iteration_20_reconnect.xml",
+    "/app/test_reports/pytest/iteration_20_safety.xml",
+    "/app/test_reports/pytest/iteration_20_retry.xml"
+  ],
+  "action_items": [
+    "Propagate authentication failure from the inner apply loop to audit_state.error/message and stop processing remaining products; do not log success for revoked-token failure.",
+    "Treat HTTPException.status_code==401 as reconnect in _friendly_bling_error, regardless of response-body wording.",
+    "Investigate preview environment connection-state change before repeating a live disconnected-status assertion. Do not reconnect or revoke real tokens merely for this test.",
+    "Optional defensive UI hardening: normalize token-error text before rendering audit-current-action/audit-load-error, not only in the separate reconnect alert. Add visible connection-status fetch failure feedback."
+  ],
+  "critical_code_review_comments": [
+    "bling_service.py:201-227 handles initial 401 then persistent retry 401 correctly. Unit tests exercise actual get_valid_access_token/save_tokens/_mark_needs_reconnect/status against MOCKED memory storage; real Mongo persistence after a freshly generated 401 was not triggered.",
+    "bling_audit.py:340-342 catches every per-item error, so outer friendly-error handling at 343-345 cannot see revoked-token failures. This is the confirmed apply failure RCA.",
+    "bling_audit.py:195-200 drops exception status before classifying; a marker-free 401 body is not converted. Confirmed by regression test.",
+    "Code-review-only gaps: bling_service 429 retry at 229-239 can return a later 401 without passing through the earlier 401 branch; not exercised. Frontend renders status.message/loadError directly, so a legacy/raw upstream token error could still be shown alongside a friendly alert; new normal backend path is friendly and live raw JSON was not observed.",
+    "BlingAudit.js:34-35 silently sets bling=null on status failure, disabling actions without explaining connection-check failure. Not fault-injected in this run.",
+    "Both start endpoints reject needs_reconnect before scheduling tasks in isolated tests. Audit safety whitelist, queue preservation and pagination regressions all passed; no application code changed."
+  ],
+  "updated_files": [
+    "/app/backend/tests/test_bling_reconnect_review.py",
+    "/app/tests/bling_reconnect_ui_review.py",
+    "/app/test_reports/iteration_20.json"
+  ],
+  "success_rate": {
+    "backend": "87% (20/23 unique pytest cases; 2 product defects, 1 environment precondition failure; repeat failures unchanged). Three live GET response/schema checks also passed in browser.",
+    "frontend": "100% (10/10 functional checks: 2 live viewport/message checks, 4 filters, refresh, input, 2 MOCKED reconnect gates). Independent read-only API mutation check passed."
+  },
+  "test_credentials": "Credential guidance read; no credentials used and no OAuth/authentication flow attempted.",
+  "seed_data_creation": "None. Unit Bling responses and DB are MOCKED. UI /api/bling/status is MOCKED only for two needs_reconnect gating scenarios; all other browser APIs are live. No public mutation endpoints were called; monitoring found only Cloudflare telemetry POST, not an application API mutation.",
+  "retest_needed": true,
+  "should_main_agent_self_test": false,
+  "context_for_next_testing_agent": "Initial live desktop showed friendly expired-token message, reconnect alert, disabled preview/apply. During testing the stored connection changed to connected=true with updated_at=2026-10-30T00:11:45.840371+00:00; source unknown and not changed by this agent. Test-file hot reload reset in-memory audit status to idle. Public disconnected assertion failed twice because its precondition is no longer true; do not label that as an API implementation defect. Latest live status is connected=true, needs_reconnect absent, audit idle/message=null, issues empty. Actual persistent-401 generation is tested with MOCKED dependencies only. Desktop 1920x800 and mobile 390x844 have no horizontal overflow. First UI expansion failed due relative APIRequestContext URL (corrected); subsequent full functional run passed but its no-mutation assertion wrongly included /cdn-cgi/rum telemetry (tracking fixed to /api/ and independently verified). No app code fixes. Existing live POST regression cases were deliberately excluded because prior expected 200 behavior is obsolete and real writes must not be triggered. Backend recent logs show hot reload/startup and GET 200, no new traceback.",
+  "rca of the issue": "Original raw JSON issue: persistent retry 401 previously escaped as raw response; new service raises friendly exception and marks needs_reconnect, confirmed isolated. Remaining apply defect: inner blanket catch converts reconnect exceptions into failed count and continues, masking the outer error handler. Remaining formatter defect: HTTP status discarded; only string markers identify authentication failure."
+}

@@ -69,6 +69,17 @@ export default function BlingAudit() {
     return Math.max(1, Math.min(Math.trunc(n), 50000));
   })();
   const canApplySafe = Boolean(bling?.connected && !bling?.needs_reconnect && (status?.counts?.safe_pending || 0) > 0);
+  const canRunPreview = Boolean(bling?.connected && !bling?.needs_reconnect);
+  const reconnectMessage = (() => {
+    if (bling?.needs_reconnect || bling?.connected === false) {
+      return "Bling precisa ser reconectado em Configurações antes de varrer catálogo ou aplicar correções.";
+    }
+    const msg = `${status?.message || ""} ${loadError || ""}`.toLowerCase();
+    if (msg.includes("invalid_token") || msg.includes("401") || msg.includes("token bling") || msg.includes("reconecte")) {
+      return "Token Bling expirou — reconecte em Configurações antes de rodar a auditoria.";
+    }
+    return "";
+  })();
 
   return (
     <div className="space-y-6" data-testid="bling-audit-page">
@@ -111,7 +122,7 @@ export default function BlingAudit() {
         </div>
 
         <div className="flex flex-wrap gap-2">
-          <ActionButton testid="audit-preview-button" disabled={busy || running} icon={Search} onClick={() => run(() => endpoints.blingAuditPreviewStart(safeMax), "Prévia de auditoria iniciada")}>
+          <ActionButton testid="audit-preview-button" disabled={busy || running || !canRunPreview} icon={Search} onClick={() => run(() => endpoints.blingAuditPreviewStart(safeMax), "Prévia de auditoria iniciada")}>
             Gerar prévia catálogo
           </ActionButton>
           <ActionButton testid="audit-safe-apply-button" disabled={busy || running || !canApplySafe} primary icon={Wand2} onClick={() => run(() => endpoints.blingAuditSafeCorrectionsStart(50), "Correções seguras iniciadas")}>
@@ -128,9 +139,9 @@ export default function BlingAudit() {
           <AlertTriangle className="h-4 w-4 mt-0.5 flex-shrink-0" />
           <span>Exclusão/recriação fica apenas em revisão. O robô não apaga produtos sem uma aprovação operacional separada.</span>
         </div>
-        {bling?.needs_reconnect || bling?.connected === false ? (
+        {reconnectMessage ? (
           <div className="border border-rose-200 bg-rose-50 text-rose-800 p-3 text-sm" data-testid="audit-bling-reconnect-alert">
-            Bling precisa ser reconectado em Configurações antes de varrer catálogo ou aplicar correções.
+            {reconnectMessage}
           </div>
         ) : null}
         {loadError ? (

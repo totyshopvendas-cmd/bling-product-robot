@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="utf-8"?><testsuites name="pytest tests"><testsuite name="pytest" errors="0" failures="3" skipped="0" tests="3" time="2.009" timestamp="2026-10-30T00:13:40.691146+00:00" hostname="agent-env-58fd3142-7fe5-4f7e-89e5-10de698b90d1"><testcase classname="backend.tests.test_bling_reconnect_review" name="test_public_disconnected_status_and_readable_audit" time="0.148"><failure message="assert True is False">backend/tests/test_bling_reconnect_review.py:25: in test_public_disconnected_status_and_readable_audit
+    assert response.json()['connected'] is False
+E   assert True is False</failure></testcase><testcase classname="backend.tests.test_bling_reconnect_review" name="test_friendly_error_uses_http_status_without_raw_marker" time="0.000"><failure message="AssertionError: Unauthorized&#10;assert 'reconecte' in 'unauthorized'&#10; +  where 'unauthorized' = &lt;built-in method lower of str object at 0xfc9f993300f0&gt;()&#10; +    where &lt;built-in method lower of str object at 0xfc9f993300f0&gt; = 'Unauthorized'.lower">backend/tests/test_bling_reconnect_review.py:121: in test_friendly_error_uses_http_status_without_raw_marker
+    assert 'reconecte' in message.lower(), message
+E   AssertionError: Unauthorized
+E   assert 'reconecte' in 'unauthorized'
+E    +  where 'unauthorized' = &lt;built-in method lower of str object at 0xfc9f993300f0&gt;()
+E    +    where &lt;built-in method lower of str object at 0xfc9f993300f0&gt; = 'Unauthorized'.lower</failure></testcase><testcase classname="backend.tests.test_bling_reconnect_review" name="test_apply_reports_reconnect_when_token_revoked_mid_run" time="0.001"><failure message="AssertionError: assert ('idle' == 'error'&#10;  &#10;  - error&#10;  + idle)">backend/tests/test_bling_reconnect_review.py:145: in test_apply_reports_reconnect_when_token_revoked_mid_run
+    assert audit.audit_state.state == 'error' and 'reconecte' in (audit.audit_state.message or '').lower()
+E   AssertionError: assert ('idle' == 'error'
+E     
+E     - error
+E     + idle)</failure></testcase></testsuite></testsuites>

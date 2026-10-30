@@ -665,3 +665,26 @@ categorias da loja marcadas (confirmado pelo usuário: lista completa da loja).
   - Testing agent iteration_19: **38/38 backend checks passed**; confirmou que `server` importa mesmo com Playwright deliberadamente indisponível.
 - **Observação**: este fix resolve o crash de startup/deploy. Fluxos reais que usam navegador ainda dependem de Chromium/runtime
   disponível; o código já tenta instalar/detectar Chromium quando essas rotinas são chamadas.
+
+### [2026-10-30] Bug fix: Auditoria Bling tratava 401 invalid_token como erro bruto (agent-tested iteration_22 100%)
+- **Problema reportado pelo usuário**: ao clicar em “Gerar prévia catálogo” na tela `/auditoria-bling`, aparecia um erro cru
+  `401: {"error":{"type":"invalid_token"...}}` em “Acontecendo agora”.
+- **Causa raiz**:
+  - `bling_service.bling_request()` tentava refresh no primeiro 401, mas alguns caminhos retornavam 401 bruto após retry.
+  - Em especial: retry por `429` seguido de `401` retornava `httpx.Response` sem marcar `needs_reconnect`.
+  - Em “Aplicar marcas seguras”, um `PATCH` que retornasse status 401 podia ser tratado como falha comum, continuar fila e até
+    encerrar sem mensagem clara de reconexão.
+- **Correção aplicada**:
+  - Qualquer 401 persistente agora marca Bling como `needs_reconnect` e levanta `HTTPException` amigável:
+    “Token Bling expirou — reconecte em Configurações”.
+  - `_friendly_bling_error()` reconhece `HTTPException(status_code=401)` mesmo quando o body é apenas `Unauthorized`.
+  - `_run_apply_safe()` interrompe a fila quando GET/PATCH encontra token inválido; fica `state=error`, `failed=1`,
+    `safe_applied=0`, sem log falso de sucesso.
+  - Frontend mantém botões de prévia/aplicação bloqueados quando `connected=false` ou `needs_reconnect=true` e mostra alerta claro.
+- **Validação**:
+  - iteration_20 encontrou 2 falhas; corrigidas parcialmente.
+  - iteration_21 encontrou 2 caminhos restantes; corrigidos.
+  - iteration_22: **20/20 backend + 13/13 UI passaram**.
+  - Testes reais destrutivos não foram executados; cenários de token/transporte/DB foram MOCKADOS em testes isolados para não
+    reconectar nem alterar produtos reais.
+- **Estado operacional**: para usar Auditoria Bling de verdade, reconectar Bling em Configurações e então rodar a prévia.

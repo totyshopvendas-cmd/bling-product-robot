@@ -190,6 +190,37 @@ def _safe_patch_from_actions(actions: list[dict], current: dict) -> dict:
     return patch
 
 
+def _friendly_bling_error(error: Exception) -> str:
+    raw = ""
+    if isinstance(error, HTTPException):
+        if error.status_code == 401:
+            return "Token Bling expirou ou foi invalidado — reconecte o Bling em Configurações antes de continuar."
+        raw = str(error.detail)
+    else:
+        raw = str(error)
+    low = raw.lower()
+    if any(marker in low for marker in ["invalid_token", "401", "token bling", "bling 401", "reconecte"]):
+        return "Token Bling expirou ou foi invalidado — reconecte o Bling em Configurações antes de rodar a auditoria."
+    if "bling não está conectado" in low or "nao esta conectado" in low:
+        return "Bling não está conectado — conecte em Configurações antes de rodar a auditoria."
+    return raw[:260]
+
+
+def _is_bling_auth_error(error: Exception) -> bool:
+    if isinstance(error, HTTPException) and error.status_code == 401:
+        return True
+    friendly = _friendly_bling_error(error).lower()
+    return "reconecte" in friendly and "bling" in friendly
+
+
+async def _ensure_bling_ready_for_audit() -> None:
+    doc = await bling_service.get_token_doc()
+    if not doc:
+        raise HTTPException(status_code=400, detail="Bling não está conectado — conecte em Configurações antes de rodar a auditoria.")
+    if doc.get("needs_reconnect"):
+        raise HTTPException(status_code=400, detail="Token Bling expirou — reconecte o Bling em Configurações antes de rodar a auditoria.")
+
+
 async def _fetch_full_products(max_products: Optional[int] = None) -> list[dict]:
     products = []
     page = 1
@@ -277,7 +308,7 @@ async def _run_preview(req: AuditStartRequest):
         await add_log("success", f"Auditoria Bling: {audit_state.scanned} produtos varridos; {audit_state.needs_brand} marcas para corrigir")
     except Exception as e:
         audit_state.state = "error"
-        audit_state.message = str(e)[:260]
+        audit_state.message = _friendly_bling_error(e)
         await add_log("error", f"Auditoria Bling falhou: {str(e)[:180]}")
     finally:
         audit_state.finish()
@@ -306,6 +337,8 @@ async def _run_apply_safe(req: ApplySafeRequest):
                     )
                     continue
                 resp = await bling_service.bling_request("PATCH", f"/produtos/{doc['product_id']}", json=patch_payload)
+                if getattr(resp, "status_code", None) == 401:
+                    raise HTTPException(status_code=401, detail="Token Bling expirou — reconecte em Configurações")
                 ok = resp.status_code < 400
                 if ok:
                     audit_state.safe_applied += 1
@@ -315,12 +348,15 @@ async def _run_apply_safe(req: ApplySafeRequest):
                     )
                 else:
                     audit_state.failed += 1
-            except Exception:
+            except Exception as item_error:
+                if _is_bling_auth_error(item_error):
+                    audit_state.failed += 1
+                    raise item_error
                 audit_state.failed += 1
         await add_log("success", f"Auditoria Bling: {audit_state.safe_applied} correções seguras aplicadas")
     except Exception as e:
         audit_state.state = "error"
-        audit_state.message = str(e)[:260]
+        audit_state.message = _friendly_bling_error(e)
     finally:
         audit_state.finish()
 
@@ -341,6 +377,13 @@ async def status() -> dict:
 async def preview_start(req: AuditStartRequest) -> dict:
     if audit_state.state == "running":
         raise HTTPException(409, "Auditoria já está em execução")
+    try:
+        await _ensure_bling_ready_for_audit()
+    except HTTPException as e:
+        audit_state.state = "error"
+        audit_state.message = _friendly_bling_error(e)
+        audit_state.last_action = "preview"
+        raise e
     audit_state.task = asyncio.create_task(_run_preview(req))
     return {"ok": True, "started": True, "action": "preview", "max_products": req.max_products}
 
@@ -361,6 +404,13 @@ async def issues(kind: str = "all", limit: int = 100) -> list[dict]:
 async def safe_corrections_start(req: ApplySafeRequest) -> dict:
     if audit_state.state == "running":
         raise HTTPException(409, "Auditoria já está em execução")
+    try:
+        await _ensure_bling_ready_for_audit()
+    except HTTPException as e:
+        audit_state.state = "error"
+        audit_state.message = _friendly_bling_error(e)
+        audit_state.last_action = "apply_safe"
+        raise e
     audit_state.task = asyncio.create_task(_run_apply_safe(req))
     return {"ok": True, "started": True, "action": "apply_safe", "max_products": req.max_products}
 
