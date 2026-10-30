@@ -17,8 +17,6 @@ from typing import List, Optional
 if os.path.isdir("/pw-browsers") and not os.environ.get("PLAYWRIGHT_BROWSERS_PATH"):
     os.environ["PLAYWRIGHT_BROWSERS_PATH"] = "/pw-browsers"
 
-from playwright.async_api import async_playwright
-
 from johndrop_bot import get_johndrop_credentials, _ensure_chromium_installed, _find_chromium_binary
 from robot_service import add_log
 
@@ -334,6 +332,10 @@ async def collect_supplier_items(on_phase=None) -> dict:
     alerts_count = 0
     if not await _ensure_chromium_installed():
         raise RuntimeError("Chromium não está disponível para o Sync de Estoque")
+    try:
+        from playwright.async_api import async_playwright
+    except Exception as e:
+        raise RuntimeError("Playwright não está instalado no backend; não foi possível rodar o Sync de Estoque") from e
     chromium_path = _find_chromium_binary()
     async with async_playwright() as p:
         browser = await p.chromium.launch(

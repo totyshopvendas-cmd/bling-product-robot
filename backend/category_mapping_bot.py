@@ -8,8 +8,6 @@ import logging
 from datetime import datetime, timezone
 from typing import List
 
-from playwright.async_api import async_playwright
-
 from db import db
 from johndrop_bot import get_johndrop_credentials
 from robot_service import add_log
@@ -25,6 +23,11 @@ async def scan_marketplace_trees(bling_user: str, bling_pass: str) -> dict:
     categorias multiloja' → para cada 'Loja Virtual' do dropdown, extrai
     as opções da 'Selecione a categoria...' e persiste.
     """
+    try:
+        from playwright.async_api import async_playwright
+    except Exception as e:
+        raise RuntimeError("Playwright não está instalado no backend; não foi possível mapear categorias") from e
+
     trees: dict = {}
     started = datetime.now(timezone.utc).isoformat()
     await db.category_mapping_runs.update_one(
@@ -188,6 +191,10 @@ async def apply_mappings_for_categories(
     """
     if not bling_category_ids:
         return 0
+    try:
+        from playwright.async_api import async_playwright
+    except Exception as e:
+        raise RuntimeError("Playwright não está instalado no backend; não foi possível aplicar categorias") from e
 
     # Carrega previews aprovados e não aplicados para essas categorias
     previews = []

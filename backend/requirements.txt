@@ -28,3 +28,4 @@ emergentintegrations==0.1.2
 itsdangerous>=2.2.0
 httpx>=0.28.0
 openpyxl>=3.1.5
+playwright==1.60.0

@@ -648,3 +648,20 @@ categorias da loja marcadas (confirmado pelo usuário: lista completa da loja).
   - Self-test final após ajuste visual: `pytest ...test_bling_audit*.py -q` → **25 passed**; `yarn build` passou.
 - **Próximo passo necessário**: reconectar Bling em Configurações; depois rodar “Gerar prévia catálogo”, revisar resultados e só
   então aplicar “marcas seguras”. Exclusão/recriação permanece bloqueada até nova autorização explícita.
+
+### [2026-10-29] Deploy fix: CrashLoopBackOff por Playwright ausente (agent-tested iteration_19 100%)
+- **Erro de deploy reportado**: produção entrava em `CrashLoopBackOff`; `uvicorn server:app` não subia e nginx retornava
+  `connect() failed (111: Connection refused)` no `/health`.
+- **Causa raiz confirmada por RCA do deployer**: `server.py` importava `stock_sync_bot.py`, que tinha import de módulo no topo:
+  `from playwright.async_api import async_playwright`. Como `playwright` não estava em `backend/requirements.txt`, o backend
+  morria antes de bindar a porta `8001`.
+- **Correção aplicada**:
+  - Adicionado `playwright==1.60.0` em `/app/backend/requirements.txt`.
+  - Removidos imports top-level de Playwright em `stock_sync_bot.py` e `category_mapping_bot.py`.
+  - Playwright agora é importado apenas dentro das funções de automação, com erro legível se a dependência faltar.
+- **Validação**:
+  - `deployment_agent` pós-fix: **pass / deployment-ready**.
+  - Self-check: `python -c 'import server'` → OK; `py_compile` dos módulos afetados → OK.
+  - Testing agent iteration_19: **38/38 backend checks passed**; confirmou que `server` importa mesmo com Playwright deliberadamente indisponível.
+- **Observação**: este fix resolve o crash de startup/deploy. Fluxos reais que usam navegador ainda dependem de Chromium/runtime
+  disponível; o código já tenta instalar/detectar Chromium quando essas rotinas são chamadas.
