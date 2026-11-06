@@ -3,8 +3,10 @@ import { toast } from "sonner";
 import { AlertTriangle, Bot, CheckCircle2, Loader2, PackageSearch, Play, RefreshCw, Square, UserPlus } from "lucide-react";
 import { endpoints } from "@/lib/api";
 import { logger } from "@/lib/logger";
+import { RobotVariationDecision } from "@/components/RobotVariationDecision";
 
 const POLL_MS = 2500;
+const actionLabel = { would_create: "Novo cadastro previsto", would_preserve: "Já existe — preservar", needs_connection: "Bling indisponível — existência não conferida", exists: "Já existe — preservado", created: "Produto criado", partial: "Cadastro parcial — revisar", error: "Erro no cadastro" };
 
 const stateLabel = {
   idle: "Ocioso",
@@ -163,11 +165,12 @@ export default function DropperRobot() {
               <div key={item.sku} className="p-4 text-sm" data-testid={`dropper-preview-${item.sku}`}>
                 <div className="flex flex-wrap gap-2 items-center">
                   <span className="font-mono font-semibold">{item.sku}</span>
-                  <span className="text-zinc-600">{item.action}</span>
+                  <span className="text-zinc-600" data-testid={`dropper-preview-action-${item.sku}`}>{actionLabel[item.action] || item.action}</span>
                   {item.payload?.marca ? <span className="text-zinc-600">Marca {item.payload.marca}</span> : null}
                   {item.payload?.preco ? <span className="text-zinc-600">R$ {Number(item.payload.preco).toFixed(2).replace('.', ',')}</span> : null}
                 </div>
                 {item.payload?.nome ? <div className="mt-1 break-words">{item.payload.nome}</div> : null}
+                <RobotVariationDecision plan={item.variation_plan} testId={`dropper-preview-variations-${item.sku}`} />
               </div>
             ))}
           </div>
@@ -193,6 +196,7 @@ export default function DropperRobot() {
                 </div>
                 <div className="mt-1 font-medium break-words">{p.raw_title}</div>
                 <div className="mt-1 text-xs text-zinc-500 line-clamp-2">{p.raw_description}</div>
+                <RobotVariationDecision plan={p.variation_plan} testId={`dropper-product-variations-${p.sku}`} />
               </div>
             ))}
           </div>

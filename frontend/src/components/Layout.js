@@ -2,7 +2,7 @@ import { useState, useEffect, useCallback } from "react";
 import { Link, useLocation } from "react-router-dom";
 import {
   LayoutDashboard, Sparkles, Tags, Bot, ScrollText, Settings as SettingsIcon,
-  CircleDot, Power, Menu, X, Layers, ListChecks, Share2, Megaphone, CalendarClock, Rocket, Activity as ActivityIcon, RefreshCw, Link2, ShoppingBag, PackageSearch, ShieldCheck,
+  CircleDot, Power, Menu, X, Layers, ListChecks, Share2, Megaphone, CalendarClock, Rocket, Activity as ActivityIcon, RefreshCw, Link2, ShoppingBag, PackageSearch, ShieldCheck, SlidersHorizontal,
 } from "lucide-react";
 import { endpoints } from "@/lib/api";
 import { logger } from "@/lib/logger";
@@ -15,10 +15,13 @@ const NAV = [
   { to: "/dropper", icon: PackageSearch, label: "Robô Dropper" },
   { to: "/bling", icon: Layers, label: "Enriquecimento Bling" },
   { to: "/auditoria-bling", icon: ShieldCheck, label: "Auditoria Bling" },
+  { to: "/variacoes", icon: SlidersHorizontal, label: "Detector Variações" },
   { to: "/bling-lote", icon: ListChecks, label: "Enriquecer em Lote" },
   { to: "/estoque-sync", icon: RefreshCw, label: "Sync Estoque" },
   { to: "/categorias-multiloja", icon: Link2, label: "Categorias Multiloja" },
   { to: "/magalu", icon: ShoppingBag, label: "Planilhas Marketplace" },
+  { to: "/auditoria-exportacao", icon: ShieldCheck, label: "Auditoria Exportação" },
+  { to: "/exportar-produtos", icon: ShoppingBag, label: "Exportar produtos" },
   { to: "/progresso", icon: ActivityIcon, label: "Progresso" },
   { to: "/redes-sociais", icon: Share2, label: "Redes Sociais" },
   { to: "/setup-redes", icon: Rocket, label: "Setup Wizard" },
@@ -66,7 +69,7 @@ export default function Layout({ children }) {
       {/* Sidebar */}
       <aside
         data-testid="app-sidebar"
-        className={`${open ? "fixed inset-y-0 left-0 z-40" : "hidden"} md:flex md:static w-64 flex-col border-r border-border bg-white`}
+        className={`${open ? "fixed inset-y-0 left-0 z-40 overflow-y-auto" : "hidden"} md:flex md:static w-64 flex-col border-r border-border bg-white`}
       >
         <div className="flex items-center gap-3 px-5 py-4 border-b border-border">
           <img

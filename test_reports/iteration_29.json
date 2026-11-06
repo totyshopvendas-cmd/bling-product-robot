@@ -1,0 +1,32 @@
+{
+  "summary": "Directed retest only: 19 new focused pytest cases passed twice. All write-producing IO MOCKED. Confirmed stock failure/warehouse absence produces created>0 review, enrichment partial log/ok=false, worker needs_review with no automatic retry, Dropper partial/warning, child-specific audit/inherited labels, saved real Magalu cell coordinates with multi-SKU offsets, stock-confirmed filtering/provenance/warnings, existing Modelo/Medida preservation and decimal capacities. Browser partial history expanded/collapsed with ONLY logs/stats MOCKED; real three-SKU Magalu audit passed. Exact desktop1920x800/mobile390x844 screenshots verified; no document horizontal overflow. One minor mobile text-overlap issue remains.",
+  "backend_issues": {"critical": [], "minor": []},
+  "frontend_issues": {
+    "ui_bugs": [],
+    "integration_issues": [],
+    "design_issues": [
+      {"screen": "BlingEnrichment partial history header at 390x844", "issues": ["SKU and timestamp overlap slightly despite no document overflow. TEST_KA-329-5G first text line ends at x208.22 while timestamp begins at x204.97 with intersecting vertical bounds. SKU wraps into three lines and message becomes heavily truncated. Put the timestamp on its own mobile line or reserve minimum SKU width; history expansion and stock_errors remain functional."]}
+    ]
+  },
+  "test_report_links": [
+    "/app/backend/tests/test_delivery29_focused.py",
+    "/app/tests/ui_delivery29_focused.py",
+    "/app/test_reports/pytest/iteration_29_focused.xml"
+  ],
+  "action_items": ["Minor only: stack the Bling history timestamp below the SKU/status on mobile and self-check at390x844. No critical backend correction needed for the tested paths."],
+  "critical_code_review_comments": ["BlingEnrichment.js:208-220 uses a flex-1 status/SKU block beside a flex-shrink-0 timestamp. min-w-0 permits the SKU container to shrink below the text's first unbroken segment; flex-wrap on the outer button does not force the date onto a new line. DOM text rectangles confirmed overlap. No application code changed."],
+  "updated_files": [
+    "/app/backend/tests/test_delivery29_focused.py",
+    "/app/tests/ui_delivery29_focused.py",
+    "/app/test_reports/pytest/iteration_29_focused.xml",
+    "/app/test_reports/iteration_29.json"
+  ],
+  "success_rate": {"backend": "100% (19/19 unique new focused cases; repeated19/19)", "frontend": "All requested functional/read-only checks passed; one minor mobile visual issue"},
+  "seed_data_creation": "None. No seed/reset/migration, authentication, supplier scrape, real robot/enrich/worker or Bling writes. No export jobs/logs/products saved or modified. Real browser audit used KA-329-5G,ZSS-011,CON-7434 and GET-only Bling reads. Local test records and history payloads were MOCKED and not persisted.",
+  "test_credentials": "None required; no passwords, OAuth or keys read.",
+  "flaky_tests": [],
+  "retest_needed": false,
+  "should_main_agent_self_test": true,
+  "context_for_next_testing_agent": "Do not rerun the broad iteration28 suite or62downloads. New suite uses inherited in-memory Collection and mocks all IO. Saved audit28_magalu.json/export28_magalu.xlsx cells were checked through openpyxl, including PRODUTO row5 and ESTOQUE/PREÇO row4 offsets for every mapped field across3SKUs. Browser audit was real; only Bling history logs/stats were intercepted. Four evidence screenshots are browser29_history_desktop/mobile.jpeg and browser29_audit_desktop/mobile.jpeg under test_reports; dimensions verified with file. Browser automation logs are under browser29_followup (real audit) and browser29_geometry (final history and overlap geometry). Initial UI script issues were test-only: origin splitting matched the domain's /bling prefix and CSS uppercase made a case-sensitive label assertion fail; both fixed without app changes. No unresolved flow/API failures found. Fiscal/GTIN defaults and Google/Gemini remain outside scope.",
+  "rca of the issue": "Only remaining issue is visual: timestamp's flex-shrink-0 width plus badge/gaps leaves too little width for the flex-1 SKU block on mobile. Text range crosses date boundary by3.25px. Reproduce with the MOCKED partial history payload using run(page,audit=False). Main agent can self-check a mobile stacking change; no business-logic changes recommended."
+}

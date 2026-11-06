@@ -22,6 +22,9 @@ import ShopeeExportGuard from "@/pages/ShopeeExportGuard";
 import MagaluExport from "@/pages/MagaluExport";
 import DropperRobot from "@/pages/DropperRobot";
 import BlingAudit from "@/pages/BlingAudit";
+import VariationAnalyzer from "@/pages/VariationAnalyzer";
+import ExportAudit from "@/pages/ExportAudit";
+import ProductExports from "@/pages/ProductExports";
 
 function App() {
   return (
@@ -46,6 +49,9 @@ function App() {
           <Route path="/magalu" element={<MagaluExport />} />
           <Route path="/dropper" element={<DropperRobot />} />
           <Route path="/auditoria-bling" element={<BlingAudit />} />
+          <Route path="/variacoes" element={<VariationAnalyzer />} />
+          <Route path="/auditoria-exportacao" element={<ExportAudit />} />
+          <Route path="/exportar-produtos" element={<ProductExports />} />
           <Route path="/shopee-export" element={<ShopeeExportGuard />} />
           <Route path="/configuracoes" element={<Settings />} />
         </Routes>

@@ -24,6 +24,7 @@ from db import db
 from johndrop_bot import _ensure_chromium_installed, chromium_status
 from pricing_service import lookup_price
 from robot_service import add_log
+from robot_variations import build_variation_plan, apply_variation_plan
 from title_cleaner import clean_title
 
 
@@ -220,7 +221,7 @@ def _normalize_product(node: dict, source_url: str = "") -> Optional[dict]:
     if any(block in low_title for block in ["credenciais", "bora destravar", "você ainda não tem produtos", "foto sku produto estoque"]):
         return None
     description = _first(node, ["description", "descricao", "descricaoCompleta", "details", "detalhes"]) or title
-    description = _norm_text(description)
+    description = re.sub(r"[ \t]+", " ", str(description)).strip()
     cost = _parse_number(_first(node, ["cost", "custo", "preco_custo", "precoCusto", "price_cost"]))
     price = _parse_number(_first(node, ["price", "preco", "valor", "sale_price", "precoVenda"]))
     stock = _parse_number(_first(node, ["stock", "estoque", "quantity", "quantidade", "saldo"]))
@@ -235,14 +236,9 @@ def _normalize_product(node: dict, source_url: str = "") -> Optional[dict]:
     if not any([cost, price, stock, _image_list(node), re.search(r"\b(SKU|C[oó]digo|Estoque|R\$)\b", str(description), re.I)]):
         return None
     raw_text = f"{title}\n\n{description}"
-    if bling_enrichment._variation_choice_blocked(raw_text):
-        variations, qty = [], {}
-    else:
-        variations, qty = _extract_dropper_variation_options(raw_text)
-    if not variations:
-        variations = _extract_variations_from_text(raw_text)
-        variations = [v for v in variations if v.lower() not in {"tela", "lote", "lote do produto", "produto"}]
-        qty = bling_enrichment._parse_variation_quantities(raw_text, variations) if variations else {}
+    plan = build_variation_plan(description, title)
+    variations = [e["value"] for e in plan["entries"]] if plan["status"] == "ready" else []
+    qty = {e["value"]: e["stock"] for e in plan["entries"] if e["stock"] is not None and e["value"] in variations}
     return {
         "source": "dropper",
         "sku": str(sku).strip().upper().replace(" ", "-"),
@@ -255,6 +251,7 @@ def _normalize_product(node: dict, source_url: str = "") -> Optional[dict]:
         "images": _image_list(node),
         "variations": variations,
         "variation_quantities": qty,
+        "variation_plan": plan,
         "source_url": source_url,
         "updated_at": datetime.now(timezone.utc).isoformat(),
     }
@@ -526,12 +523,9 @@ async def ensure_dropper_supplier() -> dict:
 
 
 async def _bling_product_exists(sku: str) -> Optional[dict]:
-    try:
-        r = await bling_service.bling_request("GET", "/produtos", params={"codigo": sku, "limite": 5})
-    except Exception:
-        return None
+    r = await bling_service.bling_request("GET", "/produtos", params={"codigo": sku, "limite": 5})
     if r.status_code >= 400:
-        return None
+        raise RuntimeError(f"Bling HTTP {r.status_code}: não foi possível conferir SKU; cadastro interrompido.")
     for item in (r.json() or {}).get("data") or []:
         if (item.get("codigo") or "").strip().upper() == sku.upper():
             return item
@@ -576,7 +570,16 @@ async def prepare_or_create_bling_products(limit: int = 5, dry_run: bool = True)
         sku = product.get("sku")
         dropper_state.current = sku
         dropper_state.processed += 1
-        exists = await _bling_product_exists(sku)
+        existence_known = True
+        try:
+            exists = await _bling_product_exists(sku)
+        except Exception:
+            if not dry_run:
+                raise
+            exists, existence_known = None, False
+        plan = build_variation_plan(product.get("raw_description") or "", product.get("raw_title") or "")
+        if exists:
+            plan.update(status="preserved", reason="SKU já existe no Bling; variações e estoques preservados.")
         sale_price = None
         if product.get("cost"):
             lookup = await lookup_price(product.get("cost"))
@@ -602,10 +605,9 @@ async def prepare_or_create_bling_products(limit: int = 5, dry_run: bool = True)
             "descricaoCurta": (product.get("raw_description") or "")[:2000],
         }
         if dry_run:
-            result = {"sku": sku, "action": "would_update" if exists else "would_create", "payload": payload}
+            result = {"sku": sku, "action": ("would_preserve" if exists else "would_create") if existence_known else "needs_connection", "payload": payload}
         elif exists:
-            supplier_link = await _link_dropper_supplier(exists.get("id"), product, supplier_id)
-            result = {"sku": sku, "action": "exists", "product_id": exists.get("id"), "supplier_link": supplier_link}
+            result = {"sku": sku, "action": "exists", "product_id": exists.get("id")}
         else:
             r = await bling_service.bling_request("POST", "/produtos", json=payload)
             if r.status_code >= 400:
@@ -616,6 +618,18 @@ async def prepare_or_create_bling_products(limit: int = 5, dry_run: bool = True)
                 dropper_state.success += 1
                 supplier_link = await _link_dropper_supplier(data.get("id"), product, supplier_id) if data.get("id") else "no_product_id"
                 result = {"sku": sku, "action": "created", "product_id": data.get("id"), "supplier": supplier, "supplier_link": supplier_link}
+                if data.get("id"):
+                    plan = await apply_variation_plan(
+                        data["id"], payload, product.get("raw_description") or "",
+                        product.get("raw_title") or "", sku, images=product.get("images"),
+                        total_stock=product.get("stock") or 0, allow_create=True, source="dropper",
+                    )
+                    if plan["status"] in {"error", "review"}:
+                        result["action"] = "partial"
+                        dropper_state.failed += 1
+                        dropper_state.success -= 1
+        result["variation_plan"] = plan
+        result["existence_checked"] = existence_known
         results.append(result)
     return {"ok": True, "dry_run": dry_run, "supplier": supplier, "items": results}
 
@@ -645,7 +659,9 @@ async def _run_import(limit: int, dry_run: bool):
         if dry_run:
             dropper_state.success = len(res.get("items") or [])
             dropper_state.processed = len(res.get("items") or [])
-        await add_log("success", f"Dropper {'simulação' if dry_run else 'importação'}: {len(res.get('items') or [])} itens")
+        if dropper_state.failed:
+            dropper_state.message = f"{dropper_state.failed} item(ns) requerem revisão; confira os resultados."
+        await add_log("warning" if dropper_state.failed else "success", f"Dropper {'simulação' if dry_run else 'importação'}: {len(res.get('items') or [])} itens; {dropper_state.failed} falhas/pendências")
     except Exception as e:
         dropper_state.state = "error"
         dropper_state.message = str(e)[:220]
@@ -693,7 +709,13 @@ async def scrape_start(req: DropperRunRequest) -> dict:
 
 @router.get("/products")
 async def products(limit: int = 20) -> list[dict]:
-    return await db[COLLECTION].find({}, {"_id": 0}).sort("updated_at", -1).limit(min(limit, 100)).to_list(min(limit, 100))
+    docs = await db[COLLECTION].find({}, {"_id": 0}).sort("updated_at", -1).limit(max(1, min(limit, 100))).to_list(max(1, min(limit, 100)))
+    for doc in docs:
+        plan = build_variation_plan(doc.get("raw_description") or "", doc.get("raw_title") or "")
+        doc["variation_plan"] = plan
+        doc["variations"] = [e["value"] for e in plan["entries"]] if plan["status"] == "ready" else []
+        doc["variation_quantities"] = {e["value"]: e["stock"] for e in plan["entries"] if e["stock"] is not None}
+    return docs
 
 
 @router.post("/supplier/ensure")

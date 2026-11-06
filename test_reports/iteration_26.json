@@ -1,0 +1,48 @@
+{
+  "summary": "Final read-only retest: 75/75 pytest cases passed (29 live public API, 19 detector, 27 legacy worker/parser). All iteration_25 backend regressions, post-result edit/error clearing, inline four-axis rendering and mobile success-toast/menu fix passed. One additional stale-result race reproduced on desktop and mobile when editing while analysis is in flight. No application code or user data changed.",
+  "backend_issues": {"critical": [], "minor": []},
+  "frontend_issues": {
+    "ui_bugs": [
+      {
+        "component": "VariationAnalyzer",
+        "issue": "Editing while a request is in flight clears the result temporarily, but the old request later sets it again. Analyze 'Cores: Azul, Verde', delay that real request, edit to 'Tamanhos: P, M', release request: current input is Tamanhos but summary is 'Criar variações em: Cor.'. Reproduced 2/2 on mobile and desktop.",
+        "selector": "[data-testid='variation-summary']",
+        "priority": "MEDIUM"
+      }
+    ],
+    "integration_issues": [],
+    "design_issues": []
+  },
+  "test_report_links": [
+    "/app/backend/tests/test_variation_analyzer_api_review.py",
+    "/app/backend/tests/test_variation_detector.py",
+    "/app/backend/tests/test_worker_gate_and_parser.py",
+    "/app/backend/tests/test_variation_final_review.py",
+    "/app/tests/variation_analyzer_final_ui_review.py",
+    "/app/test_reports/pytest/iteration_26_api.xml",
+    "/app/test_reports/pytest/iteration_26_detector.xml",
+    "/app/test_reports/pytest/iteration_26_parser.xml",
+    "/app/test_reports/pytest/iteration_26_additional.xml"
+  ],
+  "action_items": [
+    "Invalidate pending analysis on title/description edits; use an input/request revision guard so stale success and failure responses cannot update the current result/error. Alternatively disallow editing during loading.",
+    "Retest editing during an in-flight request, plus normal success/error/edit flows. Preserve the passing parser and read-only behavior."
+  ],
+  "critical_code_review_comments": [
+    "VariationAnalyzer.js:28-29 unconditionally commits an awaited response. updateTitle/updateDescription clear state but do not invalidate that request; both fields remain editable while loading. The same missing guard also applies to catch/finally state updates.",
+    "Read-only boundary verified: variation_detector imports no DB/product/robot services; the handler only calls the pure analyzer. Captured browser mutating-method requests were exclusively POST /api/variations/analyze. Layout only polls status/activity with GET; no product or robot writes were invoked."
+  ],
+  "updated_files": [
+    "/app/backend/tests/test_variation_final_review.py",
+    "/app/tests/variation_analyzer_final_ui_review.py",
+    "/app/test_reports/iteration_26.json"
+  ],
+  "success_rate": {"backend": "100% (75/75; live public API 29/29)", "frontend": "85.7% (6/7 workflow groups; all requested original-fix checks passed, additional in-flight edit race failed)"},
+  "test_credentials": "No credentials required; no auth flows tested.",
+  "seed_data_creation": "None. No DB writes, seed/reset, product creation/editing or robot execution. No MOCKED API responses. Browser offline mode induced a network failure; a request gate delayed then continued the real public analyzer request for race reproduction.",
+  "retest_needed": true,
+  "should_main_agent_self_test": true,
+  "flaky_tests": [],
+  "context_for_next_testing_agent": "Public preview from frontend/.env was used. Prior 22-case API suite and 19 detector tests all pass, plus seven stronger public API checks covering every blocked axis and compact inline headers. Legacy 27-case worker/parser suite passes. Desktop 1920x800/mobile 390x844 have no horizontal overflow with the tested descriptions. Success produces no toast and immediate mobile menu navigation works. Completed-result edits and failed requests clear prior result; error clears on edit; empty description disables analysis; Dropper stocks render correctly. Additional test file initially had a sibling import collection error, fixed in test code and rerun 7/7. Build was not rerun in this review. Remaining race is deterministic, not an API failure.",
+  "rca of the issue": "The asynchronous analyze closure retains the submitted input. Editing only clears result/error state. Once the older promise resolves, setResult(data) restores a result for obsolete text. Reproduction delays dispatch with Playwright route.continue_ gated by an event (no fabricated response), edits the input, then releases the real request. Fix by checking request/input generation before committing state or preventing edits during loading."
+}

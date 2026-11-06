@@ -189,6 +189,7 @@ async def _safe_enrich_bling(sku: str, cleaned_title: str, raw_description: str,
         await bling_enrichment.enrich_product_by_sku(
             sku, cleaned_title, raw_description,
             johndrop_id=johndrop_id, cost=cost, images=images,
+            allow_variations=True,
         )
     except Exception as e:
         msg = str(e)

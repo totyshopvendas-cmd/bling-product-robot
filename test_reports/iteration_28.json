@@ -1,0 +1,75 @@
+{
+  "summary": "Tested all three deliveries without real Bling product writes. Latest unique cases: 75/82 pytest passed; 7 failed. All 47 existing detector/parser/worker regressions passed. Three real SKUs were live in Shopee/Amazon/Magalu audits; 125 Shopee/Amazon audit cells matched actual downloaded files with correct multi-SKU offsets. All 62 destination/pending downloads returned 200; three Shopee-format files fail normal openpyxl loading. Browser export/audit/Dropper read-only workflows passed after correcting a test wait.",
+  "backend_issues": {
+    "critical": [
+      {"endpoint": "Robot variation application / robot_variations.py:55-59", "issue": "MOCKED reproduction: parent PATCH creates two children, every POST /estoques returns 503, but plan reports status=applied, applied=true and '2 variações criadas'. _set_children_stock silently ignores failures and create_variations returns only creation count. Stock distribution/zeroing failure is not propagated; enrichment also logs success and returns ok=true independently of variation_plan errors.", "priority": "HIGH"},
+      {"endpoint": "GET /api/product-exports/jobs/{id}/files/shopee (also store-205178402 and store-205730761)", "issue": "Real HTTP 200 downloads cannot be loaded by normal openpyxl: invalid activePane='bottom_left'. Existing shopee_template.xlsx contains this value in sheet2.xml, sheet4.xml and sheet5.xml; zip-preserving writer copies it unchanged. XML is syntactically parseable and all 61 synthetic data rows are present, but workbook schema is invalid. No claim of Excel/upload compatibility is possible.", "priority": "HIGH"},
+      {"endpoint": "Export snapshot mapping / magalu_export.py:228-241", "issue": "New detector axes Modelo and Medida are not accepted by _variation_value. Modelo:Sentado returns ('PRODUTO SEM VARIAÇÃO',''); Medida also absent from whitelist. New robot-created children lose their attribute/value in exports; raw-parser ordering can additionally manufacture substitute rows.", "priority": "HIGH"},
+      {"endpoint": "POST /api/export-audit/report / export_audit.py:99-104", "issue": "MOCKED parent+child reproduction: child TEST_CHILD price7 stock3 is compared against parent TEST_PARENT price99 stock20. Every child row passes the same parent listed/detail document to compare_fields. Child SKU, price, stock and variation comparisons are therefore misleading, even though spreadsheet mapping is correct.", "priority": "HIGH"},
+      {"endpoint": "Export snapshots / product_exports.py:82-96; magalu_export.py:128-134", "issue": "MOCKED live product with no estoque is exported as stock0 with no Estoque pending issue. Unknown stock is collapsed to zero before validation. _run also discards _build_parent_rows warnings. Real ZSS-011 exports three description-generated SKUs at stock0, labeled source=bling, without the warning that Bling returned no corresponding children. Stock-confirmed filtering can consequently silently exclude unknown data or rely on supplier-generated rows rather than actual child balances.", "priority": "HIGH"}
+    ],
+    "minor": [
+      {"endpoint": "POST /api/variations/analyze / variation_detector.py:234-240", "issue": "Reproduced pure detector regression: 'Capacidades: 1,5 L, 2,5 L' yields only ['5 L'] and no variation instead of the two listed capacities. _split_options treats decimal commas as list separators."},
+      {"endpoint": "GET /api/product-exports/jobs/{id}/files/{destination}", "issue": "Repeated real Amazon/Magalu/pending downloads change docProps/core.xml modified timestamp. Worksheet payloads and Mongo snapshots remain identical, and isolated downloads do not requery Bling; files are nevertheless not byte-immutable because workbooks are rebuilt with current metadata."},
+      {"endpoint": "POST /api/export-audit/report (marketplace=magalu)", "issue": "Real audit returns bare keys such as SKU, PREÇO POR and ESTOQUE as sheet_column, not actual sheet/cell coordinates. Actual workbook splits PRODUTO row5, ESTOQUE row4 and PREÇO row4. Multi-SKU cell offsets cannot be inspected in the Magalu report; spreadsheet value comparison was verified only for Shopee/Amazon."}
+    ]
+  },
+  "frontend_issues": {
+    "ui_bugs": [],
+    "integration_issues": [
+      {"flow": "Export downloads", "issue": "Browser download buttons succeed, but three Shopee-format destinations deliver the invalid workbook described above; API/UI does not expose that file-level failure.", "affected_selectors": ["export-file-shopee", "export-file-store-205178402", "export-file-store-205730761"]}
+    ],
+    "design_issues": []
+  },
+  "test_report_links": [
+    "/app/backend/tests/test_delivery28_isolated.py",
+    "/app/backend/tests/test_delivery28_public.py",
+    "/app/backend/tests/test_delivery28_robot_gates.py",
+    "/app/tests/ui_delivery28.py",
+    "/app/tests/ui_delivery28_readonly.py",
+    "/app/tests/review28_files.py",
+    "/app/test_reports/pytest/iteration_28_final.xml",
+    "/app/test_reports/pytest/iteration_28_public.xml",
+    "/app/test_reports/pytest/iteration_28_gates.xml",
+    "/app/test_reports/pytest/iteration_28_legacy.xml",
+    "/app/test_reports/pytest/iteration_28_cas.xml",
+    "/app/test_reports/audit28_shopee.json",
+    "/app/test_reports/audit28_amazon.json",
+    "/app/test_reports/audit28_magalu.json",
+    "/app/test_reports/export28_file_failures.json"
+  ],
+  "action_items": [
+    "Propagate per-child stock distribution failures and partial status to plan, enrichment result/history and worker; never imply successful quantities from creation count alone.",
+    "Normalize invalid activePane values in all Shopee template sheets; validate normal openpyxl loading plus ZIP contents. Technical reference researched: https://openpyxl.readthedocs.io/en/stable/api/openpyxl.worksheet.views.html . Do not downgrade openpyxl or just suppress validation.",
+    "Preserve Modelo/Medida axis names and values in exports; avoid inventing alternative child rows and propagate missing-child/source warnings.",
+    "Audit corresponding child list/detail values, explicitly label inherited parent fields, and emit actual Magalu sheet/cell references with offsets.",
+    "Preserve unknown versus confirmed zero stock and make stock-only filtering require actual per-row confirmation.",
+    "Respect decimal separators in measure option splitting.",
+    "Freeze generated file bytes or stable workbook metadata if immutable downloads are required.",
+    "Retest seven failing cases and the additional Magalu/source-warning findings. Preserve existing fiscal/GTIN contracts: no fiscal correction authorized. Google/Gemini remain outside scope."
+  ],
+  "critical_code_review_comments": [
+    "product_exports._run ignores group['warnings']; real ZSS-011 warning about description-only variations is lost in pending reports. Row provenance is not stored separately from parent source.",
+    "bling_enrichment.py:1138-1164 marks done/success/ok=true irrespective of variation_plan error/review; worker trusts ok=true. This compounds the reproduced stock-write false-success problem.",
+    "Snapshot downloads are GET-only and no AI is used by new audit/queue paths. Failed parent refresh blocks variation writes; Dropper failed SKU lookup blocks product creation. Existing V parents/children are preserved. Bulk defaults off, complete_existing uses preview, worker/JohnDrop/manual explicitly opt in.",
+    "Touched legacy modules exceed 700 lines (bling_enrichment1243, johndrop1058, dropper770, magalu885, server939); extract focused modules in follow-up rather than expanding monoliths.",
+    "BlingEnrichment historical details render only for success logs. The live legacy history has no saved variation_plan, so actual historical robot-decision rendering was not proven. No enrichment was submitted to manufacture a log.",
+    "Browser console warns about span inside option on history selector; stack identifies Emergent visual-editor instrumentation, not JSX-authored span. History selection still works. Expected 422 from no-match test and aborted network request are not application errors."
+  ],
+  "updated_files": [
+    "/app/backend/tests/test_delivery28_isolated.py",
+    "/app/backend/tests/test_delivery28_public.py",
+    "/app/backend/tests/test_delivery28_robot_gates.py",
+    "/app/tests/ui_delivery28.py",
+    "/app/tests/ui_delivery28_readonly.py",
+    "/app/tests/review28_files.py",
+    "/app/test_reports/iteration_28.json"
+  ],
+  "success_rate": {"backend": "91.5% (75/82 unique pytest cases; live API5/6; existing47/47)", "frontend": "100% of 16 completed workflow groups plus initial load; file validity failures are backend findings"},
+  "seed_data_creation": "No seed/reset/migration. Three real public test export jobs used only KA-329-5G, ZSS-011, CON-7434; one browser job used KA-329-5G. All their internal jobs/snapshots were cleaned by exact returned ids after completion. One cached Dropper dry-run preview/log was authorized; no supplier/product creation, scrape/login, real worker or enrich invocation. All write-producing unit simulations used Bling and Mongo MOCKED. No application integration is mocked.",
+  "test_credentials": "None required; no auth or secrets read/printed/modified.",
+  "retest_needed": true,
+  "should_main_agent_self_test": false,
+  "context_for_next_testing_agent": "Use public URL from frontend/.env. New suite final27cases=21pass6fail, gate suite8=7pass1fail, legacy47pass. Public rerun continues through all62files despite schema errors and logs metadata differences; isolated suite21 has five failures. No application changes. Initial browser audit sample assertion was premature while request still busy; explicit response/disabled waits passed follow-up. Initial gate suite sibling import was fixed only in test code. Stop/mid-item/retry/startup and simultaneous resume CAS passed with isolated Mongo simulator; no real server restart or foreign job stop/resume. All actual API statuses expected, no unexplained500. Desktop1920x1080/mobile390x844 no horizontal overflow. Files containing test evidence remain in test_reports; jobs themselves removed. Source snapshot content immutability and no requery proved, but byte immutability fails metadata. Fiscal default/dimension behavior and legacy GTIN erasure recorded in audit and intentionally untouched.",
+  "rca of the issue": "Root causes: stock helpers swallow POST failures and plan checks only created count; export axis whitelist predates Modelo/Medida; child audit reuses parent documents; stock helper maps missing values to0 and queue drops provenance warnings; decimal comma splitting is unconditional; Shopee template has non-OOXML bottom_left pane values copied verbatim; regenerated workbooks update modified metadata; Magalu audit provides source keys instead of coordinates. Reproduce with committed focused tests. Only tests/reports changed."
+}

@@ -1,0 +1,76 @@
+<?xml version="1.0" encoding="utf-8"?><testsuites name="pytest tests"><testsuite name="pytest" errors="0" failures="6" skipped="0" tests="27" time="79.664" timestamp="2026-11-06T15:04:14.575542+00:00" hostname="agent-env-58fd3142-7fe5-4f7e-89e5-10de698b90d1"><testcase classname="backend.tests.test_delivery28_isolated" name="test_plan_no_cartesian_and_preserve" time="0.015" /><testcase classname="backend.tests.test_delivery28_isolated" name="test_proddp2089_single_model_no_prose" time="0.004" /><testcase classname="backend.tests.test_delivery28_isolated" name="test_ensure_returns_tuple_no_image_override" time="0.003" /><testcase classname="backend.tests.test_delivery28_isolated" name="test_failed_refresh_blocks_writes" time="0.004" /><testcase classname="backend.tests.test_delivery28_isolated" name="test_stock_partial_exact_names_descriptive_codes" time="0.007" /><testcase classname="backend.tests.test_delivery28_isolated" name="test_stock_write_failure_must_not_claim_applied" time="0.005"><failure message="AssertionError: {'analysis': {'axes': [{'axis': 'Cor', 'block_reason': '', 'block_scope': 'none', 'blocked': False, ...}, {'axis': 'Ta...antity', ...}, {'axis': 'Cor', 'evidence': 'Verde (3 un)', 'stock': 3, 'stock_status': 'explicit_quantity', ...}], ...}&#10;assert 'applied' in {'error', 'review'}">backend/tests/test_delivery28_isolated.py:134: in test_stock_write_failure_must_not_claim_applied
+    assert plan['status'] in {'error','review'}, plan
+E   AssertionError: {'analysis': {'axes': [{'axis': 'Cor', 'block_reason': '', 'block_scope': 'none', 'blocked': False, ...}, {'axis': 'Ta...antity', ...}, {'axis': 'Cor', 'evidence': 'Verde (3 un)', 'stock': 3, 'stock_status': 'explicit_quantity', ...}], ...}
+E   assert 'applied' in {'error', 'review'}</failure></testcase><testcase classname="backend.tests.test_delivery28_isolated" name="test_export_retry_no_duplicate_and_startup_preserves" time="0.004" /><testcase classname="backend.tests.test_delivery28_isolated" name="test_export_mutual_exclusion_and_resume_cas" time="0.003" /><testcase classname="backend.tests.test_delivery28_isolated" name="test_stop_miditem_resumes_completed_snapshot" time="0.003" /><testcase classname="backend.tests.test_delivery28_isolated" name="test_unknown_stock_is_pending_not_confirmed_zero" time="0.004"><failure message="AssertionError: [{'field': 'Preço', 'reason': 'Campo obrigatório ausente ou inválido', 'sku': 'TEST_UNKNOWN'}, {'field': 'NCM', 'reaso...: 'TEST_UNKNOWN'}, {'field': 'Largura', 'reason': 'Campo obrigatório ausente ou inválido', 'sku': 'TEST_UNKNOWN'}, ...]&#10;assert False&#10; +  where False = any(&lt;generator object test_unknown_stock_is_pending_not_confirmed_zero.&lt;locals&gt;.scenario.&lt;locals&gt;.&lt;genexpr&gt; at 0xfcbe00e9f6b0&gt;)">backend/tests/test_delivery28_isolated.py:193: in test_unknown_stock_is_pending_not_confirmed_zero
+    run(scenario())
+backend/tests/test_delivery28_isolated.py:24: in run
+    return asyncio.run(coro)
+           ^^^^^^^^^^^^^^^^^
+/usr/local/lib/python3.11/asyncio/runners.py:190: in run
+    return runner.run(main)
+           ^^^^^^^^^^^^^^^^
+/usr/local/lib/python3.11/asyncio/runners.py:118: in run
+    return self._loop.run_until_complete(task)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+/usr/local/lib/python3.11/asyncio/base_events.py:654: in run_until_complete
+    return future.result()
+           ^^^^^^^^^^^^^^^
+backend/tests/test_delivery28_isolated.py:192: in scenario
+    assert any(i['field']=='Estoque' for i in issues), issues
+E   AssertionError: [{'field': 'Preço', 'reason': 'Campo obrigatório ausente ou inválido', 'sku': 'TEST_UNKNOWN'}, {'field': 'NCM', 'reaso...: 'TEST_UNKNOWN'}, {'field': 'Largura', 'reason': 'Campo obrigatório ausente ou inválido', 'sku': 'TEST_UNKNOWN'}, ...]
+E   assert False
+E    +  where False = any(&lt;generator object test_unknown_stock_is_pending_not_confirmed_zero.&lt;locals&gt;.scenario.&lt;locals&gt;.&lt;genexpr&gt; at 0xfcbe00e9f6b0&gt;)</failure></testcase><testcase classname="backend.tests.test_delivery28_isolated" name="test_child_audit_compares_child_not_parent" time="0.004"><failure message="AssertionError: assert 'TEST_PARENT' == 'TEST_CHILD'&#10;  &#10;  - TEST_CHILD&#10;  + TEST_PARENT">backend/tests/test_delivery28_isolated.py:205: in test_child_audit_compares_child_not_parent
+    assert fields['SKU']['detail_value']=='TEST_CHILD'
+E   AssertionError: assert 'TEST_PARENT' == 'TEST_CHILD'
+E     
+E     - TEST_CHILD
+E     + TEST_PARENT</failure></testcase><testcase classname="backend.tests.test_delivery28_isolated" name="test_snapshot_more_than_50_and_openable[shopee]" time="0.039"><failure message="ValueError: Unable to read workbook: could not read worksheets from None.&#10;This is most probably because the workbook source files contain some invalid XML.&#10;Please see the exception for more details.">/root/.venv/lib/python3.11/site-packages/openpyxl/reader/excel.py:303: in read
+    self.read_worksheets()
+/root/.venv/lib/python3.11/site-packages/openpyxl/reader/excel.py:237: in read_worksheets
+    ws_parser.bind_all()
+/root/.venv/lib/python3.11/site-packages/openpyxl/worksheet/_reader.py:465: in bind_all
+    self.bind_cells()
+/root/.venv/lib/python3.11/site-packages/openpyxl/worksheet/_reader.py:368: in bind_cells
+    for idx, row in self.parser.parse():
+/root/.venv/lib/python3.11/site-packages/openpyxl/worksheet/_reader.py:163: in parse
+    obj = prop[1].from_tree(element)
+          ^^^^^^^^^^^^^^^^^^^^^^^^^^
+/root/.venv/lib/python3.11/site-packages/openpyxl/descriptors/serialisable.py:87: in from_tree
+    obj = desc.expected_type.from_tree(el)
+          ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+/root/.venv/lib/python3.11/site-packages/openpyxl/descriptors/serialisable.py:87: in from_tree
+    obj = desc.expected_type.from_tree(el)
+          ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+/root/.venv/lib/python3.11/site-packages/openpyxl/descriptors/serialisable.py:103: in from_tree
+    return cls(**attrib)
+           ^^^^^^^^^^^^^
+/root/.venv/lib/python3.11/site-packages/openpyxl/worksheet/views.py:33: in __init__
+    self.activePane = activePane
+    ^^^^^^^^^^^^^^^
+/root/.venv/lib/python3.11/site-packages/openpyxl/descriptors/base.py:132: in __set__
+    raise ValueError(self.__doc__)
+E   ValueError: Value must be one of {'topLeft', 'bottomLeft', 'topRight', 'bottomRight'}
+
+The above exception was the direct cause of the following exception:
+backend/tests/test_delivery28_isolated.py:213: in test_snapshot_more_than_50_and_openable
+    wb=load_workbook(BytesIO(content),data_only=True,keep_vba=ext=='xlsm')
+       ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+/root/.venv/lib/python3.11/site-packages/openpyxl/reader/excel.py:348: in load_workbook
+    reader.read()
+/root/.venv/lib/python3.11/site-packages/openpyxl/reader/excel.py:309: in read
+    raise ValueError(
+E   ValueError: Unable to read workbook: could not read worksheets from None.
+E   This is most probably because the workbook source files contain some invalid XML.
+E   Please see the exception for more details.</failure></testcase><testcase classname="backend.tests.test_delivery28_isolated" name="test_snapshot_more_than_50_and_openable[amazon]" time="2.868" /><testcase classname="backend.tests.test_delivery28_isolated" name="test_snapshot_more_than_50_and_openable[magalu]" time="3.323" /><testcase classname="backend.tests.test_delivery28_isolated" name="test_snapshot_more_than_50_and_openable[kwai]" time="0.021" /><testcase classname="backend.tests.test_delivery28_isolated" name="test_new_model_measure_axes_preserved_in_export" time="0.002"><failure message="AssertionError: assert ('PRODUTO SEM VARIAÇÃO', '') == ('Modelo', 'Sentado')&#10;  &#10;  At index 0 diff: 'PRODUTO SEM VARIAÇÃO' != 'Modelo'&#10;  Use -v to get more diff">backend/tests/test_delivery28_isolated.py:219: in test_new_model_measure_axes_preserved_in_export
+    assert pe.exporter._variation_value({'variacao':{'nome':'Modelo:Sentado'}})==('Modelo','Sentado')
+E   AssertionError: assert ('PRODUTO SEM VARIAÇÃO', '') == ('Modelo', 'Sentado')
+E     
+E     At index 0 diff: 'PRODUTO SEM VARIAÇÃO' != 'Modelo'
+E     Use -v to get more diff</failure></testcase><testcase classname="backend.tests.test_delivery28_isolated" name="test_dropper_safe_import_modes[dry]" time="0.006" /><testcase classname="backend.tests.test_delivery28_isolated" name="test_dropper_safe_import_modes[failed_read]" time="0.005" /><testcase classname="backend.tests.test_delivery28_isolated" name="test_dropper_safe_import_modes[existing]" time="0.005" /><testcase classname="backend.tests.test_delivery28_isolated" name="test_dropper_safe_import_modes[new]" time="0.005" /><testcase classname="backend.tests.test_delivery28_isolated" name="test_snapshot_download_does_not_query_bling" time="0.054" /><testcase classname="backend.tests.test_delivery28_public" name="test_public_destinations_history_dropper" time="21.156" /><testcase classname="backend.tests.test_delivery28_public" name="test_public_three_real_audit[shopee]" time="5.430" /><testcase classname="backend.tests.test_delivery28_public" name="test_public_three_real_audit[amazon]" time="5.444" /><testcase classname="backend.tests.test_delivery28_public" name="test_public_three_real_audit[magalu]" time="5.584" /><testcase classname="backend.tests.test_delivery28_public" name="test_public_invalid_audit_and_export_filters" time="1.821" /><testcase classname="backend.tests.test_delivery28_public" name="test_public_export_all_stores_files_immutable" time="11.506"><failure message="assert {'[Content_Ty...erties&gt;', ...} == {'[Content_Ty...erties&gt;', ...}&#10;  &#10;  Omitting 15 identical items, use -vv to show&#10;  Differing items:&#10;  {'docProps/core.xml': b'&lt;cp:coreProperties xmlns:cp=&quot;http://schemas.openxmlformats.org/package/2006/metadata/core-prop...erms:W3CDTF&quot;&gt;2026-11-06T15:05:32Z&lt;/dcterms:modified&gt;&lt;cp:lastModifiedBy&gt;Amazon&lt;/cp:lastModifiedBy&gt;&lt;/cp:coreProperties&gt;'} != {'docProps/core.xml': b'&lt;cp:coreProperties xmlns:cp=&quot;http://schemas.openxmlformats.org/package/2006/metadata/core-prop...erms:W3CDTF&quot;&gt;2026-11-06T15:05:34Z&lt;/dcterms:modified&gt;&lt;cp:lastModifiedBy&gt;Amazon&lt;/cp:lastModifiedBy&gt;&lt;/cp:coreProperties&gt;'}&#10;  Use -v to get more diff">backend/tests/test_delivery28_public.py:95: in test_public_export_all_stores_files_immutable
+    assert {n:a.read(n) for n in a.namelist()}=={n:b.read(n) for n in b.namelist()}
+E   assert {'[Content_Ty...erties&gt;', ...} == {'[Content_Ty...erties&gt;', ...}
+E     
+E     Omitting 15 identical items, use -vv to show
+E     Differing items:
+E     {'docProps/core.xml': b'&lt;cp:coreProperties xmlns:cp="http://schemas.openxmlformats.org/package/2006/metadata/core-prop...erms:W3CDTF"&gt;2026-11-06T15:05:32Z&lt;/dcterms:modified&gt;&lt;cp:lastModifiedBy&gt;Amazon&lt;/cp:lastModifiedBy&gt;&lt;/cp:coreProperties&gt;'} != {'docProps/core.xml': b'&lt;cp:coreProperties xmlns:cp="http://schemas.openxmlformats.org/package/2006/metadata/core-prop...erms:W3CDTF"&gt;2026-11-06T15:05:34Z&lt;/dcterms:modified&gt;&lt;cp:lastModifiedBy&gt;Amazon&lt;/cp:lastModifiedBy&gt;&lt;/cp:coreProperties&gt;'}
+E     Use -v to get more diff</failure></testcase></testsuite></testsuites>

@@ -1,0 +1,66 @@
+{
+  "summary": "Read-only variation analyzer review: existing detector 18/18 and worker/parser 27/27 passed; live public API 13/22 passed with nine deterministic edge-case failures. Build passed. Desktop 1920x800 and mobile 390x844 core workflows passed without horizontal overflow; two UI defects observed. No production code or user data changed.",
+  "backend_issues": {
+    "critical": [
+      {"endpoint": "POST /api/variations/analyze", "issue": "Generic 'Envio aleatório' after 'Cores: Azul, Verde. Tamanhos: P, M.' blocks only Cor; Tamanho stays unblocked. Conversely 'Modelos enviados sortidos' following color/model lists incorrectly blocks Cor. Nearby axis names override actual blocker sentence scope.", "priority": "HIGH"},
+      {"endpoint": "POST /api/variations/analyze", "issue": "'Cores: Azul, Verde. Envio conforme estoque.' creates Cor: literal 'conforme estoque' is not recognized as a blocker.", "priority": "HIGH"},
+      {"endpoint": "POST /api/variations/analyze", "issue": "'Preto\\nRosa - Esgotado.\\nVerde - Esgotado.' under Cores disponíveis keeps only Preto and refuses variation; sold-out options are dropped instead of retained with stock=0.", "priority": "HIGH"},
+      {"endpoint": "POST /api/variations/analyze", "issue": "'Azul - 08 und\\nRosa - 03 und' under Cores disponíveis yields no options rather than Azul=8/Rosa=3; quantity metadata causes rejection before stock extraction.", "priority": "HIGH"},
+      {"endpoint": "POST /api/variations/analyze", "issue": "'Modelos disponíveis:\\nFlor\\nGarantia: vitalícia' creates Modelo with Flor and Garantia: Vitalícia; a non-option section becomes a second option.", "priority": "HIGH"}
+    ],
+    "minor": [
+      {"endpoint": "POST /api/variations/analyze", "issue": "Tamanhos disponíveis: P/M/G returns one option P/m/g and does not create Tamanho."},
+      {"endpoint": "POST /api/variations/analyze", "issue": "Capacidades disponíveis: 1.5 L, 2.5 L returns no Medida options because the decimal point is treated as sentence end."},
+      {"endpoint": "POST /api/variations/analyze", "issue": "Cores disponíveis: Cinza com preto, Vermelho com preto returns no Cor options; compound colors supported by the legacy parser are rejected by the new detector."},
+      {"endpoint": "POST /api/variations/analyze (via UI)", "issue": "Inline abbreviated headers 'Cores: Preto, Branco. Tamanhos: P, M. Modelos: Flor, Coração. Capacidades: 500ml, 750ml, 1L' recognize only Cor. Explicit 'disponíveis' labels work for all four axes."},
+      {"endpoint": "POST /api/variations/analyze", "issue": "Compact capacity 1L is displayed as 1l; preserve standard uppercase L formatting."}
+    ]
+  },
+  "frontend_issues": {
+    "ui_bugs": [
+      {"component": "VariationAnalyzer", "issue": "After editing description and inducing a network failure, error toast appears but the previous successful result remains visible without an outdated marker. The displayed conclusion does not correspond to the current input.", "selector": "[data-testid='variation-summary']", "priority": "MEDIUM"},
+      {"component": "Toaster / mobile Layout", "issue": "Success toast overlays the mobile header/menu. Immediate forced menu click hit the toast instead; nav link stayed invisible. Fresh navigation without a toast worked. Avoid covering header controls on mobile.", "selector": "[data-testid='menu-toggle']", "priority": "MEDIUM"}
+    ],
+    "integration_issues": [],
+    "design_issues": []
+  },
+  "test_report_links": [
+    "/app/backend/tests/test_variation_analyzer_api_review.py",
+    "/app/backend/tests/test_variation_detector.py",
+    "/app/backend/tests/test_worker_gate_and_parser.py",
+    "/app/tests/variation_analyzer_ui_review.py",
+    "/app/test_reports/pytest/iteration_25_api_final.xml",
+    "/app/test_reports/pytest/iteration_25_detector.xml",
+    "/app/test_reports/pytest/iteration_25_parser.xml",
+    "/app/test_reports/variation_build.log"
+  ],
+  "action_items": [
+    "Resolve blocker scope from the blocker clause, not the first axis in an 80-character neighborhood; generic clauses must block all axes. Cover literal conforme estoque.",
+    "Normalize stock/sold-out suffixes before validating option names; retain metadata for stock extraction.",
+    "Stop list extraction at subsequent non-option headers and avoid treating Garantia as a model.",
+    "Handle compact slash lists, decimal capacities, compound colors and inline axis headers; preserve L casing.",
+    "Invalidate or clearly label prior results when input changes or analysis fails; reposition mobile toast away from menu.",
+    "Rerun API regression suite and responsive UI checks after fixes. Strengthen existing generic-block test to assert blocked=true for every axis, not just should_create=false."
+  ],
+  "critical_code_review_comments": [
+    "variation_detector.py:151-155 uses +/-80 characters and _axis_from_context prioritizes Cor regardless of blocker sentence; unrelated lists/title can hijack scope. Existing test_11 misses this because other axes have no options.",
+    "variation_detector.py:63-72 lacks literal conforme estoque. _clean_candidate/_valid_for_axis strip only parenthesized metadata, rejecting dash-quantity and dash-esgotado before _stock_for_option can run.",
+    "variation_detector.py:228 splits on every period; _split_options splits every comma and only spaced slashes. This harms decimals and compact lists. _looks_like_color rejects connector com.",
+    "variation_detector.py:235 stops only a limited header set; Modelo accepts short non-model phrases such as Garantia: Vitalícia.",
+    "VariationAnalyzer.js:22-33 retains result on errors and input edits. Critical stock/value/blocker spans and details summary lack their own data-testid (tested through parent containers).",
+    "Analyzer handler is pure/read-only and does not import DB or call product creation. Robot integration intentionally untouched. Build only reports existing CreateAd useEffect warning and dependency-data deprecations."
+  ],
+  "updated_files": [
+    "/app/backend/tests/test_variation_analyzer_api_review.py",
+    "/app/tests/variation_analyzer_ui_review.py",
+    "/app/test_reports/iteration_25.json"
+  ],
+  "success_rate": {"backend": "86.6% (58/67 unique pytest cases); public API 59.1% (13/22)", "frontend": "75% (six core workflow groups passed, two additional UI defect checks observed)"},
+  "test_credentials": "No credentials required; no auth flow executed.",
+  "seed_data_creation": "None. No database writes, seed/reset, robot execution or external integrations invoked. Analyzer API was live, not MOCKED. Browser offline mode was used solely to induce a network error and restored afterward.",
+  "retest_needed": true,
+  "should_main_agent_self_test": false,
+  "flaky_tests": [],
+  "context_for_next_testing_agent": "Initial public API run: 13 passed/8 failed. Final run added the text-only section-boundary case: 13 passed/9 failed; all previous failures reproduced unchanged. Existing 45 regressions and build passed. UI first used abbreviated inline headers, exposing another parser limitation; corrected explicit disponíveis input rendered all axes. Mobile menu failed while success toast covered it, then passed in a fresh page. No business logic fixes applied. Persisted UI script adds waiting for toast dismissal, while report preserves overlay defect. API returns 200 for semantic failures; no unexpected 500 observed.",
+  "rca of the issue": "Failures arise before or during extraction: neighborhood-based blocker scope, missing short blocker phrase, metadata validated as part of the option name, overly broad sentence splitting, whitespace-dependent slash splitting, restrictive color vocabulary and incomplete list boundaries. UI issues arise from retained result state and a top-right toast expanding across the mobile header. Individual reproduction strings and expected values are in test_variation_analyzer_api_review.py."
+}

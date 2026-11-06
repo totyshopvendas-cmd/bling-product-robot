@@ -125,13 +125,13 @@ def _money(value) -> Optional[float]:
         return None
 
 
-def _stock(product: dict) -> int:
+def _stock(product: dict) -> Optional[int]:
     estoque = product.get("estoque") or {}
     val = estoque.get("saldoVirtualTotal", estoque.get("saldoFisicoTotal"))
     try:
-        return max(0, int(val or 0))
+        return max(0, int(val)) if val is not None else None
     except Exception:
-        return 0
+        return None
 
 
 def _kg(product: dict) -> Optional[float]:
@@ -229,14 +229,14 @@ def _variation_value(product: dict) -> tuple[str, str]:
     raw = ((product.get("variacao") or {}).get("nome") or "").strip()
     if not raw:
         name = product.get("nome") or ""
-        m = re.search(r"\b(Cor|Tamanho|Voltagem|Sabor|Capacidade|Peso|Volume)\s*:\s*([^|;]+)$", name, re.IGNORECASE)
+        m = re.search(r"\b(Cor|Tamanho|Modelo|Medida|Voltagem|Sabor|Capacidade|Peso|Volume)\s*:\s*([^|;]+)$", name, re.IGNORECASE)
         if m:
             raw = f"{m.group(1)}:{m.group(2)}"
     if ":" in raw:
         attr, value = raw.split(":", 1)
         attr = attr.strip().capitalize()
         value = value.strip()
-        if attr.lower() in {"cor", "tamanho", "voltagem", "sabor", "capacidade", "peso", "volume"}:
+        if attr.lower() in {"cor", "tamanho", "modelo", "medida", "voltagem", "sabor", "capacidade", "peso", "volume"}:
             return attr, value
     return "PRODUTO SEM VARIAÇÃO", ""
 
@@ -366,7 +366,7 @@ async def _fallback_product_from_raw(sku: str) -> Optional[dict]:
         "pesoLiquido": _parse_weight_from_text(text),
         "dimensoes": _parse_dims_from_text(text),
         "midia": {"imagens": {"externas": [{"link": img} for img in images if img]}},
-        "estoque": {"saldoVirtualTotal": (raw or {}).get("stock") or 0},
+        "estoque": {"saldoVirtualTotal": (raw or {}).get("stock")},
         "tributacao": {},
         "variacoes": [],
     }
@@ -471,8 +471,14 @@ async def _build_parent_rows(product: dict, group_code: int, use_ai: bool, inclu
         base[f"Valor_ficha_{i}"] = str(spec.get("valor"))[:120]
 
     warnings = list(ai.get("avisos") or []) if isinstance(ai.get("avisos"), list) else []
-    raw_variations = bling_enrichment._parse_variations(raw_text)
-    raw_quantities = bling_enrichment._parse_variation_quantities(raw_text, raw_variations) if raw_variations else {}
+    from robot_variations import build_variation_plan
+    variation_plan = build_variation_plan(raw_text, product.get("nome") or "")
+    entries = variation_plan["entries"] if variation_plan["status"] == "ready" else []
+    raw_variations = [entry["value"] for entry in entries]
+    raw_quantities = {e["value"]: e["stock"] for e in entries if e["stock"] is not None}
+    raw_axes = {e["value"]: e["axis"] for e in entries}
+    if variation_plan["status"] == "review":
+        warnings.append(variation_plan["reason"])
     children = product.get("variacoes") or []
     rows = []
     if include_variations and children:
@@ -486,7 +492,10 @@ async def _build_parent_rows(product: dict, group_code: int, use_ai: bool, inclu
         used_child_ids = set()
         for raw_name in raw_variations:
             child = child_by_value.get(_norm(raw_name))
-            ordered_children.append((child, raw_name))
+            if child:
+                ordered_children.append((child, raw_name))
+            else:
+                warnings.append(f"Opção {raw_name} existe na descrição, mas não tem filho confirmado no Bling; linha não inventada")
             if child and child.get("id"):
                 used_child_ids.add(child.get("id"))
         for child in children:
@@ -501,11 +510,15 @@ async def _build_parent_rows(product: dict, group_code: int, use_ai: bool, inclu
                 row["SKU"] = _clean_sku(child.get("codigo")) or f"{sku}-{child.get('id')}"
                 row["PREÇO POR"] = _money(child.get("preco") or product.get("preco"))
                 row["ESTOQUE"] = _stock(child)
+                row["STOCK_CONFIRMED"] = row["ESTOQUE"] is not None
+                row["ROW_SOURCE"] = "bling_child"
             else:
-                attr, value = "Cor", raw_name
+                attr, value = raw_axes.get(raw_name, "Cor"), raw_name
                 row["SKU"] = f"{sku}-{_variation_sigla(raw_name)}"
                 row["PREÇO POR"] = _money(product.get("preco"))
-                row["ESTOQUE"] = int(raw_quantities.get(raw_name, 0))
+                row["ESTOQUE"] = raw_quantities.get(raw_name)
+                row["STOCK_CONFIRMED"] = False
+                row["ROW_SOURCE"] = "supplier_description"
                 warnings.append(f"Variação {raw_name} está na JohnDrop, mas não apareceu como filha no Bling")
             row["Atributo_variacao_1"] = attr
             row["Valor_variacao_1"] = value
@@ -515,8 +528,10 @@ async def _build_parent_rows(product: dict, group_code: int, use_ai: bool, inclu
             row = dict(base)
             row["SKU"] = f"{sku}-{_variation_sigla(raw_name)}"
             row["PREÇO POR"] = _money(product.get("preco"))
-            row["ESTOQUE"] = int(raw_quantities.get(raw_name, 0))
-            row["Atributo_variacao_1"] = "Cor"
+            row["ESTOQUE"] = raw_quantities.get(raw_name)
+            row["STOCK_CONFIRMED"] = False
+            row["ROW_SOURCE"] = "supplier_description"
+            row["Atributo_variacao_1"] = raw_axes[raw_name]
             row["Valor_variacao_1"] = raw_name
             rows.append(row)
         warnings.append("Variações montadas pela descrição JohnDrop porque o Bling não trouxe filhos")
@@ -524,6 +539,8 @@ async def _build_parent_rows(product: dict, group_code: int, use_ai: bool, inclu
         row = dict(base)
         row["PREÇO POR"] = _money(product.get("preco"))
         row["ESTOQUE"] = _stock(product)
+        row["STOCK_CONFIRMED"] = row["ESTOQUE"] is not None
+        row["ROW_SOURCE"] = "bling_product"
         row["Atributo_variacao_1"] = "PRODUTO SEM VARIAÇÃO"
         row["Valor_variacao_1"] = ""
         rows.append(row)
@@ -786,6 +803,10 @@ def _build_shopee_workbook(rows: list[dict]) -> bytes:
             data = zin.read(item.filename)
             if item.filename == sheet_path:
                 data = _build_shopee_sheet_xml(data, mapped)
+            if item.filename.startswith("xl/worksheets/") and item.filename.endswith(".xml"):
+                pane_names = {b"bottom_left": b"bottomLeft", b"bottom_right": b"bottomRight", b"top_left": b"topLeft", b"top_right": b"topRight"}
+                data = re.sub(rb'(activePane|pane)="(bottom_left|bottom_right|top_left|top_right)"',
+                              lambda match: match.group(1) + b'="' + pane_names[match.group(2)] + b'"', data)
             zout.writestr(item, data)
     return out.getvalue()
 

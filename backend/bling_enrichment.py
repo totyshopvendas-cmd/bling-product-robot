@@ -790,47 +790,19 @@ async def _ensure_variations_from_raw(
     images: Optional[list],
     sku: str,
     image_inspection: Optional[dict] = None,
+    raw_title: str = "",
+    allow_create: bool = False,
+    decision: Optional[dict] = None,
 ) -> tuple[list[str], int]:
-    if _variation_choice_blocked(raw_description):
-        await add_log("info", f"Variações bloqueadas para {sku}: fornecedor informa envio conforme estoque/disponibilidade")
-        return [], 0
-    variations = _parse_variations(raw_description)
-    if not variations and image_inspection and image_inspection.get("ok"):
-        colors = image_inspection.get("visible_colors") or []
-        if (image_inspection.get("variation_allowed_from_image")
-                and image_inspection.get("confidence") in {"high", "medium"}
-                and len(colors) >= 2):
-            variations = colors[:10]
-            await add_log("info", f"Variações sugeridas por imagem para {sku}: {', '.join(variations)}")
-    elif variations and image_inspection and image_inspection.get("ok"):
-        visible_colors = {str(v).lower(): v for v in (image_inspection.get("visible_colors") or [])}
-        if visible_colors:
-            keep = [v for v in variations if v.lower() in visible_colors]
-            if len(keep) >= 2 and len(keep) < len(variations):
-                await add_log("info", f"Variações ajustadas pela imagem para {sku}: {', '.join(keep)}")
-                variations = keep
-    if variations:
-        await add_log("info", f"Variações detectadas para {sku}: {', '.join(variations)}")
-    variations_created = 0
-    if variations:
-        try:
-            import bling_variations
-            latest = await _fetch_bling_product_full(product_id) or full
-            explicit_qty = _parse_variation_quantities(raw_description, variations)
-            if explicit_qty:
-                await add_log("info", f"Quantidades específicas detectadas: {explicit_qty}")
-            result = await bling_variations.create_variations(
-                product_id,
-                latest,
-                variations,
-                total_stock=0,
-                parent_images=images,
-                explicit_quantities=explicit_qty or None,
-            )
-            variations_created = result.get("created", 0)
-        except Exception as e:
-            await add_log("warning", f"Variações pós-enrich falharam para {sku}: {e}")
-    return variations, variations_created
+    from robot_variations import apply_variation_plan
+    # Images cannot prove that a buyer can choose a color and never override text.
+    plan = await apply_variation_plan(
+        product_id, full, raw_description, raw_title or full.get("nome") or "", sku,
+        images=images, allow_create=allow_create,
+    )
+    if decision is not None:
+        decision.update(plan)
+    return [e["value"] for e in plan["entries"]], plan["created"]
 
 
 async def _save_log(sku: str, status: str, message: str, **fields) -> None:
@@ -993,6 +965,7 @@ async def enrich_product_by_sku(
     johndrop_id: Optional[str] = None,
     cost: Optional[float] = None,
     images: Optional[list] = None,
+    allow_variations: bool = False,
 ) -> dict:
     """Main enrichment flow. Idempotent — finds product, enriches it, logs result."""
     sku = (sku or "").strip()
@@ -1157,16 +1130,20 @@ async def enrich_product_by_sku(
                 pass
         # Cache for fast /ad/products listing
         await _upsert_enriched_cache(product_id, sku)
+        variation_plan = {}
         variations, variations_created = await _ensure_variations_from_raw(
             product_id, full, raw_description, images, sku, image_inspection=image_inspection,
+            raw_title=raw_title, allow_create=allow_variations, decision=variation_plan,
         )
-        _track(sku, "done", product_id=product_id,
+        needs_review = variation_plan.get("status") in {"review", "error"}
+        _track(sku, "failed" if needs_review else "done", product_id=product_id,
+               error=variation_plan.get("reason") if needs_review else None,
                variations_detected=len(variations) if variations else 0,
                variations_created=variations_created)
         # AFTER everything: fornecedor (JONH VARIEDADES + ID JohnDrop) e multiloja.
         multistore = await apply_supplier_and_stores(product_id, sku, full, johndrop_id, cost)
         await _save_log(
-            sku, "success", "enriquecido",
+            sku, "partial" if needs_review else "success", "enriquecimento parcial: variações requerem revisão" if needs_review else "enriquecido",
             product_id=product_id,
             short_description=short_desc,
             bullets=bullets,
@@ -1174,16 +1151,20 @@ async def enrich_product_by_sku(
             johndrop_id=multistore.get("johndrop_id") or johndrop_id,
             cost=cost,
             variations=variations,
+            variation_plan=variation_plan,
             brand=brand,
             supplier=multistore.get("supplier"),
             stores=multistore.get("stores"),
         )
         return {
-            "ok": True,
+            "ok": not needs_review,
+            "needs_review": needs_review,
+            "reason": variation_plan.get("reason") if needs_review else None,
             "product_id": product_id,
             "category_id": category_id,
             "variations_detected": len(variations) if variations else 0,
             "variations_created": variations_created,
+            "variation_plan": variation_plan,
             "johndrop_id": multistore.get("johndrop_id"),
             "supplier": multistore.get("supplier"),
             "stores": multistore.get("stores"),
@@ -1226,20 +1207,28 @@ async def complete_existing_product(product_id: int, sku: str, full: dict) -> di
     except Exception as e:
         await add_log("error", f"Bling: completar {sku} falhou no PATCH: {e}")
         return {"ok": False, "reason": f"PATCH: {str(e)[:120]}", "skipped_llm": True}
-    variations, variations_created = await _ensure_variations_from_raw(product_id, full, raw_description, images, sku, image_inspection=image_inspection)
+    variation_plan = {}
+    variations, variations_created = await _ensure_variations_from_raw(
+        product_id, full, raw_description, images, sku, image_inspection=image_inspection,
+        raw_title=raw_doc.get("raw_title") or full.get("nome") or "", decision=variation_plan,
+    )
     multistore = await apply_supplier_and_stores(product_id, sku, full, johndrop_id, cost)
     await _upsert_enriched_cache(product_id, sku)
+    needs_review = variation_plan.get("status") in {"review", "error"}
     await _save_log(
-        sku, "success" if ok else "error", "completado sem IA (conteúdo já existia)",
+        sku, "partial" if needs_review else "success" if ok else "error", "completado sem IA (conteúdo já existia)",
         product_id=product_id, johndrop_id=multistore.get("johndrop_id") or johndrop_id,
         variations=variations, supplier=multistore.get("supplier"), stores=multistore.get("stores"),
+        variation_plan=variation_plan,
     )
     return {
-        "ok": ok,
-        "reason": None if ok else "patch_failed",
+        "ok": ok and not needs_review,
+        "needs_review": needs_review,
+        "reason": variation_plan.get("reason") if needs_review else None if ok else "patch_failed",
         "product_id": product_id,
         "variations_detected": len(variations) if variations else 0,
         "variations_created": variations_created,
+        "variation_plan": variation_plan,
         "johndrop_id": multistore.get("johndrop_id"),
         "supplier": multistore.get("supplier"),
         "stores": multistore.get("stores"),

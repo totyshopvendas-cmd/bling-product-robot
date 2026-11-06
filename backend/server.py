@@ -47,6 +47,9 @@ from shopee_guard import router as shopee_router
 from magalu_export import router as magalu_router
 from dropper_bot import router as dropper_router
 from bling_audit import router as bling_audit_router
+from variation_detector import router as variation_detector_router
+from export_audit import router as export_audit_router
+from product_exports import router as product_exports_router, initialize_exports
 
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s - %(message)s")
@@ -67,6 +70,7 @@ async def _shutdown() -> None:
 
 @app.on_event("startup")
 async def _startup() -> None:
+    await initialize_exports()
     try:
         await init_indexes()
     except Exception as e:
@@ -331,6 +335,7 @@ async def bling_enrich_endpoint(payload: EnrichRequest) -> dict:
     return await bling_enrichment.enrich_product_by_sku(
         payload.sku, payload.raw_title, payload.raw_description,
         johndrop_id=payload.johndrop_id, cost=payload.cost, images=payload.images,
+        allow_variations=True,
     )
 
 
@@ -920,6 +925,9 @@ api.include_router(activity_center.router)
 api.include_router(magalu_router)
 api.include_router(dropper_router)
 api.include_router(bling_audit_router)
+api.include_router(variation_detector_router)
+api.include_router(export_audit_router)
+api.include_router(product_exports_router)
 app.include_router(api)
 
 app.add_middleware(

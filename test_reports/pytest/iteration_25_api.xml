@@ -1,0 +1,70 @@
+<?xml version="1.0" encoding="utf-8"?><testsuites name="pytest tests"><testsuite name="pytest" errors="0" failures="8" skipped="0" tests="21" time="4.018" timestamp="2026-11-06T14:03:01.037646+00:00" hostname="agent-env-58fd3142-7fe5-4f7e-89e5-10de698b90d1"><testcase classname="tests.test_variation_analyzer_api_review" name="test_core_api[stocks]" time="0.510" /><testcase classname="tests.test_variation_analyzer_api_review" name="test_core_api[unique_size]" time="0.210" /><testcase classname="tests.test_variation_analyzer_api_review" name="test_core_api[technical]" time="0.190" /><testcase classname="tests.test_variation_analyzer_api_review" name="test_core_api[capacity]" time="0.161" /><testcase classname="tests.test_variation_analyzer_api_review" name="test_core_api[single]" time="0.173" /><testcase classname="tests.test_variation_analyzer_api_review" name="test_core_api[models]" time="0.145" /><testcase classname="tests.test_variation_analyzer_api_review" name="test_core_api[sizes]" time="0.164" /><testcase classname="tests.test_variation_analyzer_api_review" name="test_core_api[skus]" time="0.175" /><testcase classname="tests.test_variation_analyzer_api_review" name="test_core_api[multi_axis]" time="0.139" /><testcase classname="tests.test_variation_analyzer_api_review" name="test_core_api[TZ002]" time="0.193" /><testcase classname="tests.test_variation_analyzer_api_review" name="test_core_api[Dropper]" time="0.147" /><testcase classname="tests.test_variation_analyzer_api_review" name="test_edge_api[generic_scope]" time="0.196"><failure message="AssertionError: {'axis': 'Tamanho', 'block_reason': '', 'block_scope': 'none', 'blocked': False, ...}&#10;assert False == True">tests/test_variation_analyzer_api_review.py:60: in test_edge_api
+    assert actual == expected, a
+E   AssertionError: {'axis': 'Tamanho', 'block_reason': '', 'block_scope': 'none', 'blocked': False, ...}
+E   assert False == True</failure></testcase><testcase classname="tests.test_variation_analyzer_api_review" name="test_edge_api[model_scope]" time="0.138"><failure message="AssertionError: {'axis': 'Cor', 'block_reason': 'sortido/sortida', 'block_scope': 'axis', 'blocked': True, ...}&#10;assert True == False">tests/test_variation_analyzer_api_review.py:60: in test_edge_api
+    assert actual == expected, a
+E   AssertionError: {'axis': 'Cor', 'block_reason': 'sortido/sortida', 'block_scope': 'axis', 'blocked': True, ...}
+E   assert True == False</failure></testcase><testcase classname="tests.test_variation_analyzer_api_review" name="test_edge_api[short_stock_block]" time="0.164"><failure message="AssertionError: {'axis': 'Cor', 'block_reason': '', 'block_scope': 'none', 'blocked': False, ...}&#10;assert False == True">tests/test_variation_analyzer_api_review.py:60: in test_edge_api
+    assert actual == expected, a
+E   AssertionError: {'axis': 'Cor', 'block_reason': '', 'block_scope': 'none', 'blocked': False, ...}
+E   assert False == True</failure></testcase><testcase classname="tests.test_variation_analyzer_api_review" name="test_edge_api[sold_out_suffix]" time="0.146"><failure message="AssertionError: {'axis': 'Cor', 'block_reason': '', 'block_scope': 'none', 'blocked': False, ...}&#10;assert {'Preto': None} == {'Preto': Non...0, 'Verde': 0}&#10;  &#10;  Omitting 1 identical items, use -vv to show&#10;  Right contains 2 more items:&#10;  {'Rosa': 0, 'Verde': 0}&#10;  &#10;  Full diff:&#10;    {...&#10;  &#10;  ...Full output truncated (4 lines hidden), use '-vv' to show">tests/test_variation_analyzer_api_review.py:60: in test_edge_api
+    assert actual == expected, a
+E   AssertionError: {'axis': 'Cor', 'block_reason': '', 'block_scope': 'none', 'blocked': False, ...}
+E   assert {'Preto': None} == {'Preto': Non...0, 'Verde': 0}
+E     
+E     Omitting 1 identical items, use -vv to show
+E     Right contains 2 more items:
+E     {'Rosa': 0, 'Verde': 0}
+E     
+E     Full diff:
+E       {...
+E     
+E     ...Full output truncated (4 lines hidden), use '-vv' to show</failure></testcase><testcase classname="tests.test_variation_analyzer_api_review" name="test_edge_api[dash_quantity]" time="0.178"><failure message="AssertionError: {'axis': 'Cor', 'block_reason': '', 'block_scope': 'none', 'blocked': False, ...}&#10;assert {} == {'Azul': 8, 'Rosa': 3}&#10;  &#10;  Right contains 2 more items:&#10;  {'Azul': 8, 'Rosa': 3}&#10;  &#10;  Full diff:&#10;  + {}&#10;  - {...&#10;  &#10;  ...Full output truncated (3 lines hidden), use '-vv' to show">tests/test_variation_analyzer_api_review.py:60: in test_edge_api
+    assert actual == expected, a
+E   AssertionError: {'axis': 'Cor', 'block_reason': '', 'block_scope': 'none', 'blocked': False, ...}
+E   assert {} == {'Azul': 8, 'Rosa': 3}
+E     
+E     Right contains 2 more items:
+E     {'Azul': 8, 'Rosa': 3}
+E     
+E     Full diff:
+E     + {}
+E     - {...
+E     
+E     ...Full output truncated (3 lines hidden), use '-vv' to show</failure></testcase><testcase classname="tests.test_variation_analyzer_api_review" name="test_edge_api[compact_sizes]" time="0.217"><failure message="AssertionError: {'axis': 'Tamanho', 'block_reason': '', 'block_scope': 'none', 'blocked': False, ...}&#10;assert ['P/m/g'] == ['P', 'M', 'G']&#10;  &#10;  At index 0 diff: 'P/m/g' != 'P'&#10;  Right contains 2 more items, first extra item: 'M'&#10;  &#10;  Full diff:&#10;    [&#10;  -     'P',...&#10;  &#10;  ...Full output truncated (5 lines hidden), use '-vv' to show">tests/test_variation_analyzer_api_review.py:60: in test_edge_api
+    assert actual == expected, a
+E   AssertionError: {'axis': 'Tamanho', 'block_reason': '', 'block_scope': 'none', 'blocked': False, ...}
+E   assert ['P/m/g'] == ['P', 'M', 'G']
+E     
+E     At index 0 diff: 'P/m/g' != 'P'
+E     Right contains 2 more items, first extra item: 'M'
+E     
+E     Full diff:
+E       [
+E     -     'P',...
+E     
+E     ...Full output truncated (5 lines hidden), use '-vv' to show</failure></testcase><testcase classname="tests.test_variation_analyzer_api_review" name="test_edge_api[decimal_capacities]" time="0.149"><failure message="AssertionError: {'axis': 'Medida', 'block_reason': '', 'block_scope': 'none', 'blocked': False, ...}&#10;assert [] == ['1.5 L', '2.5 L']&#10;  &#10;  Right contains 2 more items, first extra item: '1.5 L'&#10;  &#10;  Full diff:&#10;  + []&#10;  - [&#10;  -     '1.5 L',&#10;  -     '2.5 L',&#10;  - ]">tests/test_variation_analyzer_api_review.py:60: in test_edge_api
+    assert actual == expected, a
+E   AssertionError: {'axis': 'Medida', 'block_reason': '', 'block_scope': 'none', 'blocked': False, ...}
+E   assert [] == ['1.5 L', '2.5 L']
+E     
+E     Right contains 2 more items, first extra item: '1.5 L'
+E     
+E     Full diff:
+E     + []
+E     - [
+E     -     '1.5 L',
+E     -     '2.5 L',
+E     - ]</failure></testcase><testcase classname="tests.test_variation_analyzer_api_review" name="test_edge_api[section_boundary]" time="0.149" /><testcase classname="tests.test_variation_analyzer_api_review" name="test_edge_api[compound_colors]" time="0.143"><failure message="AssertionError: {'axis': 'Cor', 'block_reason': '', 'block_scope': 'none', 'blocked': False, ...}&#10;assert [] == ['Cinza Com P...ho Com Preto']&#10;  &#10;  Right contains 2 more items, first extra item: 'Cinza Com Preto'&#10;  &#10;  Full diff:&#10;  + []&#10;  - [&#10;  -     'Cinza Com Preto',&#10;  -     'Vermelho Com Preto',&#10;  - ]">tests/test_variation_analyzer_api_review.py:60: in test_edge_api
+    assert actual == expected, a
+E   AssertionError: {'axis': 'Cor', 'block_reason': '', 'block_scope': 'none', 'blocked': False, ...}
+E   assert [] == ['Cinza Com P...ho Com Preto']
+E     
+E     Right contains 2 more items, first extra item: 'Cinza Com Preto'
+E     
+E     Full diff:
+E     + []
+E     - [
+E     -     'Cinza Com Preto',
+E     -     'Vermelho Com Preto',
+E     - ]</failure></testcase><testcase classname="tests.test_variation_analyzer_api_review" name="test_invalid_payload_validation" time="0.146" /></testsuite></testsuites>

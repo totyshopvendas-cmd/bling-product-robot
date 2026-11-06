@@ -30,6 +30,7 @@ export const endpoints = {
   blingAuditPreviewStart: (max_products = 1000) => api.post("/bling-audit/preview/start", { full_catalog: true, max_products }),
   blingAuditIssues: (kind = "all", limit = 100) => api.get("/bling-audit/issues", { params: { kind, limit } }),
   blingAuditSafeCorrectionsStart: (max_products = 50) => api.post("/bling-audit/safe-corrections/start", { max_products }),
+  variationsAnalyze: (payload) => api.post("/variations/analyze", payload),
 
   cleanTitle: (raw_title, sku, use_llm_fallback = false) =>
     api.post("/titles/clean", { raw_title, sku, use_llm_fallback }),

@@ -3,10 +3,12 @@ import { api } from "@/lib/api";
 import { logger } from "@/lib/logger";
 import { Sparkles, RefreshCw, CheckCircle2, AlertTriangle, Clock } from "lucide-react";
 import { toast } from "sonner";
+import { RobotVariationDecision } from "@/components/RobotVariationDecision";
 
 const REFRESH_INTERVAL_MS = 5000;
 
 const STATUS_META = {
+  partial: { color: "bg-amber-100 text-amber-800 border-amber-300", icon: AlertTriangle, label: "Revisão" },
   success: { color: "bg-emerald-100 text-emerald-800 border-emerald-300", icon: CheckCircle2, label: "Sucesso" },
   error: { color: "bg-rose-100 text-rose-800 border-rose-300", icon: AlertTriangle, label: "Erro" },
   not_found: { color: "bg-amber-100 text-amber-800 border-amber-300", icon: Clock, label: "Aguardando" },
@@ -18,6 +20,7 @@ export default function BlingEnrichmentPage() {
   const [expanded, setExpanded] = useState(null);
   const [manual, setManual] = useState({ sku: "", title: "", description: "" });
   const [running, setRunning] = useState(false);
+  const [variationPlan, setVariationPlan] = useState(null);
 
   const load = useCallback(async () => {
     try {
@@ -67,12 +70,14 @@ export default function BlingEnrichmentPage() {
       return;
     }
     setRunning(true);
+    setVariationPlan(null);
     try {
       const { data } = await api.post("/bling/enrich", {
         sku: manual.sku,
         raw_title: manual.title,
         raw_description: manual.description,
       });
+      setVariationPlan(data.variation_plan || null);
       if (data.ok) {
         toast.success(`Concluído: ${summarizeApply(data)}`);
         clearForm();
@@ -172,6 +177,7 @@ export default function BlingEnrichmentPage() {
             Limpar campos
           </button>
         </div>
+        <RobotVariationDecision plan={variationPlan} testId="manual-variation-decision" />
       </div>
 
       <div className="border border-border bg-white">
@@ -198,25 +204,27 @@ export default function BlingEnrichmentPage() {
               return (
                 <div key={l.id} className="px-6 py-4 text-sm">
                   <button
-                    className="w-full text-left flex items-start justify-between gap-4"
+                    data-testid={`enrichment-log-toggle-${l.id}`}
+                    className="w-full text-left flex flex-col sm:flex-row items-start justify-between gap-2 sm:gap-4"
                     onClick={() => setExpanded(isOpen ? null : l.id)}
                   >
-                    <div className="flex items-start gap-3 min-w-0 flex-1">
-                      <span className={`mt-0.5 inline-flex items-center gap-1.5 px-2 py-0.5 text-xs font-semibold border rounded-sm uppercase ${meta.color}`}>
+                    <div className="flex items-start gap-3 min-w-0 w-full sm:w-auto sm:flex-1">
+                      <span className={`mt-0.5 shrink-0 inline-flex items-center gap-1.5 px-2 py-0.5 text-xs font-semibold border rounded-sm uppercase ${meta.color}`}>
                         <Icon className="h-3 w-3" /> {meta.label}
                       </span>
                       <div className="min-w-0">
-                        <div className="font-mono text-sm font-semibold">{l.sku}</div>
+                        <div className="font-mono text-sm font-semibold break-all" data-testid={`enrichment-log-sku-${l.id}`}>{l.sku}</div>
                         <div className="text-xs text-muted-foreground truncate">{l.message}</div>
                       </div>
                     </div>
-                    <div className="font-mono text-xs text-muted-foreground flex-shrink-0">
+                    <div className="font-mono text-xs text-muted-foreground flex-shrink-0" data-testid={`enrichment-log-time-${l.id}`}>
                       {new Date(l.created_at).toLocaleString("pt-BR")}
                     </div>
                   </button>
 
-                  {isOpen && l.status === "success" && (
-                    <div className="mt-4 ml-20 space-y-4 text-xs">
+                  {isOpen && (l.status === "success" || l.variation_plan) && (
+                    <div className="mt-4 sm:ml-20 space-y-4 text-xs min-w-0 break-words">
+                      <RobotVariationDecision plan={l.variation_plan} testId={`enrichment-variation-decision-${l.id}`} />
                       <div>
                         <div className="label-overline mb-1">Descrição Curta</div>
                         <div className="bg-zinc-50 border border-border p-3 rounded-sm font-mono whitespace-pre-wrap"

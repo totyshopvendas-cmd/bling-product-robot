@@ -50,6 +50,9 @@ async def create_variations(
     total_stock: int = 0,
     parent_images: Optional[List[str]] = None,
     explicit_quantities: Optional[dict] = None,
+    axis_by_name: Optional[dict] = None,
+    preserve_existing: bool = False,
+    descriptive_codes: bool = False,
 ) -> dict:
     """Create variations on a Bling parent. Single PATCH call.
 
@@ -72,6 +75,9 @@ async def create_variations(
             await add_log("warning", f"Variações pid={parent_id}: produto não encontrado")
             return {"created": 0, "per_child_stock": 0}
         parent_current = (r.json() or {}).get("data") or {}
+
+    if preserve_existing and (parent_current.get("variacoes") or parent_current.get("formato") == "V" or parent_current.get("idProdutoPai")):
+        return {"created": 0, "per_child_stock": 0, "preserved": True}
 
     parent_name = (parent_current.get("nome") or "").strip()
     parent_sku = (parent_current.get("codigo") or "").strip()
@@ -114,12 +120,17 @@ async def create_variations(
         clean = (raw_name or "").strip()
         if not clean:
             continue
-        kind = _attribute_kind(clean)
+        kind = (axis_by_name or {}).get(clean) or _attribute_kind(clean)
         var_label = f"{kind}:{clean}"
         if var_label.lower() in existing_names:
             skipped += 1
             continue
-        sigla = _variation_sigla(clean)
+        if descriptive_codes:
+            import unicodedata
+            normalized = unicodedata.normalize("NFKD", f"{kind}-{clean}").encode("ascii", "ignore").decode()
+            sigla = re.sub(r"[^A-Za-z0-9]+", "-", normalized).strip("-").upper()
+        else:
+            sigla = _variation_sigla(clean)
         used = {v["codigo"] for v in new_vars} | {(v.get("codigo") or "") for v in (parent_current.get("variacoes") or [])}
         child_sku = f"{parent_sku}-{sigla}" if parent_sku else ""
         n = 2
@@ -196,25 +207,34 @@ async def create_variations(
     # Distribute stock — explicit quantities first (including ZEROS for out-of-stock),
     # then equal split for the remaining ones.
     per_child = 0
+    stock_errors = []
     if saved_ids:
         explicit_map = explicit_quantities or {}
         remaining_ids = list(saved_ids)
+        explicit_total = 0
         for var_name, qty in explicit_map.items():
             sid = name_to_id.get(var_name)
             if not sid:
+                stock_errors.append(f"ID não confirmado para {var_name}; estoque não aplicado.")
                 continue
             qty_int = max(0, int(qty))
+            explicit_total += qty_int
             # Apply absolute (including 0 to ensure out-of-stock variations show 0)
-            await _set_children_stock([sid], qty_int)
+            stock_result = await _set_children_stock([sid], qty_int)
+            if not isinstance(stock_result, dict) or stock_result.get("ok") is not True:
+                stock_errors.append(f"Saldo {qty_int} não confirmado para {var_name}.")
             if sid in remaining_ids:
                 remaining_ids.remove(sid)
         # Equal split between the ones NOT explicitly quantified
-        if total_stock and total_stock > 0 and remaining_ids:
-            per_child = total_stock // len(remaining_ids)
-            remainder = total_stock - per_child * len(remaining_ids)
+        available_stock = max(0, total_stock - explicit_total)
+        if remaining_ids:
+            per_child = available_stock // len(remaining_ids)
+            remainder = available_stock - per_child * len(remaining_ids)
             for i, sid in enumerate(remaining_ids):
                 qty = per_child + (1 if i < remainder else 0)
-                await _set_children_stock([sid], qty)
+                stock_result = await _set_children_stock([sid], qty)
+                if not isinstance(stock_result, dict) or stock_result.get("ok") is not True:
+                    stock_errors.append(f"Saldo {qty} não confirmado para filho {sid}.")
 
         # After distributing, ZERO the parent's stock — Bling tracks parent + children
         # as separate totals. If we don't zero the parent, the dashboard shows DOUBLE.
@@ -222,7 +242,7 @@ async def create_variations(
             dep_id = await _get_default_deposito_id()
             if dep_id:
                 try:
-                    await bling_service.bling_request(
+                    zero_result = await bling_service.bling_request(
                         "POST", "/estoques",
                         json={
                             "produto": {"id": parent_id},
@@ -232,8 +252,12 @@ async def create_variations(
                             "observacoes": "Pai zerado — estoque vive nas variações",
                         },
                     )
+                    if zero_result.status_code >= 400:
+                        stock_errors.append("Zeragem do saldo do pai não confirmada.")
                 except Exception:
-                    pass
+                    stock_errors.append("Falha ao zerar saldo do pai.")
+            else:
+                stock_errors.append("Depósito não localizado para zerar saldo do pai.")
 
     # Copy parent images onto each child variation so the Bling listing shows
     # a thumbnail for each variation. We RE-FETCH the parent here so we can pull
@@ -256,13 +280,15 @@ async def create_variations(
 
     flat = ", ".join(variations[:6]) + ("…" if len(variations) > 6 else "")
     await add_log(
-        "success",
-        f"Variações criadas pid={parent_id}: {created} ({flat}) — estoque/variação: {per_child}",
+        "warning" if stock_errors else "success",
+        f"Variações criadas pid={parent_id}: {created} ({flat}) — "
+        + ("estoque pendente de revisão" if stock_errors else f"estoque/variação: {per_child}"),
     )
     if skipped:
         # Já existiam variações: reequilibra (esgotadas → 0, saldo vai para as demais)
         await rebalance_children_stock(parent_id, explicit_quantities or {})
-    return {"created": created, "per_child_stock": per_child, "skipped": skipped}
+    return {"created": created, "per_child_stock": per_child, "skipped": skipped,
+            "stock_ok": bool(saved_ids) and not stock_errors, "stock_errors": stock_errors}
 
 
 _ESGOTADO_RE = re.compile(r"esgotad|indispon|sem\s+estoque", re.IGNORECASE)
@@ -467,7 +493,7 @@ async def _get_default_deposito_id() -> Optional[int]:
     return _DEPOSITO_CACHE["id"]
 
 
-async def _set_children_stock(child_ids: List[int], qty: int) -> None:
+async def _set_children_stock(child_ids: List[int], qty: int) -> dict:
     """Set each child variation's stock to absolute `qty` via POST /estoques.
 
     Accepts qty=0 to explicitly mark out-of-stock variations (per TotyShop manual:
@@ -478,12 +504,13 @@ async def _set_children_stock(child_ids: List[int], qty: int) -> None:
     endpoint with operacao="B" (Balanço = define saldo absoluto).
     """
     if not child_ids or qty < 0:
-        return
+        return {"ok": False, "failed_ids": child_ids}
     dep_id = await _get_default_deposito_id()
     if not dep_id:
         await add_log("warning", "Estoque não distribuído: depósito padrão não encontrado")
-        return
+        return {"ok": False, "failed_ids": child_ids}
     ok = 0
+    failed_ids = []
     for cid in child_ids:
         try:
             r = await bling_service.bling_request(
@@ -498,10 +525,13 @@ async def _set_children_stock(child_ids: List[int], qty: int) -> None:
             )
             if r.status_code < 400:
                 ok += 1
+            else:
+                failed_ids.append(cid)
         except Exception:
-            continue
+            failed_ids.append(cid)
     if ok:
         await add_log("info", f"Estoque definido: {ok}/{len(child_ids)} variações × {qty} unidades")
+    return {"ok": ok == len(child_ids), "failed_ids": failed_ids}
 
 
 async def _copy_images_to_children(child_ids: List[int], image_urls: List[str]) -> int:

@@ -120,6 +120,7 @@ async def _tick() -> None:
                 johndrop_id=item.get("johndrop_id"),
                 cost=item.get("cost"),
                 images=item.get("images"),
+                allow_variations=True,
             )
             if result.get("ok"):
                 await db.enrich_pending.update_one(
@@ -137,8 +138,9 @@ async def _tick() -> None:
                 await db.enrich_pending.update_one(
                     {"sku": sku},
                     {"$set": {
-                        "status": "pending",  # retry next tick
-                        "last_status": "enrich_failed",
+                        "status": "needs_review" if result.get("needs_review") else "pending",
+                        "last_status": "variation_review" if result.get("needs_review") else "enrich_failed",
+                        "variation_plan": result.get("variation_plan"),
                         "last_error": str(result.get("reason", "unknown")),
                         "last_check": datetime.now(timezone.utc).isoformat(),
                     }},
