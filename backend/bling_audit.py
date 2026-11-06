@@ -199,7 +199,9 @@ def _friendly_bling_error(error: Exception) -> str:
     else:
         raw = str(error)
     low = raw.lower()
-    if any(marker in low for marker in ["invalid_token", "401", "token bling", "bling 401", "reconecte"]):
+    if any(marker in low for marker in ["conexão mantida", "temporariamente indisponível", "temporária", "tente novamente", "recusou a chamada"]):
+        return raw[:260]
+    if any(marker in low for marker in ["invalid_token", "401", "bling 401", "reconecte"]):
         return "Token Bling expirou ou foi invalidado — reconecte o Bling em Configurações antes de rodar a auditoria."
     if "bling não está conectado" in low or "nao esta conectado" in low:
         return "Bling não está conectado — conecte em Configurações antes de rodar a auditoria."
@@ -211,6 +213,13 @@ def _is_bling_auth_error(error: Exception) -> bool:
         return True
     friendly = _friendly_bling_error(error).lower()
     return "reconecte" in friendly and "bling" in friendly
+
+
+def _is_bling_blocking_error(error: Exception) -> bool:
+    if isinstance(error, HTTPException) and error.status_code in {401, 502, 503}:
+        return True
+    text = str(error).lower()
+    return "bling" in text and any(marker in text for marker in ["conexão mantida", "temporariamente", "recusou"])
 
 
 async def _ensure_bling_ready_for_audit() -> None:
@@ -338,7 +347,7 @@ async def _run_apply_safe(req: ApplySafeRequest):
                     continue
                 resp = await bling_service.bling_request("PATCH", f"/produtos/{doc['product_id']}", json=patch_payload)
                 if getattr(resp, "status_code", None) == 401:
-                    raise HTTPException(status_code=401, detail="Token Bling expirou — reconecte em Configurações")
+                    raise HTTPException(status_code=502, detail="Bling recusou a chamada após renovação; conexão mantida, tente novamente")
                 ok = resp.status_code < 400
                 if ok:
                     audit_state.safe_applied += 1
@@ -349,7 +358,7 @@ async def _run_apply_safe(req: ApplySafeRequest):
                 else:
                     audit_state.failed += 1
             except Exception as item_error:
-                if _is_bling_auth_error(item_error):
+                if _is_bling_auth_error(item_error) or _is_bling_blocking_error(item_error):
                     audit_state.failed += 1
                     raise item_error
                 audit_state.failed += 1

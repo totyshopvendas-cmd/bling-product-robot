@@ -688,3 +688,28 @@ categorias da loja marcadas (confirmado pelo usuário: lista completa da loja).
   - Testes reais destrutivos não foram executados; cenários de token/transporte/DB foram MOCKADOS em testes isolados para não
     reconectar nem alterar produtos reais.
 - **Estado operacional**: para usar Auditoria Bling de verdade, reconectar Bling em Configurações e então rodar a prévia.
+
+### [2026-10-30] Conexão Bling fixa/persistente + deploy retomado (agent-tested iteration_24 + deployment_agent PASS)
+- **Problema reportado pelo usuário**: “a bling esta se desconectando toda vez”.
+- **Causa raiz funcional**: o sistema marcava `needs_reconnect` em 401 de API Bling de forma agressiva. Pela regra correta,
+  401 de API deve tentar refresh do access token; a conexão só deve cair quando o refresh token retorna `invalid_grant`.
+- **Correção aplicada em `backend/bling_service.py`**:
+  - Headers de OAuth/API incluem `enable-jwt: 1`.
+  - `save_tokens()` aceita fallback de refresh token anterior quando o Bling não devolve novo `refresh_token`.
+  - 401 de API faz refresh uma vez e persiste access/refresh token rotacionado.
+  - Se a API continuar 401 após refresh válido, retorna erro temporário “conexão mantida” e **não** marca `needs_reconnect`.
+  - Somente `invalid_grant` no refresh marca `needs_reconnect=true` e pede reconexão.
+  - `status()` ficou robusto quando `expires_at` estiver ausente.
+- **Correção aplicada em `backend/bling_audit.py`**:
+  - Mensagens temporárias com “conexão mantida” não viram pedido de reconexão.
+  - Erros temporários de Bling interrompem a fila sem falso sucesso, mas preservam a conexão.
+- **Deploy blocker também fechado**:
+  - `playwright==1.60.0` está em `backend/requirements.txt`.
+  - Não há imports top-level de Playwright em `backend/*.py`.
+  - Arquivo stray `/app/backend/=3.1.5` removido.
+- **Validação**:
+  - Testing agent iteration_24: **37/37 backend checks passaram**; confirmou conexão mantida em 401 após refresh válido,
+    `invalid_grant` exigindo reconexão, Playwright declarado/imports tardios/import server OK.
+  - `deployment_agent`: **PASS / deployment-ready**.
+  - `yarn build`: passou com warning antigo não bloqueante em `CreateAd.js`.
+- **Deploy**: após usuário recarregar créditos, deploy foi reacionado e enfileirado via deployer (`job_id b6f65791-a287-4ec0-a245-f793d1b65da1`). Aguardar notificação/painel de deploy.

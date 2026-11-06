@@ -84,12 +84,10 @@ def test_401_refresh_once_and_persist_reconnect(monkeypatch, retry_status):
         if retry_status == 401:
             with pytest.raises(HTTPException) as caught:
                 await service.bling_request('GET', '/produtos')
-            assert caught.value.status_code == 401
-            assert caught.value.detail == 'Token Bling expirou — reconecte em Configurações'
+            assert caught.value.status_code == 502
+            assert 'conexão mantida' in caught.value.detail
             state = await service.status()
-            assert state['connected'] is False and state['needs_reconnect'] is True
-            with pytest.raises(HTTPException):
-                await service.bling_request('GET', '/produtos')
+            assert state['connected'] is True and not state.get('needs_reconnect')
         else:
             response = await service.bling_request('GET', '/produtos')
             assert response.status_code == 200 and response.json() == {'data': []}
@@ -97,7 +95,7 @@ def test_401_refresh_once_and_persist_reconnect(monkeypatch, retry_status):
         assert requests_seen == [('GET', 'Bearer TEST_old'), ('GET', 'Bearer TEST_new')]
         assert refreshes == ['TEST_refresh']
         assert doc['access_token'] == 'TEST_new' and doc['refresh_token'] == 'TEST_rotated'
-        assert bool(doc.get('needs_reconnect')) == (retry_status == 401)
+        assert not bool(doc.get('needs_reconnect'))
     asyncio.run(run())
 
 

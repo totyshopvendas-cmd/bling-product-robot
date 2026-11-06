@@ -1,0 +1,48 @@
+{
+  "summary": "Backend-only persistent Bling connection review: 30/32 unique cases passed. Core OAuth persistence, invalid_grant handling, partial rotation fallback, JWT headers, missing-expiry status and server import passed. One audit messaging defect reproduced at helper and preview-flow levels. No real Bling refresh, reconnect or mutation performed.",
+  "backend_issues": {
+    "critical": [
+      {
+        "endpoint": "bling_audit._friendly_bling_error /api/bling-audit/preview/start background",
+        "issue": "After API 401 followed by refresh network failure, service preserves tokens and connected=true, but audit replaces HTTP 503 'Falha temporária ao renovar token Bling; conexão mantida' with 'Token Bling expirou ou foi invalidado — reconecte...'. Also affects safe-apply outer error formatting. This incorrectly directs users to reconnect for transient failures.",
+        "priority": "HIGH"
+      }
+    ],
+    "minor": []
+  },
+  "frontend_issues": {"ui_bugs": [], "integration_issues": [], "design_issues": []},
+  "test_report_links": [
+    "/app/backend/tests/test_bling_persistent_connection_review.py",
+    "/app/backend/tests/test_bling_fixed_connection.py",
+    "/app/backend/tests/test_bling_final_reconnect_retest.py",
+    "/app/backend/tests/test_bling_reconnect_review.py",
+    "/app/backend/tests/test_bling_audit_invalid_token.py",
+    "/app/test_reports/pytest/iteration_23_core.xml",
+    "/app/test_reports/pytest/iteration_23_extended.xml",
+    "/app/test_reports/pytest/iteration_23_reproduction.xml"
+  ],
+  "action_items": [
+    "Preserve temporary HTTP 502/503 connection-maintained messages before audit's broad token-text matching; require confirmed invalid refresh/auth state before telling users to reconnect.",
+    "Rerun the two failing regression cases after the formatting/classification fix; retain invalid_grant reconnect behavior.",
+    "Clean deployment installation was not executed; dependency pin, lazy import checks and import server passed in the existing environment."
+  ],
+  "critical_code_review_comments": [
+    "bling_audit.py:202 matches the generic substring 'token bling', including the service's explicit connection-maintained HTTP 503 text from bling_service.py:224. _is_bling_auth_error then also treats this temporary error as authentication failure.",
+    "bling_service.save_tokens fallback is verified for omitted, null and empty refresh_token during actual mocked refresh/persist/read flow. Rotated access/refresh tokens and connected status remain valid after persistent API 401.",
+    "status handles absent expires_at; get_valid_access_token still directly indexes doc['expires_at'] at lines 162/170. Request-path handling of legacy incomplete token documents remains a code-review risk, not an executed failure in this run.",
+    "429-to-401 retry normalizes to temporary 502 without disconnect, but does not enter the initial-401 refresh path. Existing tests verify normalization only; uniform refresh-once handling across retries remains a follow-up review item.",
+    "AST review of backend/*.py found no module-scope Playwright imports; requirements contains playwright==1.60.0, stray '=3.1.5' file is absent, import server succeeds. Latest backend logs show successful startup and Chromium ready, with no new traceback."
+  ],
+  "updated_files": [
+    "/app/backend/tests/test_bling_persistent_connection_review.py",
+    "/app/test_reports/iteration_23.json"
+  ],
+  "success_rate": {"backend": "93.75% (30/32 unique cases; helper failure reproduced once additionally)", "frontend": "Not tested: backend-only request"},
+  "test_credentials": "Credential guidance read; no credentials used and no real authentication/reconnection attempted.",
+  "seed_data_creation": "None. Bling OAuth/API transport, token DB, audit fetch and logs MOCKED in isolated tests; only three public read-only GET schema cases used live application APIs. No user records changed by tests.",
+  "retest_needed": true,
+  "should_main_agent_self_test": true,
+  "flaky_tests": [],
+  "context_for_next_testing_agent": "Core run: 17 passed, 1 legacy mutable-state case deselected. Extended run: 13 passed, 1 failed. Focused reproduction: 2 failed, including repeated helper failure and new full service-to-preview chain. Stop further concentrated failure testing; production code unchanged. Run core suites excluding public_disconnected_status_and_readable_audit, then persistent_connection_review and audit_invalid_token suites. Test-file hot reload occurred normally; startup hooks were not manually invoked. Real OAuth and clean deploy remain intentionally unverified.",
+  "rca of the issue": "Mock initial API GET 401 with a future-dated token, make refresh_tokens raise httpx.ConnectError, and execute audit preview. bling_request raises temporary 503 without altering tokens or needs_reconnect. _friendly_bling_error scans detail for 'token bling' before honoring temporary/connection-maintained semantics and replaces it with reconnection instructions. Prioritize structured temporary status/context over generic token-text matching."
+}

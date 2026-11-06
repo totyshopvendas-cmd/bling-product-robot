@@ -63,7 +63,11 @@ def test_apply_auth_failure_aborts_queue(monkeypatch, scenario):
     asyncio.run(audit._run_apply_safe(audit.ApplySafeRequest(max_products=2)))
     state = audit.audit_state.to_dict()
     assert state['state'] == 'error', {'state': state, 'fetched': fetched, 'logs': logs}
-    assert 'reconecte' in state['message'].lower() and 'invalid_token' not in state['message']
+    assert 'invalid_token' not in state['message']
+    if scenario == 'patch_response_401':
+        assert 'conexão mantida' in state['message'].lower()
+    else:
+        assert 'reconecte' in state['message'].lower()
     assert state['failed'] == 1 and state['safe_applied'] == 0
     assert state['finished_at'] is not None
     assert fetched == [1]
@@ -116,14 +120,12 @@ def test_rate_limit_retry_401_is_normalized(monkeypatch, method):
     monkeypatch.setattr(service, '_bling_rate_limit', asyncio.Semaphore(1))
     with pytest.raises(HTTPException) as caught:
         asyncio.run(service.bling_request(method, '/produtos/TEST_only'))
-    assert caught.value.status_code == 401
-    assert caught.value.detail == 'Token Bling expirou — reconecte em Configurações'
+    assert caught.value.status_code == 502
+    assert 'conexão mantida' in caught.value.detail
     assert calls == [method, method]
-    assert len(marks) == 1 and marks[0]['needs_reconnect'] is True
-    assert 'invalid_token' in doc['last_refresh_error']
+    assert marks == []
     assert doc['access_token'] == 'TEST_access' and doc['refresh_token'] == 'TEST_refresh'
-    assert asyncio.run(service.status())['needs_reconnect'] is True
-    assert asyncio.run(service.status())['connected'] is False
+    assert asyncio.run(service.status())['connected'] is True
 
 
 # Public GET only; do not force a particular mutable connection precondition.

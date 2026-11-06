@@ -21,6 +21,13 @@ def test_friendly_unauthorized_401_message():
     assert "Unauthorized" not in audit._friendly_bling_error(err)
 
 
+def test_friendly_temporary_bling_error_keeps_connection_message():
+    err = HTTPException(status_code=503, detail="Bling temporariamente indisponível ao renovar token; conexão mantida")
+    msg = audit._friendly_bling_error(err)
+    assert "conexão mantida" in msg.lower()
+    assert "reconecte" not in msg.lower()
+
+
 def test_preview_background_converts_401_to_reconnect_message(monkeypatch):
     async def fetch(_max_products):
         raise HTTPException(status_code=401, detail='{"error":{"type":"invalid_token","message":"invalid_token"}}')

@@ -1,0 +1,37 @@
+{
+  "summary": "Backend-only correction retest: 37/37 cases passed across two pytest runs. Both iteration_23 failures now pass, including the service-to-preview network-failure chain. Temporary errors preserve connection messaging, are not auth errors, and stop safe-apply queues. No real Bling transport, OAuth reconnection, deployment or product mutation executed.",
+  "backend_issues": {"critical": [], "minor": []},
+  "frontend_issues": {"ui_bugs": [], "integration_issues": [], "design_issues": []},
+  "test_report_links": [
+    "/app/backend/tests/test_bling_temporary_audit_retest.py",
+    "/app/backend/tests/test_bling_persistent_connection_review.py",
+    "/app/backend/tests/test_bling_fixed_connection.py",
+    "/app/backend/tests/test_bling_audit_invalid_token.py",
+    "/app/backend/tests/test_bling_final_reconnect_retest.py",
+    "/app/test_reports/pytest/iteration_24_core.xml",
+    "/app/test_reports/pytest/iteration_24_extended.xml"
+  ],
+  "action_items": [
+    "No further correction required for the tested iteration_23 defect.",
+    "Clean deployment and real OAuth/Bling execution remain intentionally unverified; validate separately only with explicit authorization."
+  ],
+  "critical_code_review_comments": [
+    "bling_audit._friendly_bling_error now preserves both temporary refresh messages before invalid_token/401 text matching; generic 'token bling' matching was removed. Direct HTTP 401 still produces reconnection guidance.",
+    "Five direct classification cases verify 502/503 and plain temporary exceptions are blocking but not auth errors. Four two-item queue cases verify temporary fetch/PATCH errors stop after the first item, failed=1, safe_applied=0, no issue writes and no success logs.",
+    "Persistent API 401 after valid refresh retains rotated tokens and connected=true; invalid_grant still sets needs_reconnect. Expired-token transient refresh, partial refresh rotation and JWT headers remain green.",
+    "AST checks confirm no module-scope Playwright imports in backend modules; requirements contains playwright==1.60.0; import server succeeds without invoking startup hooks. Affected module syntax checks pass. Existing dependency/lifecycle deprecation warnings are non-blocking.",
+    "Previous iteration_23 follow-up risks concerning legacy missing-expiry request handling and refresh semantics after a 429 retry were outside this correction's scope and remain unchanged."
+  ],
+  "updated_files": [
+    "/app/backend/tests/test_bling_temporary_audit_retest.py",
+    "/app/test_reports/iteration_24.json"
+  ],
+  "success_rate": {"backend": "100% (37/37 executed)", "frontend": "Not tested: backend-only request"},
+  "test_credentials": "Credential guidance read; credentials not used or copied. No live authentication attempted.",
+  "seed_data_creation": "None. Bling OAuth/API transport, token storage, audit queues/fetch and logs MOCKED in isolated tests. Three live public read-only GET schema checks passed: /api/bling/status, /api/bling-audit/status, /api/bling-audit/issues. No user records changed by tests.",
+  "retest_needed": false,
+  "should_main_agent_self_test": false,
+  "flaky_tests": [],
+  "context_for_next_testing_agent": "Core run: fixed_connection + audit_invalid_token + final_reconnect_retest = 17 passed. Extended run: persistent_connection_review + temporary_audit_retest = 20 passed. No production code modified. No UI testing requested. Preserve live connection state; never call disconnect, authorize/callback, real preview/apply or deploy during this regression.",
+  "rca of the issue": "Resolved iteration_23 defect: the generic substring 'token bling' previously matched 'Falha temporária ao renovar token Bling; conexão mantida', converting a preserved connection into reconnection instructions. Temporary-message precedence and removal of that generic marker now retain original detail; classification stays non-auth while status 502/503 still aborts processing. Verified at helper, queue and full mocked service-to-preview levels."
+}
