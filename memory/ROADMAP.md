@@ -1,6 +1,12 @@
 # TotyShop — próximos passos
 
-Atualizado: 2026-11-06. Contexto e estado em `PRD.md`; histórico integral em `CHANGELOG.md`.
+Atualizado: 2026-11-07. Contexto e estado em `PRD.md`; histórico integral em `CHANGELOG.md`.
+
+## Prioridade mais recente — escopo restrito
+- Estoque Dropper corrigido isoladamente;1teste real autorizado em PRODDP2416 passou (9filhos0→82unidades no total, pai0). NÃO repetir teste nem executar outroSKU; relatório `test_reports/dropper_stock_single_sku.json`.
+- Código de estoque novo no preview; publicação anterior do usuário era do ajuste Chromium. Nenhuma publicação nova solicitada/executada neste ciclo.
+- Variações JohnDrop CELL-11068LR44/B125A-P18Sortido continuam pendentes, fora do escopo atual. Não alterar/retomar robôs para testar sem autorização.
+- Não executar lote ou importação completa para conferir estoque: isso grava fotos/campos fora do pedido atual. Futuro: histórico compacto antes/depois dos saldos e origem da quantidade.
 
 ## P0 — revisão/validação, sem execução automática
 - Usuário revisar auditoria real dos SKUs KA-329-5G, ZSS-011, CON-7434 em `/auditoria-exportacao`.

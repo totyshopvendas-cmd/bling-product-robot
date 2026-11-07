@@ -8,7 +8,8 @@ import bling_service
 from dropper_facts import extract_facts, detector_text, valid_gtin
 from dropper_capture import refresh_products, verify_image
 from dropper_content import content_for
-from dropper_stock import resolve_deposit, set_balance
+from dropper_stock import resolve_deposit, set_balance, sync_product_stock
+from dropper_stock_plan import allocate_entries, source_total
 from dropper_images import missing_images
 from robot_variations import build_variation_plan, apply_variation_plan
 from title_cleaner import clean_title
@@ -79,16 +80,20 @@ async def prepare(product, current, dry_run):
         elif not current.get("preco"):
             issues.append("Preço de venda não encontrado na tabela; custo não usado como preço.")
     plan = build_variation_plan(detector_text(product), product["raw_title"])
-    if plan["status"] == "ready" and facts["stock"] is not None and facts["children"]:
-        quantities = [entry["stock"] for entry in plan["entries"]]
-        if any(q is None for q in quantities) or sum(q for q in quantities if q is not None) != facts["stock"]:
-            plan.update(status="review", reason="Soma dos filhos diverge do estoque total da fonte; saldos requerem revisão.")
+    stock_entries = plan.get("entries") or []
+    facts["stock"] = source_total(product)
+    if plan["status"] == "ready":
+        try:
+            stock_entries = allocate_entries(facts["stock"], stock_entries)
+        except RuntimeError as exc:
+            plan.update(status="review", reason=str(exc))
     if plan["status"] == "review":
         issues.append(plan["reason"])
     if facts["stock"] is None and not facts["children"]:
         issues.append("Estoque do fornecedor desconhecido; não será convertido em zero.")
     return {"payload": payload, "issues": issues, "variation_plan": plan,
-            "content_mode": content["mode"], "stock": facts["stock"], "photos": len(urls), "facts": facts, "image_urls": urls}
+            "content_mode": content["mode"], "stock": facts["stock"], "stock_entries": stock_entries,
+            "photos": len(urls), "facts": facts, "image_urls": urls}
 
 
 def verify_payload(actual, payload):
@@ -176,7 +181,7 @@ async def apply_product(product, current, prepared):
             raise RuntimeError("Novo cadastro bloqueado: faltam foto, preço ou estoque confirmado.")
         if prepared["variation_plan"]["status"] == "review":
             raise RuntimeError("Novo cadastro bloqueado: opções/estoques de variação precisam de revisão.")
-        if any(entry.get("stock") is None for entry in prepared["variation_plan"].get("entries", [])):
+        if any(entry.get("stock") is None for entry in prepared.get("stock_entries", prepared["variation_plan"].get("entries", []))):
             raise RuntimeError("Novo cadastro bloqueado: quantidades por variação não confirmadas.")
         body = {**payload, "codigo": sku, "tipo": "P", "situacao": "A", "formato": "S", "unidade": "UN"}
         await checkpoint(product, stage="create_requested", write_attempted=True)
@@ -203,7 +208,7 @@ async def apply_product(product, current, prepared):
         issues.append("Vínculo do fornecedor não confirmado.")
     actual = await full_product(product_id)
     plan = prepared["variation_plan"]
-    entries = plan.get("entries") or []
+    entries = prepared.get("stock_entries", plan.get("entries")) or []
     stock_results = []
     quantities_known = bool(entries) and all(isinstance(entry.get("stock"), int) and entry["stock"] >= 0 for entry in entries)
     if entries and plan["status"] == "ready" and not quantities_known:
@@ -211,7 +216,7 @@ async def apply_product(product, current, prepared):
         plan.update(status="review", applied=False, stock_confirmed=False, reason=issues[-1])
     if entries and plan["status"] == "ready" and quantities_known:
         child_issue_start = len(issues)
-        deposit = await resolve_deposit()
+        await resolve_deposit()
         new_children = not actual.get("variacoes") and actual.get("formato") != "V"
         if new_children:
             await checkpoint(product, stage="variation_creation_requested")
@@ -274,10 +279,7 @@ async def apply_product(product, current, prepared):
                 issues.append(f"Fornecedor do filho {entry['value']} não confirmado.")
             targets.append((child["id"], entry["stock"], child.get("codigo") or sku))
         if len(targets) == len(entries) == len(children):
-            for child_id, qty, child_sku in targets:
-                await checkpoint(product, stage="stock_requested", stock_target={"product_id": child_id, "quantity": qty, "deposit_id": deposit}, stocks=list(stock_results))
-                stock_results.append(await set_balance(child_id, qty, child_sku, deposit))
-                await checkpoint(product, stage="stock_verified", stocks=list(stock_results))
+            stock_results = await sync_product_stock(product, actual, plan.get("entries"), checkpoint=checkpoint)
             child_complete = len(issues) == child_issue_start
             plan.update(status="applied" if child_complete else "review", applied=True, stock_confirmed=True,
                         reason=f"{len(targets)} saldos conferidos; " + ("dados dos filhos confirmados." if child_complete else "fotos/campos dos filhos requerem revisão."))
@@ -290,6 +292,11 @@ async def apply_product(product, current, prepared):
             await checkpoint(product, stage="stock_requested", stock_target={"product_id": product_id, "quantity": prepared["stock"], "deposit_id": deposit})
             stock_results.append(await set_balance(product_id, prepared["stock"], sku, deposit))
             await checkpoint(product, stage="stock_verified", stocks=list(stock_results))
+    elif actual.get("variacoes"):
+        # Existing children can have their balances corrected independently of
+        # variation creation/detection; no PATCH is performed by this helper.
+        stock_results = await sync_product_stock(product, actual, plan.get("entries"), checkpoint=checkpoint)
+        plan["stock_confirmed"] = True
     else:
         issues.append("Variações existentes/combinações sem correspondência segura: estoques preservados.")
     await checkpoint(product, stage="finished", stocks=list(stock_results), issues=issues, variation_plan=plan)

@@ -1,5 +1,6 @@
 """Absolute balances in one confirmed deposit, verified by read-back (never blind retry)."""
 import bling_service
+import httpx
 
 
 async def _data(path, params=None):
@@ -34,12 +35,41 @@ async def set_balance(product_id: int, qty: int, sku: str, deposit_id: int) -> d
         raise RuntimeError("Quantidade do fornecedor não confirmada.")
     before = await read_balance(product_id, deposit_id)
     if before != qty:
-        response = await bling_service.bling_request("POST", "/estoques", json={
-            "produto": {"id": product_id}, "deposito": {"id": deposit_id}, "operacao": "B",
-            "quantidade": qty, "observacoes": f"Correção Dropper autorizada; fonte relida; SKU {sku}"}, retry_mutations=False)
-        if 400 <= response.status_code < 500:
+        try:
+            response = await bling_service.bling_request("POST", "/estoques", json={
+                "produto": {"id": product_id}, "deposito": {"id": deposit_id}, "operacao": "B",
+                "quantidade": qty, "observacoes": f"Correção Dropper autorizada; fonte relida; SKU {sku}"}, retry_mutations=False)
+        except httpx.TransportError:
+            response = None  # The write may have succeeded: verify, never replay.
+        if response is not None and 400 <= response.status_code < 500:
             raise RuntimeError(f"Saldo não gravado (HTTP {response.status_code}); não repetido automaticamente.")
     after = await read_balance(product_id, deposit_id)
     if after != qty:
         raise RuntimeError("Saldo após gravação diverge do fornecedor; revisão necessária.")
     return {"before": before, "after": after, "deposit_id": deposit_id, "verified": True}
+
+
+async def sync_product_stock(product, current, entries=None, checkpoint=None):
+    """Only stock POSTs, all targets validated before the first write."""
+    from dropper_stock_plan import build_stock_plan
+    targets = build_stock_plan(product, current, entries)
+    if any(t["stock"] is None for t in targets):
+        raise RuntimeError("Faltam quantidades e total Dropper para dividir o estoque; saldos preservados.")
+    deposit = await resolve_deposit()
+    # Preflight every balance: a missing child must not cause a partial update.
+    before = {str(t["product_id"]): await read_balance(t["product_id"], deposit) for t in targets}
+    if checkpoint:
+        await checkpoint(product, stage="stock_planned", stock_plan=targets, stock_before=before)
+    results = []
+    for target in targets:
+        if checkpoint:
+            await checkpoint(product, stage="stock_requested", write_attempted=True,
+                             stock_target={"product_id": target["product_id"], "quantity": target["stock"], "deposit_id": deposit}, stocks=list(results))
+        result = await set_balance(target["product_id"], target["stock"], target["sku"], deposit)
+        results.append({**result, "product_id": target["product_id"], "sku": target["sku"],
+                        "value": target["value"], "stock_source": target["stock_source"]})
+        if checkpoint:
+            await checkpoint(product, stage="stock_verified", stocks=list(results))
+    # For a V product, stock lives on children only. Do not write the source
+    # total onto the parent or zero an ambiguous aggregate returned by Bling.
+    return results

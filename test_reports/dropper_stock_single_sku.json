@@ -1,0 +1,353 @@
+{
+  "sku": "PRODDP2416",
+  "started_at": "2026-11-07T23:08:42.677492+00:00",
+  "writes": [
+    {
+      "product_id": 16731190967,
+      "quantity": 10,
+      "deposit_id": 14888016108
+    },
+    {
+      "product_id": 16731190969,
+      "quantity": 9,
+      "deposit_id": 14888016108
+    },
+    {
+      "product_id": 16731190971,
+      "quantity": 10,
+      "deposit_id": 14888016108
+    },
+    {
+      "product_id": 16731190975,
+      "quantity": 6,
+      "deposit_id": 14888016108
+    },
+    {
+      "product_id": 16731190978,
+      "quantity": 9,
+      "deposit_id": 14888016108
+    },
+    {
+      "product_id": 16731190983,
+      "quantity": 8,
+      "deposit_id": 14888016108
+    },
+    {
+      "product_id": 16731190986,
+      "quantity": 10,
+      "deposit_id": 14888016108
+    },
+    {
+      "product_id": 16731190990,
+      "quantity": 10,
+      "deposit_id": 14888016108
+    },
+    {
+      "product_id": 16731190994,
+      "quantity": 10,
+      "deposit_id": 14888016108
+    }
+  ],
+  "status": "passed",
+  "parent_id": 16731190880,
+  "children_count": 9,
+  "deposit_id": 14888016108,
+  "plan": [
+    {
+      "value": "34",
+      "axis": "Tamanho",
+      "supplier_sku": "PRODDP2417",
+      "stock": 10,
+      "product_id": 16731190967,
+      "sku": "PRODDP2416-TAMANHO-34",
+      "stock_source": "explicit"
+    },
+    {
+      "value": "35",
+      "axis": "Tamanho",
+      "supplier_sku": "PRODDP2418",
+      "stock": 9,
+      "product_id": 16731190969,
+      "sku": "PRODDP2416-TAMANHO-35",
+      "stock_source": "explicit"
+    },
+    {
+      "value": "36",
+      "axis": "Tamanho",
+      "supplier_sku": "PRODDP2419",
+      "stock": 10,
+      "product_id": 16731190971,
+      "sku": "PRODDP2416-TAMANHO-36",
+      "stock_source": "explicit"
+    },
+    {
+      "value": "37",
+      "axis": "Tamanho",
+      "supplier_sku": "PRODDP2420",
+      "stock": 6,
+      "product_id": 16731190975,
+      "sku": "PRODDP2416-TAMANHO-37",
+      "stock_source": "explicit"
+    },
+    {
+      "value": "38",
+      "axis": "Tamanho",
+      "supplier_sku": "PRODDP2421",
+      "stock": 9,
+      "product_id": 16731190978,
+      "sku": "PRODDP2416-TAMANHO-38",
+      "stock_source": "explicit"
+    },
+    {
+      "value": "39",
+      "axis": "Tamanho",
+      "supplier_sku": "PRODDP2422",
+      "stock": 8,
+      "product_id": 16731190983,
+      "sku": "PRODDP2416-TAMANHO-39",
+      "stock_source": "explicit"
+    },
+    {
+      "value": "40",
+      "axis": "Tamanho",
+      "supplier_sku": "PRODDP2423",
+      "stock": 10,
+      "product_id": 16731190986,
+      "sku": "PRODDP2416-TAMANHO-40",
+      "stock_source": "explicit"
+    },
+    {
+      "value": "41",
+      "axis": "Tamanho",
+      "supplier_sku": "PRODDP2424",
+      "stock": 10,
+      "product_id": 16731190990,
+      "sku": "PRODDP2416-TAMANHO-41",
+      "stock_source": "explicit"
+    },
+    {
+      "value": "42",
+      "axis": "Tamanho",
+      "supplier_sku": "PRODDP2425",
+      "stock": 10,
+      "product_id": 16731190994,
+      "sku": "PRODDP2416-TAMANHO-42",
+      "stock_source": "explicit"
+    }
+  ],
+  "source_read_at": "2026-11-07T23:09:05.091042+00:00",
+  "before": {
+    "16731190880": 0.0,
+    "16731190967": 0.0,
+    "16731190969": 0.0,
+    "16731190971": 0.0,
+    "16731190975": 0.0,
+    "16731190978": 0.0,
+    "16731190983": 0.0,
+    "16731190986": 0.0,
+    "16731190990": 0.0,
+    "16731190994": 0.0
+  },
+  "progress": {
+    "stage": "stock_verified",
+    "stocks": [
+      {
+        "before": 0.0,
+        "after": 10.0,
+        "deposit_id": 14888016108,
+        "verified": true,
+        "product_id": 16731190967,
+        "sku": "PRODDP2416-TAMANHO-34",
+        "value": "34",
+        "stock_source": "explicit"
+      },
+      {
+        "before": 0.0,
+        "after": 9.0,
+        "deposit_id": 14888016108,
+        "verified": true,
+        "product_id": 16731190969,
+        "sku": "PRODDP2416-TAMANHO-35",
+        "value": "35",
+        "stock_source": "explicit"
+      },
+      {
+        "before": 0.0,
+        "after": 10.0,
+        "deposit_id": 14888016108,
+        "verified": true,
+        "product_id": 16731190971,
+        "sku": "PRODDP2416-TAMANHO-36",
+        "value": "36",
+        "stock_source": "explicit"
+      },
+      {
+        "before": 0.0,
+        "after": 6.0,
+        "deposit_id": 14888016108,
+        "verified": true,
+        "product_id": 16731190975,
+        "sku": "PRODDP2416-TAMANHO-37",
+        "value": "37",
+        "stock_source": "explicit"
+      },
+      {
+        "before": 0.0,
+        "after": 9.0,
+        "deposit_id": 14888016108,
+        "verified": true,
+        "product_id": 16731190978,
+        "sku": "PRODDP2416-TAMANHO-38",
+        "value": "38",
+        "stock_source": "explicit"
+      },
+      {
+        "before": 0.0,
+        "after": 8.0,
+        "deposit_id": 14888016108,
+        "verified": true,
+        "product_id": 16731190983,
+        "sku": "PRODDP2416-TAMANHO-39",
+        "value": "39",
+        "stock_source": "explicit"
+      },
+      {
+        "before": 0.0,
+        "after": 10.0,
+        "deposit_id": 14888016108,
+        "verified": true,
+        "product_id": 16731190986,
+        "sku": "PRODDP2416-TAMANHO-40",
+        "value": "40",
+        "stock_source": "explicit"
+      },
+      {
+        "before": 0.0,
+        "after": 10.0,
+        "deposit_id": 14888016108,
+        "verified": true,
+        "product_id": 16731190990,
+        "sku": "PRODDP2416-TAMANHO-41",
+        "value": "41",
+        "stock_source": "explicit"
+      },
+      {
+        "before": 0.0,
+        "after": 10.0,
+        "deposit_id": 14888016108,
+        "verified": true,
+        "product_id": 16731190994,
+        "sku": "PRODDP2416-TAMANHO-42",
+        "value": "42",
+        "stock_source": "explicit"
+      }
+    ]
+  },
+  "results": [
+    {
+      "before": 0.0,
+      "after": 10.0,
+      "deposit_id": 14888016108,
+      "verified": true,
+      "product_id": 16731190967,
+      "sku": "PRODDP2416-TAMANHO-34",
+      "value": "34",
+      "stock_source": "explicit"
+    },
+    {
+      "before": 0.0,
+      "after": 9.0,
+      "deposit_id": 14888016108,
+      "verified": true,
+      "product_id": 16731190969,
+      "sku": "PRODDP2416-TAMANHO-35",
+      "value": "35",
+      "stock_source": "explicit"
+    },
+    {
+      "before": 0.0,
+      "after": 10.0,
+      "deposit_id": 14888016108,
+      "verified": true,
+      "product_id": 16731190971,
+      "sku": "PRODDP2416-TAMANHO-36",
+      "value": "36",
+      "stock_source": "explicit"
+    },
+    {
+      "before": 0.0,
+      "after": 6.0,
+      "deposit_id": 14888016108,
+      "verified": true,
+      "product_id": 16731190975,
+      "sku": "PRODDP2416-TAMANHO-37",
+      "value": "37",
+      "stock_source": "explicit"
+    },
+    {
+      "before": 0.0,
+      "after": 9.0,
+      "deposit_id": 14888016108,
+      "verified": true,
+      "product_id": 16731190978,
+      "sku": "PRODDP2416-TAMANHO-38",
+      "value": "38",
+      "stock_source": "explicit"
+    },
+    {
+      "before": 0.0,
+      "after": 8.0,
+      "deposit_id": 14888016108,
+      "verified": true,
+      "product_id": 16731190983,
+      "sku": "PRODDP2416-TAMANHO-39",
+      "value": "39",
+      "stock_source": "explicit"
+    },
+    {
+      "before": 0.0,
+      "after": 10.0,
+      "deposit_id": 14888016108,
+      "verified": true,
+      "product_id": 16731190986,
+      "sku": "PRODDP2416-TAMANHO-40",
+      "value": "40",
+      "stock_source": "explicit"
+    },
+    {
+      "before": 0.0,
+      "after": 10.0,
+      "deposit_id": 14888016108,
+      "verified": true,
+      "product_id": 16731190990,
+      "sku": "PRODDP2416-TAMANHO-41",
+      "value": "41",
+      "stock_source": "explicit"
+    },
+    {
+      "before": 0.0,
+      "after": 10.0,
+      "deposit_id": 14888016108,
+      "verified": true,
+      "product_id": 16731190994,
+      "sku": "PRODDP2416-TAMANHO-42",
+      "value": "42",
+      "stock_source": "explicit"
+    }
+  ],
+  "after": {
+    "16731190880": 0.0,
+    "16731190967": 10.0,
+    "16731190969": 9.0,
+    "16731190971": 10.0,
+    "16731190975": 6.0,
+    "16731190978": 9.0,
+    "16731190983": 8.0,
+    "16731190986": 10.0,
+    "16731190990": 10.0,
+    "16731190994": 10.0
+  },
+  "non_stock_changes": [],
+  "verified_total": 82.0,
+  "finished_at": "2026-11-07T23:10:18.135874+00:00"
+}
