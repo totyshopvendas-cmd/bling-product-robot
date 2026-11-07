@@ -1,0 +1,58 @@
+{
+  "summary": "Final focused retest: original review30 suite22/22 and JohnDrop subset12/12 pass. Added safety suite22/27 passes; one bounded REAL Claude call fails application JSON parsing. Total backend56/62; isolated UI6/6 passes. All Bling/product/stock/contact/publishing writes MOCKED or forbidden. One public source-cache GET and one source-image GET confirm155 units,6 source photos and successful matching of a real photo resized/reencoded locally. No fresh supplier login, source-refresh job or production repair executed. No application code changed.",
+  "backend_issues": {
+    "critical": [
+      {"endpoint": "dropper_pipeline.apply_product / child snapshots", "issue": "Child snapshots and cloneInfo-detach preservation reads occur AFTER parent PATCH. Simulated inherited parent GTIN propagation changes child12345670 to2005400969580 before snapshot, so snapshot and detach payload preserve the changed barcode, not the original. Snapshot count3 test passes but ordering contract is still broken. Same ordering exposes inherited dimensions/category/photos. Reproduced test_child_snapshot_precedes_parent_inherited_field_change; propagation MOCKED, no real Bling mutation.", "priority": "CRITICAL"},
+      {"endpoint": "bling_variations.create_variations -> _copy_images_to_children", "issue": "Dropper new-child path clone_info=False/apply_stock=False still invokes legacy image helper, which explicitly PATCHes imagensURL=[],internas=[],externas=[] before adding images. Violates NEVER-clear-photo-arrays contract. Reproduced test_new_children_never_clear_image_arrays with mocked write capture; actual data loss not exercised.", "priority": "HIGH"},
+      {"endpoint": "dropper_content.content_for", "issue": "One genuine configured Claude send_message completed, but json.loads raised JSONDecodeError Extra data line10 column1 char204 at dropper_content.py49. Therefore genuine AI enrichment/cache reuse proof FAILED; second call intentionally not attempted. Exact raw response was not captured, so suffix contents cannot be asserted. Own random TEST_ cache absence verified after cleanup. Rich supplier source path still passes and avoids AI.", "priority": "HIGH"},
+      {"endpoint": "dropper_images.missing_images", "issue": "Original800x600 synthetic photo versus its400x300 JPEG92 copy falsely reported missing: pHash2,dHash5,colorhash2,aspect0; thresholds require<=4,<=4,<=1. Can add duplicate photos or report false partials for legitimate transcoding. Unrelated mirrored composition with same colors was rejected correctly. One actual supplier photo resized/JPEG85 matched successfully (0,1,0,aspect0.001765); failure is content-dependent, not universal.", "priority": "HIGH"}
+    ],
+    "minor": [
+      {"endpoint": "dropper_images.fingerprint", "issue": "Cache lookup precedes trusted_image_url validation and cache key excludes scheme: cached https://orgbling.s3.amazonaws.com/a.png makes http://same-path return a fingerprint. No insecure network fetch occurs, but HTTPS-only validation can be bypassed during correspondence checks. Reproduced test_trust_guard_applies_even_with_cached_path."},
+      {"endpoint": "dropper_images.fingerprint cache", "issue": "Insertion checks len(_cache)>512 before adding;512 existing entries become513. Reproduced test_cache_at_most_512. Use bounded eviction before insertion; current clear-all strategy also loses valid fingerprints."}
+    ]
+  },
+  "frontend_issues": {"ui_bugs": [], "integration_issues": [], "design_issues": []},
+  "test_report_links": [
+    "/app/backend/tests/test_dropper_pipeline_review30.py",
+    "/app/backend/tests/test_dropper_final_review31.py",
+    "/app/backend/tests/test_dropper_real_ai_review31.py",
+    "/app/tests/ui_dropper_review30.py",
+    "/app/test_reports/pytest/iteration_31_isolated.xml",
+    "/app/test_reports/pytest/iteration_31_safety.xml",
+    "/app/test_reports/pytest/iteration_31_real_ai.xml",
+    "/app/test_reports/pytest/iteration_31_johndrop.xml"
+  ],
+  "action_items": [
+    "HOLD live repair until existing children are read/snapshotted BEFORE parent changes, and preserved originals are used when detaching cloneInfo. Inherited GTIN uncertainty remains review, never auto-delete.",
+    "Keep JohnDrop legacy behavior unchanged but bypass destructive _copy_images_to_children in the Dropper create path; let Dropper read-back/add-only-missing logic own child photos.",
+    "Capture sanitized TEST_ AI response before parsing; enforce or robustly validate a single JSON object without interpreting instructions/inventing fields. Retest genuine generation/cache once only after fixing, with explicit bounded budget; current proof failed.",
+    "Improve image matching against resized/reencoded originals without accepting unrelated same-color/count images. Preserve conservative review for ambiguous matches rather than blindly adding duplicates.",
+    "Validate trusted HTTPS URL BEFORE cache lookup and enforce maximum512 entries.",
+    "Rerun focused new failures after corrections. Do not use test_dropper_real_ai_review31 in unattended broad suites: it is one paid call per execution. Do not perform real Bling writes in testing agent."
+  ],
+  "critical_code_review_comments": [
+    "dropper_pipeline.py166-169 writes parent before child_full read207/snapshot229; snapshots exist but are not all-before-parent snapshots.",
+    "bling_variations.py269-281 calls legacy child-image helper regardless apply_stock or clone_info; helper575-583 clears all photo arrays. Dropper needs its own additive path.",
+    "dropper_content.py49 only strips opening/terminal code fences and directly json.loads; genuine response with extra data fails safely but leaves authorized AI enrichment unusable for that input.",
+    "dropper_images.py27 cache validation ordering;53 boundary check;77 multi-hash thresholds reproduce false negatives on legitimate transforms."
+  ],
+  "updated_files": [
+    "/app/backend/tests/test_dropper_final_review31.py",
+    "/app/backend/tests/test_dropper_real_ai_review31.py",
+    "/app/tests/ui_dropper_review30.py",
+    "/app/test_reports/iteration_31.json",
+    "/app/test_reports/pytest/iteration_31_isolated.xml",
+    "/app/test_reports/pytest/iteration_31_safety.xml",
+    "/app/test_reports/pytest/iteration_31_real_ai.xml",
+    "/app/test_reports/pytest/iteration_31_johndrop.xml"
+  ],
+  "success_rate": {"backend": "90.3% (56/62): baseline22/22,safety22/27,JohnDrop12/12,realAI0/1", "frontend": "100% (6/6 browser-only MOCKED state/interaction checks)"},
+  "test_credentials": "No real auth flow executed and no credentials disclosed. Configured provider/key used once without printing. No fake AI credentials.",
+  "seed_data_creation": "None. One UUID TEST_AI_REVIEW31_ cache key used, exact-key deletion/absence verified in finally; generation failed before successful cache persistence. Other TEST_ data entirely in-memory or browser-only MOCKED. No real products/accounts/stocks/contacts changed; no seed/reset/migration/publishing.",
+  "flaky_tests": [],
+  "retest_needed": true,
+  "should_main_agent_self_test": false,
+  "context_for_next_testing_agent": "All7 original failures now pass; snapshot assertion3(parent+2children) and missing_images IO mocks are legitimate fixture updates. Stock saldoFisicoTotal0 is valid, missing is UNKNOWN; GET/POST only if changed/GET verified pass. Purchase cost only supplier link and exact product/contact/code/default/cost read-back pass. Detaching existing child preserves supplied pre-detach fields and repairs missing own photos; inherited new GTIN stays review without deletion. First-stock checkpoint survives second-stock failure. Cache signed-query reuse600s and size12MB/pixels25MP/untrusted-host guards pass. UI tested isolated: unknown stock label,false200 login error(no success),dry/real labels and request SKU contracts,historical timestamp+six links,poll errors/recovery,running disabled controls+stale preview removal,mobile no overflow. Photos naturalWidth smoke not repeated per request; no production verification. Existing public5/5 historical result not claimed rerun. New four initial safety failures persisted across runs; checkpoint initial failure was test-fixture-only missing precreated run, corrected without changing app. Fifth safety failure is late child snapshot. REAL AI exactlyONE call failed parsing; no retry, no cache reuse success claim. Main must fix/report before live.",
+  "rca of the issue": "Late snapshots: parent PATCH precedes child GET, so any inheritance propagation is already reflected in the supposed before snapshot and preserved field values. Destructive photos: create_variations routes Dropper cloneFalse children through legacy clear-then-copy helper. AI: genuine response reaches parser, json.loads sees extra data beyond first JSON value; exact raw suffix unavailable. Image false negative: resize/reencode shifts dHash/colorhash beyond hard thresholds despite pHash/aspect agreement. URL guard: cached-path early return bypasses scheme validation. Cache size: >512 condition is evaluated before insertion, permitting513. No functionality fixes applied."
+}

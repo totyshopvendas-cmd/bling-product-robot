@@ -9,7 +9,7 @@ from datetime import datetime, timezone
 from typing import List
 
 from db import db
-from johndrop_bot import get_johndrop_credentials
+from johndrop_bot import get_johndrop_credentials, _find_chromium_binary
 from robot_service import add_log
 
 logger = logging.getLogger(__name__)
@@ -38,6 +38,7 @@ async def scan_marketplace_trees(bling_user: str, bling_pass: str) -> dict:
 
     async with async_playwright() as p:
         browser = await p.chromium.launch(
+            executable_path=_find_chromium_binary(),
             headless=True, args=["--no-sandbox", "--disable-dev-shm-usage"],
         )
         try:
@@ -217,6 +218,7 @@ async def apply_mappings_for_categories(
     applied_count = 0
     async with async_playwright() as p:
         browser = await p.chromium.launch(
+            executable_path=_find_chromium_binary(),
             headless=True, args=["--no-sandbox", "--disable-dev-shm-usage"],
         )
         try:

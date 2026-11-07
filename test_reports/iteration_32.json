@@ -1,0 +1,26 @@
+{
+  "summary": "Super-focused isolated retest:20/20 requested confirmation cases pass. Two additional shared-transport safety cases fail:HTTP429 automatically resends PATCH/stock POST. Final22 cases:20 passed,2 failed. ALL Bling/image/transport responses MOCKED, socket connections forbidden. No public requests, UI, login, source refresh, paid AI or real repair/stock writes executed. No application changes.",
+  "backend_issues": {
+    "critical": [
+      {"endpoint": "bling_service.bling_request -> PATCH /produtos/{id}", "issue": "HTTP429 automatically triggers a second identical PATCH before _patch can stop on4xx. Isolated actual transport-function test with mocked token/HTTP429 then204 observes2 HTTP writes and caller receives204, violating no-blind-resend contract.", "priority": "HIGH"},
+      {"endpoint": "bling_service.bling_request -> POST /estoques", "issue": "Same shared HTTP429 retry resends absolute stock POST without independent balance read-back. set_balance's one-POST/4xx-stop contract holds only when bling_request is mocked, not through the current shared transport.", "priority": "HIGH"}
+    ],
+    "minor": []
+  },
+  "frontend_issues": {"ui_bugs": [], "integration_issues": [], "design_issues": []},
+  "test_report_links": ["/app/backend/tests/test_dropper_confirmation_review32.py", "/app/test_reports/pytest/iteration_32_confirmation.xml"],
+  "action_items": [
+    "Prevent shared transport from blindly retrying mutation calls on429; preserve read retries/JohnDrop compatibility using an explicit no-write-retry policy for Dropper if necessary.",
+    "Rerun only test_dropper_confirmation_review32.py after that change. Do not launch real repair from testing agent. Main agent owns any authorized single production repair."
+  ],
+  "critical_code_review_comments": ["bling_service.py236-247 retries every HTTP method on429. This masks the4xx response from _patch/set_balance and defeats the newly implemented zero/one-write safety guarantees. Existing401 refresh retry is also unconditional by method (code review only; not exercised in this run)."],
+  "updated_files": ["/app/backend/tests/test_dropper_confirmation_review32.py", "/app/test_reports/iteration_32.json", "/app/test_reports/pytest/iteration_32_confirmation.xml"],
+  "success_rate": {"backend": "90.9% (20/22); requested focused cases20/20", "frontend": "Not tested; explicitly outside focused scope"},
+  "test_credentials": "No authentication executed. Transport token is TEST_MOCK_TOKEN with token lookup MOCKED; no real tokens read or printed.",
+  "seed_data_creation": "None. TEST_ products,balances and image bytes exist only in memory; no database/network writes or cleanup required.",
+  "flaky_tests": [],
+  "retest_needed": true,
+  "should_main_agent_self_test": false,
+  "context_for_next_testing_agent": "Requested cases pass:matching GET skips PATCH;204 and504 independently confirmed with exactlyone PATCH;504 still wrong raises explicit unconfirmed/no-retry;400/422 stop. gtinEmbalagem,pesoLiquido,condicao,tipoProducao mismatches force PATCH. cloneInfo True->False mismatch cannot skip;False already correct skips. Real async image matcher with MOCKED byte streams accepts resized/reencoded originals and same existing URLs, rejects unrelated same-color composition; wrong image204 returns issues. Stock saldoFisicoTotal takes priority over conflicting saldoFisico, including0;503/504 target read-back accepts one POST, wrong read-back raises revision-required;equal skips POST;400/422 stop. Two added actual shared-transport unit cases expose429 resend. Optional parser regression omitted because request payload was truncated and parser had already been validated in handoff. Earlier suites/public/UI/AI results are historical, not rerun here.",
+  "rca of the issue": "Caller-level guards inspect only the final response from bling_request. The shared service intercepts429, sleeps and repeats the same mutation before returning. Mocked429->204 demonstrates two writes while caller sees only204. Restrict retries to reads or expose a no-write-retry option through Dropper mutation paths; do not infer persistence from retry status. No production failure forced and no functionality fixes applied."
+}

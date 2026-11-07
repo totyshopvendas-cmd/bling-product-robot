@@ -14,6 +14,7 @@ import uuid
 from datetime import datetime, timezone
 from typing import Optional
 from urllib.parse import urljoin
+from urllib.parse import urlparse
 
 from fastapi import APIRouter, HTTPException
 from pydantic import BaseModel, Field
@@ -21,10 +22,11 @@ from pydantic import BaseModel, Field
 import bling_enrichment
 import bling_service
 from db import db
-from johndrop_bot import _ensure_chromium_installed, chromium_status
+from johndrop_bot import _ensure_chromium_installed, _find_chromium_binary, chromium_status
 from pricing_service import lookup_price
 from robot_service import add_log
 from robot_variations import build_variation_plan, apply_variation_plan
+from dropper_facts import extract_facts, detector_text
 from title_cleaner import clean_title
 
 
@@ -39,6 +41,8 @@ router = APIRouter(prefix="/dropper", tags=["dropper"])
 class DropperRunRequest(BaseModel):
     max_products: int = Field(default=5, ge=1, le=20)
     dry_run: bool = True
+    skus: list[str] = Field(default_factory=list, max_length=20)
+    repair_only: bool = False
 
 
 class DropperState:
@@ -53,6 +57,7 @@ class DropperState:
         self.finished_at = None
         self.last_action = None
         self.last_preview = []
+        self.run_id = None
         self.task: Optional[asyncio.Task] = None
         self.stop_flag = False
 
@@ -67,6 +72,8 @@ class DropperState:
         self.finished_at = None
         self.last_action = action
         self.stop_flag = False
+        self.last_preview = []
+        self.run_id = None
 
     def finish(self):
         if self.state == "running":
@@ -83,6 +90,7 @@ class DropperState:
             "message": self.message,
             "last_action": self.last_action,
             "last_preview": self.last_preview,
+            "run_id": self.run_id,
             "started_at": self.started_at.isoformat() if self.started_at else None,
             "finished_at": self.finished_at.isoformat() if self.finished_at else None,
         }
@@ -165,7 +173,7 @@ def _image_list(node: dict) -> list[str]:
     seen = set()
     clean = []
     for u in out:
-        if re.search(r"/brands/|/mascote/|logo|avatar|icon", u, re.IGNORECASE):
+        if re.search(r"/(?:brands|mascote|icons?|avatars?)/|/(?:logo|avatar|app-\d+)(?:[._/-]|\?)", u, re.IGNORECASE):
             continue
         if u not in seen:
             clean.append(u)
@@ -236,7 +244,8 @@ def _normalize_product(node: dict, source_url: str = "") -> Optional[dict]:
     if not any([cost, price, stock, _image_list(node), re.search(r"\b(SKU|C[oó]digo|Estoque|R\$)\b", str(description), re.I)]):
         return None
     raw_text = f"{title}\n\n{description}"
-    plan = build_variation_plan(description, title)
+    facts = extract_facts(description)
+    plan = build_variation_plan(detector_text({"raw_description": description, "facts": facts}), title)
     variations = [e["value"] for e in plan["entries"]] if plan["status"] == "ready" else []
     qty = {e["value"]: e["stock"] for e in plan["entries"] if e["stock"] is not None and e["value"] in variations}
     return {
@@ -247,7 +256,8 @@ def _normalize_product(node: dict, source_url: str = "") -> Optional[dict]:
         "raw_description": description,
         "cost": cost,
         "price": price,
-        "stock": int(stock or 0),
+        "stock": facts["stock"] if facts["stock"] is not None else int(stock) if stock is not None else None,
+        "facts": facts,
         "images": _image_list(node),
         "variations": variations,
         "variation_quantities": qty,
@@ -274,16 +284,29 @@ async def _login(page) -> bool:
     username, password = _get_creds()
     await add_log("info", "Dropper: abrindo login...")
     await page.goto(DROPPER_DASHBOARD_URL, wait_until="domcontentloaded", timeout=60000)
-    if "login" in page.url.lower():
+    # The portal can redirect client-side after DOMContentLoaded. Wait for a
+    # real form or authenticated navigation before deciding whether to submit.
+    try:
+        await page.locator('input[type="email"], a[href*="/cliente/produtos"]').first.wait_for(state="visible", timeout=20000)
+        # Server-rendered inputs can appear before the portal's event handlers
+        # are ready. Wait for its own scripts/initial requests, without resubmitting.
+        await page.wait_for_load_state("networkidle", timeout=20000)
+    except Exception:
+        await add_log("warning", "Dropper: formulário ou navegação autenticada não ficaram disponíveis no prazo.")
+        return False
+    if "login" in page.url.lower() or await page.locator('input[type="email"]').is_visible():
         await page.fill('input[type="email"], input[placeholder*="E-mail"], input[placeholder*="Email"]', username)
         await page.fill('input[type="password"], input[placeholder*="Senha"]', password)
         await page.click('button[type="submit"], button:has-text("Entrar")')
         try:
             await page.wait_for_url(lambda url: "login" not in url.lower(), timeout=45000)
         except Exception:
-            pass
+            # Do not retry credential submission or log form/session contents.
+            await add_log("warning", "Dropper: formulário enviado, mas redirecionamento não confirmado no prazo. Sem nova tentativa automática.")
+            return False
     await page.wait_for_timeout(2500)
-    ok = "login" not in page.url.lower()
+    parsed = urlparse(page.url)
+    ok = bool(parsed.hostname and parsed.hostname.endswith(".dropping.com.br") and parsed.path.startswith("/cliente/"))
     await add_log("success" if ok else "error", "Dropper: login OK" if ok else "Dropper: login falhou")
     return ok
 
@@ -360,11 +383,11 @@ async def _collect_detail_product(page, card_text: str = "") -> Optional[dict]:
           const imgs = Array.from(document.querySelectorAll('img'))
             .map(i => i.currentSrc || i.src)
             .filter(Boolean)
-            .filter(src => !/logo|avatar|icon|mascote|brands/i.test(src));
+            .filter(src => !/\/(brands|mascote|icons?|avatars?)\/|\/(logo|avatar|app-\d+)[.?/-]/i.test(src));
           const bgImgs = Array.from(document.querySelectorAll('*')).map(e => getComputedStyle(e).backgroundImage || '')
             .map(v => (v.match(/url\(["']?(.*?)["']?\)/)||[])[1])
             .filter(Boolean)
-            .filter(src => !/logo|avatar|icon|mascote|brands/i.test(src));
+            .filter(src => !/\/(brands|mascote|icons?|avatars?)\/|\/(logo|avatar|app-\d+)[.?/-]/i.test(src));
           return {title, text, images: Array.from(new Set([...imgs, ...bgImgs])).slice(0, 12), url: location.href};
         }
         """
@@ -373,12 +396,16 @@ async def _collect_detail_product(page, card_text: str = "") -> Optional[dict]:
     combined_text = f"{card_text}\n{text}"
     lines = [_norm_text(x) for x in text.split("\n") if _norm_text(x)]
     price_matches = re.findall(r"R\$\s*([0-9.]+,[0-9]{2})", combined_text)
+    labelled_cost = re.search(r"(?:SEU\s+CUSTO\s+DE\s+COMPRA|PRE[CÇ]O\s+DE\s+CUSTO)\s*:?\s*R\$\s*([0-9.]+,[0-9]{2})", text, re.I)
+    # Card price is usable only when it belongs to this product. Never use wallet/shipping currency.
+    card_prices = re.findall(r"R\$\s*([0-9.]+,[0-9]{2})", card_text)
+    cost = labelled_cost.group(1) if labelled_cost else card_prices[0] if len(card_prices) == 1 else None
     stock_match = re.search(r"(?:Últimas?|ultimas?)\s+(\d+)\s+unidades?|([0-9]+)\s+em\s+estoque", combined_text, re.IGNORECASE)
     sku_match = re.search(r"\bProdDP\d+\b", combined_text, re.IGNORECASE) or re.search(r"(?:SKU|C[oó]digo|Ref\.?)[\s:]*([A-Z0-9-]{3,})", combined_text, re.IGNORECASE)
     title = data.get("title") or ""
     if not title or len(title) < 8:
         title = next((l for l in lines if len(l) > 10 and not re.search(r"Carteira|Dashboard|Produtos|Plano grátis|R\$", l, re.I)), "")
-    stock = 0
+    stock = None
     if stock_match:
         stock = int(stock_match.group(1) or stock_match.group(2) or 0)
     sku = sku_match.group(0) if sku_match and sku_match.group(0).lower().startswith("proddp") else (sku_match.group(1) if sku_match else "")
@@ -386,8 +413,8 @@ async def _collect_detail_product(page, card_text: str = "") -> Optional[dict]:
         "title": title,
         "sku": sku,
         "description": combined_text,
-        "price": price_matches[-1] if price_matches else None,
-        "cost": price_matches[-1] if price_matches else None,
+        "price": cost,
+        "cost": cost,
         "stock": stock,
         "images": data.get("images") or [],
         "url": data.get("url"),
@@ -414,7 +441,7 @@ async def _scrape_dropper_products(limit: int = 5) -> list[dict]:
             return
 
     async with async_playwright() as pw:
-        browser = await pw.chromium.launch(headless=True, args=["--no-sandbox", "--disable-dev-shm-usage"])
+        browser = await pw.chromium.launch(headless=True, executable_path=_find_chromium_binary(), args=["--no-sandbox", "--disable-dev-shm-usage"])
         context = await browser.new_context(viewport={"width": 1366, "height": 900})
         page = await context.new_page()
         page.on("response", on_response)
@@ -500,8 +527,6 @@ async def _save_products(products: list[dict]) -> int:
 
 async def scrape_and_save(limit: int = 5) -> dict:
     products = await _scrape_dropper_products(limit)
-    if products:
-        await db[COLLECTION].delete_many({})
     saved = await _save_products(products)
     await add_log("success" if saved else "warning", f"Dropper: {saved} produto(s) capturados para validação")
     return {"ok": bool(saved), "saved": saved, "products": products}
@@ -509,12 +534,14 @@ async def scrape_and_save(limit: int = 5) -> dict:
 
 async def ensure_dropper_supplier() -> dict:
     r = await bling_service.bling_request("GET", "/contatos", params={"pesquisa": "DROPPER", "limite": 20})
+    if r.status_code >= 400:
+        raise RuntimeError("Não foi possível conferir fornecedor Dropper; contato não será duplicado.")
     if r.status_code < 400:
         for item in (r.json() or {}).get("data") or []:
             if "DROPPER" in (item.get("nome") or "").upper() or "DROPPING" in (item.get("nome") or "").upper():
                 return {"ok": True, "id": item.get("id"), "status": "exists", "name": item.get("nome")}
     body = {"nome": DROPPER_SUPPLIER_NAME, "tipo": "J", "situacao": "A"}
-    r = await bling_service.bling_request("POST", "/contatos", json=body)
+    r = await bling_service.bling_request("POST", "/contatos", json=body, retry_mutations=False)
     if r.status_code >= 400:
         raise RuntimeError(f"Bling fornecedor Dropper HTTP {r.status_code}: {r.text[:200]}")
     data = (r.json() or {}).get("data") or {}
@@ -523,19 +550,21 @@ async def ensure_dropper_supplier() -> dict:
 
 
 async def _bling_product_exists(sku: str) -> Optional[dict]:
-    r = await bling_service.bling_request("GET", "/produtos", params={"codigo": sku, "limite": 5})
+    r = await bling_service.bling_request("GET", "/produtos", params={"codigos[]": sku, "limite": 100})
     if r.status_code >= 400:
         raise RuntimeError(f"Bling HTTP {r.status_code}: não foi possível conferir SKU; cadastro interrompido.")
-    for item in (r.json() or {}).get("data") or []:
-        if (item.get("codigo") or "").strip().upper() == sku.upper():
-            return item
-    return None
+    matches = [item for item in (r.json() or {}).get("data") or [] if (item.get("codigo") or "").strip().upper() == sku.upper()]
+    if len(matches) > 1:
+        raise RuntimeError("SKU duplicado no Bling; correção interrompida para revisão.")
+    return matches[0] if matches else None
 
 
 async def _link_dropper_supplier(product_id: int, product: dict, supplier_id: Optional[int]) -> str:
     if not supplier_id:
         return "no_supplier"
     r = await bling_service.bling_request("GET", "/produtos/fornecedores", params={"idProduto": product_id, "limite": 100})
+    if r.status_code >= 400:
+        return f"error:{r.status_code}"
     links = (r.json() or {}).get("data") or [] if r.status_code < 400 else []
     existing = next((l for l in links if (l.get("fornecedor") or {}).get("id") == supplier_id), None)
     body = {
@@ -549,89 +578,31 @@ async def _link_dropper_supplier(product_id: int, product: dict, supplier_id: Op
     if product.get("cost"):
         body["precoCusto"] = round(float(product["cost"]), 2)
         body["precoCompra"] = round(float(product["cost"]), 2)
+    action = "updated" if existing else "created"
     if existing:
-        r = await bling_service.bling_request("PUT", f"/produtos/fornecedores/{existing['id']}", json=body)
-        return "updated" if r.status_code < 400 else f"error:{r.status_code}"
-    r = await bling_service.bling_request("POST", "/produtos/fornecedores", json=body)
-    return "created" if r.status_code < 400 else f"error:{r.status_code}"
+        r = await bling_service.bling_request("PUT", f"/produtos/fornecedores/{existing['id']}", json=body, retry_mutations=False)
+    else:
+        r = await bling_service.bling_request("POST", "/produtos/fornecedores", json=body, retry_mutations=False)
+    if r.status_code >= 400:
+        return f"error:{r.status_code}"
+    try:
+        checked = await bling_service.bling_request("GET", "/produtos/fornecedores", params={"idProduto": product_id, "limite": 100})
+        if checked.status_code >= 400:
+            return "error:verification"
+        verified = next((l for l in checked.json().get("data", []) if (l.get("fornecedor") or {}).get("id") == supplier_id and (l.get("produto") or {}).get("id") == product_id), None)
+        if not verified or str(verified.get("codigo")) != body["codigo"] or verified.get("padrao") is not True:
+            return "error:verification"
+        for key in ("precoCusto", "precoCompra"):
+            if key in body and float(verified.get(key) or 0) != body[key]:
+                return "error:verification"
+        return action
+    except Exception:
+        return "error:verification"
 
 
 async def prepare_or_create_bling_products(limit: int = 5, dry_run: bool = True) -> dict:
-    docs = await db[COLLECTION].find({}, {"_id": 0}).sort("updated_at", -1).limit(limit).to_list(limit)
-    if not docs:
-        scrape = await scrape_and_save(limit)
-        docs = scrape.get("products") or []
-    supplier = await ensure_dropper_supplier() if not dry_run else {"status": "dry_run"}
-    supplier_id = supplier.get("id") if isinstance(supplier, dict) else None
-    results = []
-    for product in docs[:limit]:
-        if dropper_state.stop_flag:
-            break
-        sku = product.get("sku")
-        dropper_state.current = sku
-        dropper_state.processed += 1
-        existence_known = True
-        try:
-            exists = await _bling_product_exists(sku)
-        except Exception:
-            if not dry_run:
-                raise
-            exists, existence_known = None, False
-        plan = build_variation_plan(product.get("raw_description") or "", product.get("raw_title") or "")
-        if exists:
-            plan.update(status="preserved", reason="SKU já existe no Bling; variações e estoques preservados.")
-        sale_price = None
-        if product.get("cost"):
-            lookup = await lookup_price(product.get("cost"))
-            sale_price = lookup.sale_price_int / 100 if lookup.found else None
-        sale_price = sale_price or product.get("price") or product.get("cost") or 0
-        cleaned = clean_title(product.get("raw_title") or sku, preferred_code=sku).get("cleaned")
-        try:
-            brand = bling_enrichment._extract_brand(product.get("raw_title") or "", product.get("raw_description") or "")
-        except Exception:
-            brand = "Generico"
-        payload = {
-            "nome": cleaned,
-            "codigo": sku,
-            "preco": round(float(sale_price or 0), 2),
-            "precoCusto": round(float(product.get("cost") or 0), 2) if product.get("cost") else 0,
-            "tipo": "P",
-            "situacao": "A",
-            "formato": "S",
-            "unidade": "UN",
-            "condicao": 1,
-            "tipoProducao": "T",
-            "marca": brand,
-            "descricaoCurta": (product.get("raw_description") or "")[:2000],
-        }
-        if dry_run:
-            result = {"sku": sku, "action": ("would_preserve" if exists else "would_create") if existence_known else "needs_connection", "payload": payload}
-        elif exists:
-            result = {"sku": sku, "action": "exists", "product_id": exists.get("id")}
-        else:
-            r = await bling_service.bling_request("POST", "/produtos", json=payload)
-            if r.status_code >= 400:
-                dropper_state.failed += 1
-                result = {"sku": sku, "action": "error", "error": r.text[:200]}
-            else:
-                data = (r.json() or {}).get("data") or {}
-                dropper_state.success += 1
-                supplier_link = await _link_dropper_supplier(data.get("id"), product, supplier_id) if data.get("id") else "no_product_id"
-                result = {"sku": sku, "action": "created", "product_id": data.get("id"), "supplier": supplier, "supplier_link": supplier_link}
-                if data.get("id"):
-                    plan = await apply_variation_plan(
-                        data["id"], payload, product.get("raw_description") or "",
-                        product.get("raw_title") or "", sku, images=product.get("images"),
-                        total_stock=product.get("stock") or 0, allow_create=True, source="dropper",
-                    )
-                    if plan["status"] in {"error", "review"}:
-                        result["action"] = "partial"
-                        dropper_state.failed += 1
-                        dropper_state.success -= 1
-        result["variation_plan"] = plan
-        result["existence_checked"] = existence_known
-        results.append(result)
-    return {"ok": True, "dry_run": dry_run, "supplier": supplier, "items": results}
+    from dropper_pipeline import run_pipeline
+    return await run_pipeline(limit, dry_run)
 
 
 async def _run_scrape(limit: int):
@@ -651,16 +622,16 @@ async def _run_scrape(limit: int):
         dropper_state.finish()
 
 
-async def _run_import(limit: int, dry_run: bool):
+async def _run_import(limit: int, dry_run: bool, skus=None, repair_only=False):
     dropper_state.reset("import_dry_run" if dry_run else "import")
     try:
-        res = await prepare_or_create_bling_products(limit, dry_run)
+        from dropper_pipeline import run_pipeline
+        res = await run_pipeline(limit, dry_run=dry_run, skus=skus, repair_only=repair_only)
         dropper_state.last_preview = res.get("items") or []
-        if dry_run:
-            dropper_state.success = len(res.get("items") or [])
-            dropper_state.processed = len(res.get("items") or [])
         if dropper_state.failed:
             dropper_state.message = f"{dropper_state.failed} item(ns) requerem revisão; confira os resultados."
+            if all(item.get("action") == "error" for item in res.get("items", [])):
+                dropper_state.state = "error"
         await add_log("warning" if dropper_state.failed else "success", f"Dropper {'simulação' if dry_run else 'importação'}: {len(res.get('items') or [])} itens; {dropper_state.failed} falhas/pendências")
     except Exception as e:
         dropper_state.state = "error"
@@ -674,8 +645,15 @@ async def _run_import(limit: int, dry_run: bool):
 async def status() -> dict:
     total = await db[COLLECTION].count_documents({})
     last = await db[COLLECTION].find_one({}, {"_id": 0}, sort=[("updated_at", -1)])
+    state = dropper_state.to_dict()
+    if not state["last_preview"] and state["state"] == "idle" and not dropper_state.started_at:
+        saved = await db.dropper_runs.find_one({}, {"_id": 0}, sort=[("updated_at", -1)])
+        state["last_preview"] = (saved or {}).get("items", [])
+        state["historical_result"] = bool(saved)
+        state["result_updated_at"] = (saved or {}).get("updated_at")
+        state["run_id"] = (saved or {}).get("id")
     return {
-        **dropper_state.to_dict(),
+        **state,
         "credentials": _creds_status(),
         "chromium": chromium_status(),
         "cached_products": total,
@@ -690,7 +668,7 @@ async def login_test() -> dict:
     await _ensure_chromium_installed()
     from playwright.async_api import async_playwright
     async with async_playwright() as pw:
-        browser = await pw.chromium.launch(headless=True, args=["--no-sandbox", "--disable-dev-shm-usage"])
+        browser = await pw.chromium.launch(headless=True, executable_path=_find_chromium_binary(), args=["--no-sandbox", "--disable-dev-shm-usage"])
         page = await (await browser.new_context()).new_page()
         try:
             ok = await _login(page)
@@ -703,6 +681,7 @@ async def login_test() -> dict:
 async def scrape_start(req: DropperRunRequest) -> dict:
     if dropper_state.state == "running":
         raise HTTPException(409, "Robô Dropper já está em execução")
+    dropper_state.reset("scrape")
     dropper_state.task = asyncio.create_task(_run_scrape(req.max_products))
     return {"ok": True, "started": True, "action": "scrape", "max_products": req.max_products}
 
@@ -711,7 +690,8 @@ async def scrape_start(req: DropperRunRequest) -> dict:
 async def products(limit: int = 20) -> list[dict]:
     docs = await db[COLLECTION].find({}, {"_id": 0}).sort("updated_at", -1).limit(max(1, min(limit, 100))).to_list(max(1, min(limit, 100)))
     for doc in docs:
-        plan = build_variation_plan(doc.get("raw_description") or "", doc.get("raw_title") or "")
+        doc["facts"] = extract_facts(doc.get("raw_description") or "")
+        plan = build_variation_plan(detector_text(doc), doc.get("raw_title") or "")
         doc["variation_plan"] = plan
         doc["variations"] = [e["value"] for e in plan["entries"]] if plan["status"] == "ready" else []
         doc["variation_quantities"] = {e["value"]: e["stock"] for e in plan["entries"] if e["stock"] is not None}
@@ -730,7 +710,11 @@ async def supplier_ensure() -> dict:
 async def import_start(req: DropperRunRequest) -> dict:
     if dropper_state.state == "running":
         raise HTTPException(409, "Robô Dropper já está em execução")
-    dropper_state.task = asyncio.create_task(_run_import(req.max_products, req.dry_run))
+    skus = list(dict.fromkeys(s.strip().upper() for s in req.skus if s.strip()))
+    if any(not re.fullmatch(r"PRODDP\d+", s) for s in skus):
+        raise HTTPException(422, "Use somente SKUs Dropper, por exemplo PRODDP2404.")
+    dropper_state.reset("import_dry_run" if req.dry_run else "import")
+    dropper_state.task = asyncio.create_task(_run_import(req.max_products, req.dry_run, skus, req.repair_only))
     return {"ok": True, "started": True, "action": "import", "dry_run": req.dry_run, "max_products": req.max_products}
 
 
@@ -747,7 +731,7 @@ async def discovery() -> dict:
     await _ensure_chromium_installed()
     from playwright.async_api import async_playwright
     async with async_playwright() as pw:
-        browser = await pw.chromium.launch(headless=True, args=["--no-sandbox", "--disable-dev-shm-usage"])
+        browser = await pw.chromium.launch(headless=True, executable_path=_find_chromium_binary(), args=["--no-sandbox", "--disable-dev-shm-usage"])
         context = await browser.new_context(viewport={"width": 1366, "height": 900})
         page = await context.new_page()
         try:

@@ -170,6 +170,7 @@ async def _playwright_available() -> bool:
         async with async_playwright() as pw:
             browser = await pw.chromium.launch(
                 headless=True,
+                executable_path=_find_chromium_binary(),
                 args=["--no-sandbox", "--disable-dev-shm-usage"],
             )
             await browser.close()
@@ -1000,7 +1001,7 @@ async def _run_playwright(username: str, password: str, max_products: int, dry_r
     from playwright.async_api import async_playwright
 
     async with async_playwright() as pw:
-        browser = await pw.chromium.launch(headless=True, args=["--no-sandbox", "--disable-dev-shm-usage"])
+        browser = await pw.chromium.launch(headless=True, executable_path=_find_chromium_binary(), args=["--no-sandbox", "--disable-dev-shm-usage"])
         context = await browser.new_context(viewport={"width": 1366, "height": 900})
         page = await context.new_page()
 

@@ -4,6 +4,7 @@ import { AlertTriangle, Bot, CheckCircle2, Loader2, PackageSearch, Play, Refresh
 import { endpoints } from "@/lib/api";
 import { logger } from "@/lib/logger";
 import { RobotVariationDecision } from "@/components/RobotVariationDecision";
+import { DropperPhotos } from "@/components/DropperPhotos";
 
 const POLL_MS = 2500;
 const actionLabel = { would_create: "Novo cadastro previsto", would_preserve: "Já existe — preservar", needs_connection: "Bling indisponível — existência não conferida", exists: "Já existe — preservado", created: "Produto criado", partial: "Cadastro parcial — revisar", error: "Erro no cadastro" };
@@ -20,6 +21,9 @@ export default function DropperRobot() {
   const [maxProducts, setMaxProducts] = useState(5);
   const [dryRun, setDryRun] = useState(true);
   const [busy, setBusy] = useState(false);
+  const [loadError, setLoadError] = useState("");
+  const [skuFilter, setSkuFilter] = useState("");
+  const selectedSkus = () => skuFilter.split(/[\n,; ]+/).map(s => s.trim().toUpperCase()).filter(Boolean);
 
   const load = useCallback(async () => {
     try {
@@ -29,8 +33,10 @@ export default function DropperRobot() {
       ]);
       setStatus(s);
       setProducts(p || []);
+      setLoadError("");
     } catch (err) {
       logger.error("dropper load", err);
+      setLoadError("Atualização indisponível. Os dados abaixo podem estar desatualizados.");
     }
   }, []);
 
@@ -56,7 +62,8 @@ export default function DropperRobot() {
   const runAction = async (fn, okMessage) => {
     setBusy(true);
     try {
-      await fn();
+      const response = await fn();
+      if (response?.data?.ok === false) throw new Error(response.data.message || "A operação não foi confirmada pelo fornecedor.");
       toast.success(okMessage);
       await load();
     } catch (err) {
@@ -76,11 +83,11 @@ export default function DropperRobot() {
         <div className="label-overline mb-1">Novo fornecedor</div>
         <h1 className="font-display text-3xl font-bold tracking-tighter">Robô Dropper</h1>
         <p className="text-sm text-muted-foreground mt-1 max-w-3xl">
-          Fluxo separado do JohnDrop: entra no Dropper, captura 5 produtos para validação, prepara dados para o Bling
-          e cria/localiza o fornecedor Dropper no cadastro de contatos.
+          Cadastro e recuperação no Bling · fotos, descrição, ficha técnica, fornecedor e estoque confirmado.
         </p>
       </div>
 
+      {loadError && <p role="alert" className="border border-amber-200 bg-amber-50 p-3 text-sm text-amber-800" data-testid="dropper-load-error">{loadError}</p>}
       <section className="grid grid-cols-1 md:grid-cols-3 gap-3" data-testid="dropper-status-grid">
         <StatusCard testid="dropper-credentials-status" label="Credenciais" ok={credsOk} text={credsOk ? "Salvas" : "Pendentes"} />
         <StatusCard testid="dropper-chromium-status" label="Navegador" ok={chromiumOk} text={chromiumOk ? "Pronto" : "Instalando/indisponível"} />
@@ -109,6 +116,10 @@ export default function DropperRobot() {
           </label>
         </div>
 
+        <label className="block text-sm">SKUs para cadastrar ou corrigir
+          <input data-testid="dropper-sku-filter" className="mt-2 w-full border border-border px-3 py-2" value={skuFilter} onChange={e => setSkuFilter(e.target.value)} placeholder="Ex.: PRODDP2404 · vazio usa o limite acima" disabled={busy || running} />
+        </label>
+
         <label className="flex items-start gap-2 text-sm border border-amber-200 bg-amber-50 p-3" data-testid="dropper-dry-run-row">
           <input
             data-testid="dropper-dry-run-toggle"
@@ -118,7 +129,7 @@ export default function DropperRobot() {
             className="mt-0.5"
           />
           <span>
-            <strong>{dryRun ? "Modo teste" : "Modo real"}</strong>: {dryRun ? "prepara e mostra o que faria no Bling" : "pode criar produtos novos no Bling"}.
+            <strong>{dryRun ? "Prévia — sem gravação no Bling" : "Modo real"}</strong>: {dryRun ? "consulta novamente o fornecedor e mostra os dados e pendências" : "cria ou corrige os SKUs selecionados, incluindo fotos e saldos confirmados"}.
           </span>
         </label>
 
@@ -132,8 +143,11 @@ export default function DropperRobot() {
           <ActionButton testid="dropper-supplier-button" disabled={busy || running} icon={UserPlus} onClick={() => runAction(endpoints.dropperSupplierEnsure, "Fornecedor Dropper conferido no Bling")}>
             Criar fornecedor
           </ActionButton>
-          <ActionButton testid="dropper-import-button" disabled={busy || running} icon={Play} primary onClick={() => runAction(() => endpoints.dropperImportStart(safeLimit(), dryRun), dryRun ? "Simulação iniciada" : "Importação iniciada")}>
-            {dryRun ? "Simular Bling" : "Importar no Bling"}
+          <ActionButton testid="dropper-import-button" disabled={busy || running} icon={Play} primary onClick={() => runAction(() => endpoints.dropperImportStart(safeLimit(), dryRun, selectedSkus()), dryRun ? "Prévia completa iniciada" : "Cadastro completo iniciado")}>
+            {dryRun ? "Prévia completa" : "Cadastrar e completar"}
+          </ActionButton>
+          <ActionButton testid="dropper-repair-button" disabled={busy || running} icon={PackageSearch} onClick={() => runAction(() => endpoints.dropperImportStart(safeLimit(), dryRun, selectedSkus(), true), dryRun ? "Prévia de correção iniciada" : "Correção dos cadastrados iniciada")}>
+            {dryRun ? "Conferir cadastrados" : "Corrigir cadastrados"}
           </ActionButton>
           <ActionButton testid="dropper-stop-button" disabled={!running} icon={Square} onClick={() => runAction(endpoints.dropperStop, "Parada solicitada")}>
             Parar
@@ -146,7 +160,7 @@ export default function DropperRobot() {
 
       <section className="grid grid-cols-3 border border-border bg-white divide-x divide-border" data-testid="dropper-metrics-card">
         <Metric testid="dropper-processed-count" label="Processados" value={status?.processed || 0} />
-        <Metric testid="dropper-success-count" label="Sucessos" value={status?.success || 0} tone="emerald" />
+        <Metric testid="dropper-success-count" label={status?.last_action === "import_dry_run" ? "Análises" : "Conferidos"} value={status?.success || 0} tone="emerald" />
         <Metric testid="dropper-failed-count" label="Falhas" value={status?.failed || 0} tone="rose" />
       </section>
 
@@ -159,18 +173,24 @@ export default function DropperRobot() {
 
       {status?.last_preview?.length > 0 && (
         <section className="border border-border bg-white" data-testid="dropper-preview-card">
-          <div className="px-4 py-3 border-b border-border font-semibold text-sm">Prévia Bling</div>
+          <div className="px-4 py-3 border-b border-border font-semibold text-sm" data-testid="dropper-results-heading">{status.historical_result ? "Última execução registrada" : "Resultado da execução"}
+            {status.historical_result && <p className="font-normal text-xs text-muted-foreground mt-1" data-testid="dropper-historical-date">{new Date(status.result_updated_at).toLocaleString("pt-BR")} · Não representa uma nova conferência.</p>}
+          </div>
           <div className="divide-y divide-border">
             {status.last_preview.map((item) => (
               <div key={item.sku} className="p-4 text-sm" data-testid={`dropper-preview-${item.sku}`}>
                 <div className="flex flex-wrap gap-2 items-center">
                   <span className="font-mono font-semibold">{item.sku}</span>
-                  <span className="text-zinc-600" data-testid={`dropper-preview-action-${item.sku}`}>{actionLabel[item.action] || item.action}</span>
+                  <span className="text-zinc-600" data-testid={`dropper-preview-action-${item.sku}`}>{({ would_repair: "Correção prevista", repaired: "Cadastro conferido e corrigido", ...actionLabel })[item.action] || item.action}</span>
                   {item.payload?.marca ? <span className="text-zinc-600">Marca {item.payload.marca}</span> : null}
                   {item.payload?.preco ? <span className="text-zinc-600">R$ {Number(item.payload.preco).toFixed(2).replace('.', ',')}</span> : null}
                 </div>
                 {item.payload?.nome ? <div className="mt-1 break-words">{item.payload.nome}</div> : null}
+                <DropperPhotos urls={item.payload?.midia?.imagens?.imagensURL?.map(image => image.link) || item.image_urls || []} name={item.payload?.nome || item.sku} testId={`dropper-preview-photos-${item.sku}`} />
                 <RobotVariationDecision plan={item.variation_plan} testId={`dropper-preview-variations-${item.sku}`} />
+                <div className="mt-2 text-xs" data-testid={`dropper-completeness-${item.sku}`}>Fotos: {item.photos ?? "—"} · Conteúdo: {item.content_mode === "ai" ? "IA" : "Fornecedor reformatado"} · Saldos conferidos: {item.stocks?.length ?? "—"}</div>
+                {item.facts && <div className="mt-2 text-xs break-words" data-testid={`dropper-facts-${item.sku}`}>Marca: {item.facts.brand || "Não informada"} · NCM: {item.facts.ncm || "Não informado"} · EAN: {item.facts.gtin || "Não informado"} · Estoque na fonte: {item.stock ?? "Não informado"}</div>}
+                {item.issues?.length > 0 && <ul className="mt-2 pl-4 list-disc text-xs text-amber-800 space-y-1" data-testid={`dropper-issues-${item.sku}`}>{item.issues.map((issue, index) => <li key={index}>{issue}</li>)}</ul>}
               </div>
             ))}
           </div>
@@ -190,11 +210,12 @@ export default function DropperRobot() {
               <div key={p.sku} className="p-4 text-sm" data-testid={`dropper-product-${p.sku}`}>
                 <div className="flex flex-wrap items-center gap-2">
                   <span className="font-mono font-semibold">{p.sku}</span>
-                  <span className="text-zinc-500">Estoque {p.stock ?? 0}</span>
+                  <span className="text-zinc-500" data-testid={`dropper-source-stock-${p.sku}`}>Estoque {p.stock ?? "não informado"}</span>
                   {p.cost ? <span className="text-zinc-500">Custo R$ {Number(p.cost).toFixed(2).replace('.', ',')}</span> : null}
                   {p.variations?.length ? <span className="text-emerald-700 bg-emerald-50 border border-emerald-200 px-2 py-0.5">{p.variations.length} variações</span> : null}
                 </div>
                 <div className="mt-1 font-medium break-words">{p.raw_title}</div>
+                <DropperPhotos urls={p.images} name={p.raw_title || p.sku} testId={`dropper-source-photos-${p.sku}`} />
                 <div className="mt-1 text-xs text-zinc-500 line-clamp-2">{p.raw_description}</div>
                 <RobotVariationDecision plan={p.variation_plan} testId={`dropper-product-variations-${p.sku}`} />
               </div>

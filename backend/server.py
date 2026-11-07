@@ -1,5 +1,7 @@
 """FastAPI server for TotyShop Automation."""
 import os
+os.environ.setdefault("PLAYWRIGHT_BROWSERS_PATH", "/pw-browsers")
+
 from typing import Optional
 import logging
 from pathlib import Path

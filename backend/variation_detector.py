@@ -203,6 +203,8 @@ def _looks_like_color(value: str) -> bool:
 
 def _looks_like_size(value: str) -> bool:
     low = _strip_accents_light(value.lower()).strip()
+    if re.fullmatch(r"\d{1,2}", low) and 1 <= int(low) <= 70:
+        return True  # numeric apparel/footwear sizes, only within a size-triggered list
     if low in {_strip_accents_light(w) for w in SIZE_WORDS}:
         return True
     if re.fullmatch(r"(?:pp|p|m|g|gg|xg|xgg|xs|s|l|xl|xxl)(?:\s*/\s*(?:pp|p|m|g|gg|xg|xgg|xs|s|l|xl|xxl))*", low, re.IGNORECASE):

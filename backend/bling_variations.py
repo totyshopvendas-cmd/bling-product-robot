@@ -53,6 +53,10 @@ async def create_variations(
     axis_by_name: Optional[dict] = None,
     preserve_existing: bool = False,
     descriptive_codes: bool = False,
+    apply_stock: bool = True,
+    clone_info: bool = True,
+    copy_images: bool = True,
+    retry_mutations: bool = True,
 ) -> dict:
     """Create variations on a Bling parent. Single PATCH call.
 
@@ -96,7 +100,7 @@ async def create_variations(
     already_v = (parent_current.get("formato") or "").upper() == "V" and bool(parent_current.get("variacoes"))
     if already_v:
         total_stock = 0  # estoque já vive nas variações; rebalance cuida da redistribuição
-    elif not total_stock or total_stock <= 0:
+    elif apply_stock and (not total_stock or total_stock <= 0):
         total_stock = await _read_parent_stock_with_retry(parent_id, parent_current)
         await add_log(
             "info",
@@ -148,12 +152,12 @@ async def create_variations(
                 "nome": var_label,
                 # toggle "Utilizar informações do produto pai" ATIVO — herda imagens,
                 # descrição, categoria, marca, peso, dimensões do pai
-                "produtoPai": {"cloneInfo": True},
+                "produtoPai": {"cloneInfo": clone_info},
             },
         })
 
     if not new_vars:
-        if skipped:
+        if skipped and apply_stock:
             await rebalance_children_stock(parent_id, explicit_quantities or {})
         return {"created": 0, "per_child_stock": 0, "skipped": skipped}
 
@@ -166,7 +170,7 @@ async def create_variations(
 
     try:
         resp = await bling_service.bling_request(
-            "PATCH", f"/produtos/{parent_id}", json=payload,
+            "PATCH", f"/produtos/{parent_id}", json=payload, retry_mutations=retry_mutations,
         )
     except Exception as e:
         await add_log("warning", f"Variações pid={parent_id}: erro de rede — {e}")
@@ -208,7 +212,7 @@ async def create_variations(
     # then equal split for the remaining ones.
     per_child = 0
     stock_errors = []
-    if saved_ids:
+    if saved_ids and apply_stock:
         explicit_map = explicit_quantities or {}
         remaining_ids = list(saved_ids)
         explicit_total = 0
@@ -264,7 +268,7 @@ async def create_variations(
     # the freshly-hosted Bling URLs (after our PATCH uploaded them) instead of
     # the original JohnDrop S3 presigned URLs (Bling rejects external URLs in
     # variation children with HTTP 500).
-    if saved_ids:
+    if saved_ids and copy_images and clone_info:
         urls_to_copy = parent_images or []
         try:
             r = await bling_service.bling_request("GET", f"/produtos/{parent_id}")
@@ -284,11 +288,11 @@ async def create_variations(
         f"Variações criadas pid={parent_id}: {created} ({flat}) — "
         + ("estoque pendente de revisão" if stock_errors else f"estoque/variação: {per_child}"),
     )
-    if skipped:
+    if skipped and apply_stock:
         # Já existiam variações: reequilibra (esgotadas → 0, saldo vai para as demais)
         await rebalance_children_stock(parent_id, explicit_quantities or {})
     return {"created": created, "per_child_stock": per_child, "skipped": skipped,
-            "stock_ok": bool(saved_ids) and not stock_errors, "stock_errors": stock_errors}
+            "stock_ok": (bool(saved_ids) and not stock_errors) if apply_stock else None, "stock_errors": stock_errors}
 
 
 _ESGOTADO_RE = re.compile(r"esgotad|indispon|sem\s+estoque", re.IGNORECASE)

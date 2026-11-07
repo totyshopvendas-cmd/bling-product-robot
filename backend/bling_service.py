@@ -189,7 +189,7 @@ async def get_valid_access_token() -> Tuple[str, str]:
         raise HTTPException(status_code=502, detail=f"Bling refresh temporariamente indisponível: {last_err[:200]}")
 
 
-async def bling_request(method: str, path: str, params=None, json=None) -> httpx.Response:
+async def bling_request(method: str, path: str, params=None, json=None, *, retry_mutations: bool = True) -> httpx.Response:
     """Throttled Bling request — caps at 2 requests/second to stay under Bling's 3 req/sec limit."""
     async with _bling_rate_limit:
         access_token, token_type = await get_valid_access_token()
@@ -205,6 +205,8 @@ async def bling_request(method: str, path: str, params=None, json=None) -> httpx
             resp = await client.request(method, url, params=params, json=json, headers=headers)
         # Enforce ~500ms between Bling requests
         await asyncio.sleep(0.5)
+    if not retry_mutations and method.upper() in {"POST", "PUT", "PATCH", "DELETE"} and resp.status_code in {401, 429}:
+        return resp
     if resp.status_code == 401:
         # Access token revogado — força UM refresh e repete a chamada.
         # Jamais desconecta por 401 de API; só invalid_grant no refresh exige reconexão.

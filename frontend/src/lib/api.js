@@ -24,7 +24,7 @@ export const endpoints = {
   dropperScrapeStart: (max_products = 5) => api.post("/dropper/scrape/start", { max_products, dry_run: true }),
   dropperProducts: (limit = 20) => api.get("/dropper/products", { params: { limit } }),
   dropperSupplierEnsure: () => api.post("/dropper/supplier/ensure"),
-  dropperImportStart: (max_products = 5, dry_run = true) => api.post("/dropper/import/start", { max_products, dry_run }),
+  dropperImportStart: (max_products = 5, dry_run = true, skus = [], repair_only = false) => api.post("/dropper/import/start", { max_products, dry_run, skus, repair_only }),
   dropperStop: () => api.post("/dropper/stop"),
   blingAuditStatus: () => api.get("/bling-audit/status"),
   blingAuditPreviewStart: (max_products = 1000) => api.post("/bling-audit/preview/start", { full_catalog: true, max_products }),

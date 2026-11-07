@@ -1,0 +1,843 @@
+{
+  "before_state": {
+    "state": "idle",
+    "message": null,
+    "last_action": null,
+    "processed": 0,
+    "failed": 0
+  },
+  "cache": {
+    "sku": "PRODDP2404",
+    "cost": 37.65,
+    "stock": 155,
+    "images": [
+      "https://nbtxtsnhv02vnphn.public.blob.vercel-storage.com/catalogo/c/ProdDP2404-1-iTti0EJAHCjd9P8v3H30H9fjvu1j9E.jpg",
+      "https://nbtxtsnhv02vnphn.public.blob.vercel-storage.com/catalogo/c/Spider%20Pro_%20seguran%C3%A7a%20hospitalar%20e%20na%20cozinha-g6FBNroVgrDPJRyIluX6vmwWEQzWLo.jpg",
+      "https://nbtxtsnhv02vnphn.public.blob.vercel-storage.com/catalogo/c/ProdDP2404-3-ks5PD7ve2k7IvuJQW1AhWptZN80Gax.jpg",
+      "https://nbtxtsnhv02vnphn.public.blob.vercel-storage.com/catalogo/c/ProdDP2404-4-v3y87MOMubbE63nGgPHPtKIEhAlwmR.jpg",
+      "https://nbtxtsnhv02vnphn.public.blob.vercel-storage.com/catalogo/c/ProdDP2404-5-0Z1krSlALF3Z6pNLtkA22t2pfPDNRF.jpg",
+      "https://nbtxtsnhv02vnphn.public.blob.vercel-storage.com/catalogo/c/ProdDP2404-6-RfD3NS3hx4aQmKIqNSpBGW25f0Tm31.jpg"
+    ],
+    "facts": {
+      "brand": "Monseg",
+      "category": "Calçado de Segurança",
+      "ncm": "6404.11.00",
+      "gtin": "2005400969580",
+      "stock": 155,
+      "technical": {
+        "Material": "TPE Expandido (Elastômero Termoplástico Expandido)",
+        "Solado": "TPE injetado",
+        "Palmilha": "EVA",
+        "Linha": "Spider Pro",
+        "Certificado de Aprovação": "CA 48583"
+      },
+      "children": [
+        {
+          "value": "33",
+          "axis": "Tamanho",
+          "supplier_sku": "PRODDP2405",
+          "stock": 9
+        },
+        {
+          "value": "34",
+          "axis": "Tamanho",
+          "supplier_sku": "PRODDP2406",
+          "stock": 10
+        },
+        {
+          "value": "35",
+          "axis": "Tamanho",
+          "supplier_sku": "PRODDP2407",
+          "stock": 19
+        },
+        {
+          "value": "36",
+          "axis": "Tamanho",
+          "supplier_sku": "PRODDP2408",
+          "stock": 15
+        },
+        {
+          "value": "37",
+          "axis": "Tamanho",
+          "supplier_sku": "PRODDP2409",
+          "stock": 24
+        },
+        {
+          "value": "38",
+          "axis": "Tamanho",
+          "supplier_sku": "PRODDP2410",
+          "stock": 26
+        },
+        {
+          "value": "39",
+          "axis": "Tamanho",
+          "supplier_sku": "PRODDP2411",
+          "stock": 24
+        },
+        {
+          "value": "40",
+          "axis": "Tamanho",
+          "supplier_sku": "PRODDP2412",
+          "stock": 13
+        },
+        {
+          "value": "41",
+          "axis": "Tamanho",
+          "supplier_sku": "PRODDP2413",
+          "stock": 5
+        },
+        {
+          "value": "42",
+          "axis": "Tamanho",
+          "supplier_sku": "PRODDP2414",
+          "stock": 7
+        },
+        {
+          "value": "43",
+          "axis": "Tamanho",
+          "supplier_sku": "PRODDP2415",
+          "stock": 3
+        }
+      ],
+      "description": "SAPATO ANTIDERRAPANTE SPIDER PRO CA 48583\n\nSegurança, aderência e conforto para profissionais que trabalham em ambientes onde pisos lisos e escorregadios fazem parte da rotina.\n\nO Sapato Antiderrapante Spider Pro é um calçado de uso profissional confeccionado em TPE Expandido (Elastômero Termoplástico Expandido), material desenvolvido para proporcionar resistência, flexibilidade e conforto durante a utilização.\n\nO modelo possui estrutura projetada para reduzir o risco de escorregamentos, oferecendo aderência em pisos cerâmicos e metálicos, conforme classificação SRC informada para o produto.\n\nConta ainda com palmilha interna removível em EVA de 4,0 mm, lavável e desenvolvida com agentes antimicóticos e bactericidas.\n\nPossui Certificado de Aprovação CA 48583.\n\nATENÇÃO: ESCOLHA O TAMANHO DESEJADO ENTRE AS VARIAÇÕES DISPONÍVEIS NO MOMENTO DA COMPRA.\n\n------------------------------------------------\nPRINCIPAIS BENEFÍCIOS\n------------------------------------------------\n\n- Linha Spider Pro.\n- Calçado profissional.\n- CA 48583.\n- Confeccionado em TPE Expandido.\n- Material resistente.\n- Leve, macio e flexível.\n- Alta resistência à tração, flexão e rasgamento.\n- Desenvolvido para reduzir o risco de escorregamentos.\n- Indicado para pisos lisos e escorregadios.\n- Desempenho informado em pisos cerâmicos e metálicos.\n- Classificação SRC.\n- Material resistente à sujidade.\n- Fácil manutenção e limpeza.\n- Palmilha interna removível.\n- Palmilha lavável.\n- Palmilha em EVA de 4,0 mm.\n- Agentes antimicóticos e bactericidas na palmilha.\n- Solado injetado em TPE.\n- Sistema Unissola.\n- Indicado para diferentes ambientes profissionais.\n\n------------------------------------------------\nMATERIAL EM TPE EXPANDIDO\n------------------------------------------------\n\nO Sapato Spider Pro é confeccionado em TPE Expandido, sigla para Elastômero Termoplástico Expandido.\n\nDe acordo com as especificações fornecidas para o produto, esse material proporciona características importantes para o uso profissional, incluindo:\n\n- Resistência à tração.\n- Resistência à flexão.\n- Resistência ao rasgamento.\n- Flexibilidade.\n- Durabilidade.\n- Leveza.\n\nO material também apresenta resistência à sujidade, característica que facilita a conservação e a limpeza do calçado durante a rotina profissional.\n\n------------------------------------------------\nPROTEÇÃO CONTRA ESCORREGAMENTOS\n------------------------------------------------\n\nUm dos principais diferenciais do Spider Pro é sua estrutura desenvolvida para proporcionar aderência ao solo e reduzir o risco de escorregamentos.\n\nO modelo é indicado para utilização em pisos lisos e escorregadios, inclusive em ambientes profissionais mais exigentes.\n\nConforme as especificações fornecidas, o desempenho antiderrapante atende pisos cerâmicos e pisos metálicos, com classificação SRC.\n\nIMPORTANTE: Calçados antiderrapantes ajudam a reduzir o risco de escorregamentos, mas não eliminam completamente a possibilidade de quedas. É necessário manter os cuidados adequados durante a utilização.\n\n------------------------------------------------\nSOLADO EM TPE - SISTEMA UNISSOLA\n------------------------------------------------\n\nO solado possui salto e é injetado em TPE através do sistema Unissola.\n\nDe acordo com as especificações fornecidas para o produto, essa construção é realizada sem risco de descolamento entre o solado e a estrutura correspondente do calçado.\n\n------------------------------------------------\nPALMILHA INTERNA EM EVA\n------------------------------------------------\n\nO Spider Pro possui palmilha interna em EVA com espessura de 4,0 mm.\n\nA palmilha conta ainda com reforço denominado \"tubox\" de 1,5 mm, conforme especificação fornecida para o produto.\n\nCaracterísticas da palmilha:\n\n- EVA.\n- Espessura de 4,0 mm.\n- Reforço \"tubox\" de 1,5 mm.\n- Agentes antimicóticos.\n- Agentes bactericidas.\n- Higiênica.\n- Lavável.\n- Removível.\n\nA possibilidade de remoção facilita os cuidados de limpeza e conservação da palmilha.\n\n------------------------------------------------\nCONFORTO PARA USO PROFISSIONAL\n------------------------------------------------\n\nAlém das características relacionadas à segurança, a linha Spider Pro foi desenvolvida pensando no conforto durante a rotina profissional.\n\nO calçado é descrito como:\n\n- Leve.\n- Macio.\n- Flexível.\n\nEssas características favorecem sua utilização durante diferentes atividades profissionais.\n\n------------------------------------------------\nCERTIFICADO DE APROVAÇÃO\n------------------------------------------------\n\nCertificado de Aprovação informado para o produto:\n\nCA 48583\n\n------------------------------------------------\nNORMAS E SEGURANÇA\n------------------------------------------------\n\nConforme as informações fornecidas para o produto, o Spider Pro atende às normas ABNT NBR ISO aplicáveis ao calçado.\n\nTambém é informado atendimento às normas de segurança da NR 32, relacionadas à segurança e à saúde dos trabalhadores dos serviços de saúde.\n\n------------------------------------------------\nINDICAÇÕES DE USO\n------------------------------------------------\n\nA linha Spider Pro foi desenvolvida para profissionais de diferentes segmentos, incluindo:\n\n- Hospitais.\n- Clínicas.\n- Laboratórios.\n- Cozinhas.\n- Restaurantes.\n- Hotéis.\n- Serviços de limpeza.\n- Segmento hoteleiro.\n- Facilities.\n- Estabelecimentos comerciais.\n- Outros ambientes profissionais compatíveis com as características do produto.\n\nÉ especialmente indicado para atividades realizadas em ambientes com pisos lisos e escorregadios, respeitando sempre as condições e exigências específicas de cada atividade profissional.\n\n------------------------------------------------\nIDEAL PARA ÁREA DA SAÚDE\n------------------------------------------------\n\nO Spider Pro também é indicado para profissionais que atuam em hospitais, clínicas e laboratórios.\n\nConforme as informações fornecidas para o produto, o calçado atende às normas de segurança da NR 32 relacionadas à proteção da segurança e saúde dos trabalhadores dos serviços de saúde.\n\n------------------------------------------------\nIDEAL PARA COZINHAS E RESTAURANTES\n------------------------------------------------\n\nEm cozinhas, restaurantes e outros ambientes de alimentação, a presença de pisos lisos exige atenção especial durante a movimentação.\n\nO Spider Pro possui estrutura antiderrapante desenvolvida para proporcionar aderência e auxiliar na redução do risco de escorregamentos durante a rotina profissional.\n\n------------------------------------------------\nFÁCIL LIMPEZA E MANUTENÇÃO\n------------------------------------------------\n\nO TPE Expandido utilizado no calçado apresenta resistência à sujidade, facilitando os cuidados de limpeza e conservação.\n\nA palmilha interna também pode ser removida e lavada separadamente.\n\n------------------------------------------------\nESCOLHA O TAMANHO\n------------------------------------------------\n\nATENÇÃO ANTES DE FINALIZAR A COMPRA:\n\nEste produto possui VARIAÇÕES DE TAMANHO.\n\nSelecione o TAMANHO desejado entre as opções disponíveis no anúncio antes de finalizar o pedido.\n\nSerá enviado exatamente o tamanho selecionado no momento da compra.\n\nConfira atentamente a numeração escolhida antes de concluir o pedido.\n\n------------------------------------------------\nCARACTERÍSTICAS DO PRODUTO\n------------------------------------------------\n\nProduto: Sapato Antiderrapante Profissional\n\nLinha: Spider Pro\n\nCertificado de Aprovação: CA 48583\n\nMaterial: TPE Expandido (Elastômero Termoplástico Expandido)\n\nCaracterísticas do material: Resistente, leve e flexível\n\nSolado: TPE injetado\n\nSistema do solado: Unissola\n\nSolado com salto: Sim\n\nCaracterística antiderrapante: Sim\n\nClassificação informada: SRC\n\nAplicação informada: Pisos cerâmicos e metálicos\n\nPalmilha: EVA\n\nEspessura da palmilha: 4,0 mm\n\nReforço informado: \"Tubox\" de 1,5 mm\n\nPalmilha removível: Sim\n\nPalmilha lavável: Sim\n\nAgentes antimicóticos na palmilha: Sim\n\nAgentes bactericidas na palmilha: Sim\n\nNormas: ABNT NBR ISO, conforme especificação fornecida\n\nNR 32: Atendimento informado para o produto\n\nTamanho: Escolher entre as variações disponíveis no momento da compra\n\n------------------------------------------------\nCONTEÚDO DA EMBALAGEM\n------------------------------------------------\n\n01 PAR de Sapato Antiderrapante Spider Pro CA 48583.\n\n01 PAR de palmilhas internas removíveis, já instalado no calçado.\n\nTAMANHO CONFORME A VARIAÇÃO SELECIONADA NO MOMENTO DA COMPRA.\n\n------------------------------------------------\nGARANTIA\n------------------------------------------------\n\nGarantia informada pelo vendedor: 1 mês.\n\n------------------------------------------------\nCUIDADOS E CONSERVAÇÃO\n------------------------------------------------\n\n- Realize a limpeza regularmente de acordo com as condições de uso.\n- Utilize produtos adequados ao material.\n- Evite produtos químicos agressivos não recomendados para o TPE.\n- A palmilha pode ser removida para limpeza.\n- Deixe o calçado e a palmilha secarem adequadamente antes da utilização.\n- Evite exposição direta a fontes intensas de calor.\n- Armazene em local seco e adequado.\n- Verifique periodicamente as condições do solado e demais componentes.\n- Substitua o calçado quando apresentar desgaste que possa comprometer suas características de utilização.\n\n------------------------------------------------\nINFORMAÇÕES IMPORTANTES\n------------------------------------------------\n\nEste anúncio corresponde a 01 PAR de Sapato Antiderrapante Spider Pro.\n\nCA: 48583.\n\nMATERIAL: TPE EXPANDIDO.\n\nSOLADO: TPE INJETADO NO SISTEMA UNISSOLA.\n\nCLASSIFICAÇÃO ANTIDERRAPANTE INFORMADA: SRC.\n\nPALMILHA: EVA DE 4,0 MM.\n\nPALMILHA REMOVÍVEL E LAVÁVEL.\n\nO TAMANHO DEVE SER ESCOLHIDO NO MOMENTO DA COMPRA.\n\nConfira atentamente a numeração selecionada antes de finalizar o pedido.\n\n------------------------------------------------\nPERGUNTAS FREQUENTES\n------------------------------------------------\n\nÉ UM SAPATO PROFISSIONAL?\n\nSim. O Spider Pro é um calçado desenvolvido para utilização profissional.\n\nQUAL É O CA?\n\nO Certificado de Aprovação informado é CA 48583.\n\nO SAPATO É ANTIDERRAPANTE?\n\nSim. O produto foi desenvolvido para proporcionar aderência e reduzir o risco de escorregamentos.\n\nQUAL É A CLASSIFICAÇÃO ANTIDERRAPANTE?\n\nA classificação informada para o produto é SRC, com indicação para pisos cerâmicos e metálicos.\n\nQUAL É O MATERIAL DO CALÇADO?\n\nO modelo é confeccionado em TPE Expandido, ou Elastômero Termoplástico Expandido.\n\nO SAPATO É FLEXÍVEL?\n\nSim. Flexibilidade está entre as características informadas para o TPE Expandido utilizado no produto.\n\nA PALMILHA É REMOVÍVEL?\n\nSim. A palmilha interna pode ser removida.\n\nA PALMILHA É LAVÁVEL?\n\nSim. A palmilha é informada como higiênica, lavável e removível.\n\nQUAL É A ESPESSURA DA PALMILHA?\n\nA palmilha em EVA possui espessura informada de 4,0 mm.\n\nA PALMILHA POSSUI AGENTES ANTIMICÓTICOS E BACTERICIDAS?\n\nSim. Essas características são informadas para a palmilha deste modelo.\n\nPODE SER UTILIZADO EM HOSPITAL?\n\nSim. Hospitais estão entre as indicações fornecidas para a linha Spider Pro.\n\nPODE SER UTILIZADO EM CLÍNICAS E LABORATÓRIOS?\n\nSim. Clínicas e laboratórios também estão entre as indicações informadas.\n\nPODE SER UTILIZADO EM COZINHA E RESTAURANTE?\n\nSim. Cozinhas e restaurantes estão entre os ambientes de utilização indicados para o produto.\n\nATENDE À NR 32?\n\nConforme as especificações fornecidas para o produto, o calçado atende às normas de segurança da NR 32 relacionadas aos trabalhadores dos serviços de saúde.\n\nPOSSO ESCOLHER O TAMANHO?\n\nSim. Escolha o tamanho desejado entre as variações disponíveis no momento da compra.\n\nQUAL TAMANHO VOU RECEBER?\n\nSerá enviado exatamente o tamanho selecionado no pedido.\n\nQUANTOS PARES ACOMPANHAM O PEDIDO?\n\nO anúncio corresponde a 01 par.\n\n------------------------------------------------\nSPIDER PRO – SEGURANÇA E ADERÊNCIA PARA SUA ROTINA PROFISSIONAL\n------------------------------------------------\n\nO Sapato Antiderrapante Spider Pro CA 48583 combina TPE Expandido, estrutura flexível, solado antiderrapante e palmilha removível em EVA para proporcionar segurança, resistência e conforto durante diferentes atividades profissionais.\n\nIndicado especialmente para ambientes com pisos lisos e escorregadios, como hospitais, clínicas, laboratórios, cozinhas, restaurantes, hotéis e serviços de limpeza.\n\nESCOLHA O TAMANHO DESEJADO NO MOMENTO DA COMPRA!",
+      "dimensions": null,
+      "gross_weight": null
+    },
+    "variation_plan": {
+      "status": "ready",
+      "reason": "Criar variações em: Tamanho.",
+      "analysis": {
+        "ok": true,
+        "should_create_any": true,
+        "summary": "Criar variações em: Tamanho.",
+        "axes": [
+          {
+            "axis": "Cor",
+            "should_create": false,
+            "blocked": false,
+            "block_scope": "none",
+            "block_reason": "",
+            "decision_reason": "Não criar Cor: nenhuma lista clara de 2+ opções escolhíveis.",
+            "options": [],
+            "ignored": []
+          },
+          {
+            "axis": "Tamanho",
+            "should_create": true,
+            "blocked": false,
+            "block_scope": "none",
+            "block_reason": "",
+            "decision_reason": "Criar Tamanho: 11 opções escolhíveis listadas.",
+            "options": [
+              {
+                "value": "33",
+                "stock": 9,
+                "stock_status": "explicit_quantity",
+                "evidence": "33 (9 unidades)"
+              },
+              {
+                "value": "34",
+                "stock": 10,
+                "stock_status": "explicit_quantity",
+                "evidence": "34 (10 unidades)"
+              },
+              {
+                "value": "35",
+                "stock": 19,
+                "stock_status": "explicit_quantity",
+                "evidence": "35 (19 unidades)"
+              },
+              {
+                "value": "36",
+                "stock": 15,
+                "stock_status": "explicit_quantity",
+                "evidence": "36 (15 unidades)"
+              },
+              {
+                "value": "37",
+                "stock": 24,
+                "stock_status": "explicit_quantity",
+                "evidence": "37 (24 unidades)"
+              },
+              {
+                "value": "38",
+                "stock": 26,
+                "stock_status": "explicit_quantity",
+                "evidence": "38 (26 unidades)"
+              },
+              {
+                "value": "39",
+                "stock": 24,
+                "stock_status": "explicit_quantity",
+                "evidence": "39 (24 unidades)"
+              },
+              {
+                "value": "40",
+                "stock": 13,
+                "stock_status": "explicit_quantity",
+                "evidence": "40 (13 unidades)"
+              },
+              {
+                "value": "41",
+                "stock": 5,
+                "stock_status": "explicit_quantity",
+                "evidence": "41 (5 unidades)"
+              },
+              {
+                "value": "42",
+                "stock": 7,
+                "stock_status": "explicit_quantity",
+                "evidence": "42 (7 unidades)"
+              },
+              {
+                "value": "43",
+                "stock": 3,
+                "stock_status": "explicit_quantity",
+                "evidence": "43 (3 unidades)"
+              }
+            ],
+            "ignored": [
+              "Escolher entre as variações disponíveis no momento da compra: frase longa/descritiva",
+              "Escolher entre as variações disponíveis no momento da compra: frase longa/descritiva"
+            ]
+          },
+          {
+            "axis": "Modelo",
+            "should_create": false,
+            "blocked": false,
+            "block_scope": "none",
+            "block_reason": "",
+            "decision_reason": "Não criar Modelo: nenhuma lista clara de 2+ opções escolhíveis.",
+            "options": [],
+            "ignored": []
+          },
+          {
+            "axis": "Medida",
+            "should_create": false,
+            "blocked": false,
+            "block_scope": "none",
+            "block_reason": "",
+            "decision_reason": "Não criar Medida: nenhuma lista clara de 2+ opções escolhíveis.",
+            "options": [],
+            "ignored": []
+          }
+        ],
+        "blockers": []
+      },
+      "entries": [
+        {
+          "axis": "Tamanho",
+          "value": "33",
+          "stock": 9,
+          "stock_status": "explicit_quantity",
+          "evidence": "33 (9 unidades)"
+        },
+        {
+          "axis": "Tamanho",
+          "value": "34",
+          "stock": 10,
+          "stock_status": "explicit_quantity",
+          "evidence": "34 (10 unidades)"
+        },
+        {
+          "axis": "Tamanho",
+          "value": "35",
+          "stock": 19,
+          "stock_status": "explicit_quantity",
+          "evidence": "35 (19 unidades)"
+        },
+        {
+          "axis": "Tamanho",
+          "value": "36",
+          "stock": 15,
+          "stock_status": "explicit_quantity",
+          "evidence": "36 (15 unidades)"
+        },
+        {
+          "axis": "Tamanho",
+          "value": "37",
+          "stock": 24,
+          "stock_status": "explicit_quantity",
+          "evidence": "37 (24 unidades)"
+        },
+        {
+          "axis": "Tamanho",
+          "value": "38",
+          "stock": 26,
+          "stock_status": "explicit_quantity",
+          "evidence": "38 (26 unidades)"
+        },
+        {
+          "axis": "Tamanho",
+          "value": "39",
+          "stock": 24,
+          "stock_status": "explicit_quantity",
+          "evidence": "39 (24 unidades)"
+        },
+        {
+          "axis": "Tamanho",
+          "value": "40",
+          "stock": 13,
+          "stock_status": "explicit_quantity",
+          "evidence": "40 (13 unidades)"
+        },
+        {
+          "axis": "Tamanho",
+          "value": "41",
+          "stock": 5,
+          "stock_status": "explicit_quantity",
+          "evidence": "41 (5 unidades)"
+        },
+        {
+          "axis": "Tamanho",
+          "value": "42",
+          "stock": 7,
+          "stock_status": "explicit_quantity",
+          "evidence": "42 (7 unidades)"
+        },
+        {
+          "axis": "Tamanho",
+          "value": "43",
+          "stock": 3,
+          "stock_status": "explicit_quantity",
+          "evidence": "43 (3 unidades)"
+        }
+      ],
+      "created": 0,
+      "applied": false
+    },
+    "source_url": "https://dropper.dropping.com.br/cliente/produtos/cmusutsym0001jv04qcr65uc5",
+    "updated_at": "2026-11-06T18:26:58.191998+00:00"
+  },
+  "after_state": {
+    "state": "idle",
+    "message": null,
+    "last_action": "import_dry_run",
+    "processed": 1,
+    "success": 1,
+    "failed": 0,
+    "last_preview": [
+      {
+        "sku": "PRODDP2404",
+        "action": "would_repair",
+        "payload": {
+          "nome": "Sapato Segurança Spider Pro Enfermagem Hospital PRODDP2404",
+          "descricaoCurta": "SAPATO ANTIDERRAPANTE SPIDER PRO CA 48583\n\nSegurança, aderência e conforto para profissionais que trabalham em ambientes onde pisos lisos e escorregadios fazem parte da rotina.\n\nO Sapato Antiderrapante Spider Pro é um calçado de uso profissional confeccionado em TPE Expandido (Elastômero Termoplástico Expandido), material desenvolvido para proporcionar resistência, flexibilidade e conforto durante a utilização.\n\nO modelo possui estrutura projetada para reduzir o risco de escorregamentos, oferecendo aderência em pisos cerâmicos e metálicos, conforme classificação SRC informada para o produto.\n\nConta ainda com palmilha interna removível em EVA de 4,0 mm, lavável e desenvolvida com agentes antimicóticos e bactericidas.\n\nPossui Certificado de Aprovação CA 48583.\n\nATENÇÃO: ESCOLHA O TAMANHO DESEJADO ENTRE AS VARIAÇÕES DISPONÍVEIS NO MOMENTO DA COMPRA.\n\nPRINCIPAIS BENEFÍCIOS\n\n- Linha Spider Pro.\n\n- Calçado profissional.\n\n- CA 48583.\n\n- Confeccionado em TPE Expandido.",
+          "descricaoComplementar": "- Linha Spider Pro.\n- Calçado profissional.\n- CA 48583.\n- Confeccionado em TPE Expandido.\n- Material resistente.\n- Leve, macio e flexível.\n- Alta resistência à tração, flexão e rasgamento.\n- Desenvolvido para reduzir o risco de escorregamentos.\n\n<b>Características técnicas</b>\nMaterial: TPE Expandido (Elastômero Termoplástico Expandido)\nSolado: TPE injetado\nPalmilha: EVA\nLinha: Spider Pro\nCertificado de Aprovação: CA 48583\n\nSAPATO ANTIDERRAPANTE SPIDER PRO CA 48583\nSegurança, aderência e conforto para profissionais que trabalham em ambientes onde pisos lisos e escorregadios fazem parte da rotina.\nO Sapato Antiderrapante Spider Pro é um calçado de uso profissional confeccionado em TPE Expandido (Elastômero Termoplástico Expandido), material desenvolvido para proporcionar resistência, flexibilidade e conforto durante a utilização.\nO modelo possui estrutura projetada para reduzir o risco de escorregamentos, oferecendo aderência em pisos cerâmicos e metálicos, conforme classificação SRC informada para o produto.\nConta ainda com palmilha interna removível em EVA de 4,0 mm, lavável e desenvolvida com agentes antimicóticos e bactericidas.\nPossui Certificado de Aprovação CA 48583.\nATENÇÃO: ESCOLHA O TAMANHO DESEJADO ENTRE AS VARIAÇÕES DISPONÍVEIS NO MOMENTO DA COMPRA.\nPRINCIPAIS BENEFÍCIOS\n- Linha Spider Pro.\n- Calçado profissional.\n- CA 48583.\n- Confeccionado em TPE Expandido.\n- Material resistente.\n- Leve, macio e flexível.\n- Alta resistência à tração, flexão e rasgamento.\n- Desenvolvido para reduzir o risco de escorregamentos.\n- Indicado para pisos lisos e escorregadios.\n- Desempenho informado em pisos cerâmicos e metálicos.\n- Classificação SRC.\n- Material resistente à sujidade.\n- Fácil manutenção e limpeza.\n- Palmilha interna removível.\n- Palmilha lavável.\n- Palmilha em EVA de 4,0 mm.\n- Agentes antimicóticos e bactericidas na palmilha.\n- Solado injetado em TPE.\n- Sistema Unissola.\n- Indicado para diferentes ambientes profissionais.\nMATERIAL EM TPE EXPANDIDO\nO Sapato Spider Pro é confeccionado em TPE Expandido, sigla para Elastômero Termoplástico Expandido.\nDe acordo com as especificações fornecidas para o produto, esse material proporciona características importantes para o uso profissional, incluindo:\n- Resistência à tração.\n- Resistência à flexão.\n- Resistência ao rasgamento.\n- Flexibilidade.\n- Durabilidade.\n- Leveza.\nO material também apresenta resistência à sujidade, característica que facilita a conservação e a limpeza do calçado durante a rotina profissional.\nPROTEÇÃO CONTRA ESCORREGAMENTOS\nUm dos principais diferenciais do Spider Pro é sua estrutura desenvolvida para proporcionar aderência ao solo e reduzir o risco de escorregamentos.\nO modelo é indicado para utilização em pisos lisos e escorregadios, inclusive em ambientes profissionais mais exigentes.\nConforme as especificações fornecidas, o desempenho antiderrapante atende pisos cerâmicos e pisos metálicos, com classificação SRC.\nIMPORTANTE: Calçados antiderrapantes ajudam a reduzir o risco de escorregamentos, mas não eliminam completamente a possibilidade de quedas. É necessário manter os cuidados adequados durante a utilização.\nSOLADO EM TPE - SISTEMA UNISSOLA\nO solado possui salto e é injetado em TPE através do sistema Unissola.\nDe acordo com as especificações fornecidas para o produto, essa construção é realizada sem risco de descolamento entre o solado e a estrutura correspondente do calçado.\nPALMILHA INTERNA EM EVA\nO Spider Pro possui palmilha interna em EVA com espessura de 4,0 mm.\nA palmilha conta ainda com reforço denominado &quot;tubox&quot; de 1,5 mm, conforme especificação fornecida para o produto.\nCaracterísticas da palmilha:\n- EVA.\n- Espessura de 4,0 mm.\n- Reforço &quot;tubox&quot; de 1,5 mm.\n- Agentes antimicóticos.\n- Agentes bactericidas.\n- Higiênica.\n- Lavável.\n- Removível.\nA possibilidade de remoção facilita os cuidados de limpeza e conservação da palmilha.\nCONFORTO PARA USO PROFISSIONAL\nAlém das características relacionadas à segurança, a linha Spider Pro foi desenvolvida pensando no conforto durante a rotina profissional.\nO calçado é descrito como:\n- Leve.\n- Macio.\n- Flexível.\nEssas características favorecem sua utilização durante diferentes atividades profissionais.\nCERTIFICADO DE APROVAÇÃO\nCertificado de Aprovação informado para o produto:\nCA 48583\nNORMAS E SEGURANÇA\nConforme as informações fornecidas para o produto, o Spider Pro atende às normas ABNT NBR ISO aplicáveis ao calçado.\nTambém é informado atendimento às normas de segurança da NR 32, relacionadas à segurança e à saúde dos trabalhadores dos serviços de saúde.\nINDICAÇÕES DE USO\nA linha Spider Pro foi desenvolvida para profissionais de diferentes segmentos, incluindo:\n- Hospitais.\n- Clínicas.\n- Laboratórios.\n- Cozinhas.\n- Restaurantes.\n- Hotéis.\n- Serviços de limpeza.\n- Segmento hoteleiro.\n- Facilities.\n- Estabelecimentos comerciais.\n- Outros ambientes profissionais compatíveis com as características do produto.\nÉ especialmente indicado para atividades realizadas em ambientes com pisos lisos e escorregadios, respeitando sempre as condições e exigências específicas de cada atividade profissional.\nIDEAL PARA ÁREA DA SAÚDE\nO Spider Pro também é indicado para profissionais que atuam em hospitais, clínicas e laboratórios.\nConforme as informações fornecidas para o produto, o calçado atende às normas de segurança da NR 32 relacionadas à proteção da segurança e saúde dos trabalhadores dos serviços de saúde.\nIDEAL PARA COZINHAS E RESTAURANTES\nEm cozinhas, restaurantes e outros ambientes de alimentação, a presença de pisos lisos exige atenção especial durante a movimentação.\nO Spider Pro possui estrutura antiderrapante desenvolvida para proporcionar aderência e auxiliar na redução do risco de escorregamentos durante a rotina profissional.\nFÁCIL LIMPEZA E MANUTENÇÃO\nO TPE Expandido utilizado no calçado apresenta resistência à sujidade, facilitando os cuidados de limpeza e conservação.\nA palmilha interna também pode ser removida e lavada separadamente.\nESCOLHA O TAMANHO\nATENÇÃO ANTES DE FINALIZAR A COMPRA:\nEste produto possui VARIAÇÕES DE TAMANHO.\nSelecione o TAMANHO desejado entre as opções disponíveis no anúncio antes de finalizar o pedido.\nSerá enviado exatamente o tamanho selecionado no momento da compra.\nConfira atentamente a numeração escolhida antes de concluir o pedido.\nCARACTERÍSTICAS DO PRODUTO\nProduto: Sapato Antiderrapante Profissional\nLinha: Spider Pro\nCertificado de Aprovação: CA 48583\nMaterial: TPE Expandido (Elastômero Termoplástico Expandido)\nCaracterísticas do material: Resistente, leve e flexível\nSolado: TPE injetado\nSistema do solado: Unissola\nSolado com salto: Sim\nCaracterística antiderrapante: Sim\nClassificação informada: SRC\nAplicação informada: Pisos cerâmicos e metálicos\nPalmilha: EVA\nEspessura da palmilha: 4,0 mm\nReforço informado: &quot;Tubox&quot; de 1,5 mm\nPalmilha removível: Sim\nPalmilha lavável: Sim\nAgentes antimicóticos na palmilha: Sim\nAgentes bactericidas na palmilha: Sim\nNormas: ABNT NBR ISO, conforme especificação fornecida\nNR 32: Atendimento informado para o produto\nTamanho: Escolher entre as variações disponíveis no momento da compra\nCONTEÚDO DA EMBALAGEM\n01 PAR de Sapato Antiderrapante Spider Pro CA 48583.\n01 PAR de palmilhas internas removíveis, já instalado no calçado.\nTAMANHO CONFORME A VARIAÇÃO SELECIONADA NO MOMENTO DA COMPRA.\nGARANTIA\nGarantia informada pelo vendedor: 1 mês.\nCUIDADOS E CONSERVAÇÃO\n- Realize a limpeza regularmente de acordo com as condições de uso.\n- Utilize produtos adequados ao material.\n- Evite produtos químicos agressivos não recomendados para o TPE.\n- A palmilha pode ser removida para limpeza.\n- Deixe o calçado e a palmilha secarem adequadamente antes da utilização.\n- Evite exposição direta a fontes intensas de calor.\n- Armazene em local seco e adequado.\n- Verifique periodicamente as condições do solado e demais componentes.\n- Substitua o calçado quando apresentar desgaste que possa comprometer suas características de utilização.\nINFORMAÇÕES IMPORTANTES\nEste anúncio corresponde a 01 PAR de Sapato Antiderrapante Spider Pro.\nCA: 48583.\nMATERIAL: TPE EXPANDIDO.\nSOLADO: TPE INJETADO NO SISTEMA UNISSOLA.\nCLASSIFICAÇÃO ANTIDERRAPANTE INFORMADA: SRC.\nPALMILHA: EVA DE 4,0 MM.\nPALMILHA REMOVÍVEL E LAVÁVEL.\nO TAMANHO DEVE SER ESCOLHIDO NO MOMENTO DA COMPRA.\nConfira atentamente a numeração selecionada antes de finalizar o pedido.\nPERGUNTAS FREQUENTES\nÉ UM SAPATO PROFISSIONAL?\nSim. O Spider Pro é um calçado desenvolvido para utilização profissional.\nQUAL É O CA?\nO Certificado de Aprovação informado é CA 48583.\nO SAPATO É ANTIDERRAPANTE?\nSim. O produto foi desenvolvido para proporcionar aderência e reduzir o risco de escorregamentos.\nQUAL É A CLASSIFICAÇÃO ANTIDERRAPANTE?\nA classificação informada para o produto é SRC, com indicação para pisos cerâmicos e metálicos.\nQUAL É O MATERIAL DO CALÇADO?\nO modelo é confeccionado em TPE Expandido, ou Elastômero Termoplástico Expandido.\nO SAPATO É FLEXÍVEL?\nSim. Flexibilidade está entre as características informadas para o TPE Expandido utilizado no produto.\nA PALMILHA É REMOVÍVEL?\nSim. A palmilha interna pode ser removida.\nA PALMILHA É LAVÁVEL?\nSim. A palmilha é informada como higiênica, lavável e removível.\nQUAL É A ESPESSURA DA PALMILHA?\nA palmilha em EVA possui espessura informada de 4,0 mm.\nA PALMILHA POSSUI AGENTES ANTIMICÓTICOS E BACTERICIDAS?\nSim. Essas características são informadas para a palmilha deste modelo.\nPODE SER UTILIZADO EM HOSPITAL?\nSim. Hospitais estão entre as indicações fornecidas para a linha Spider Pro.\nPODE SER UTILIZADO EM CLÍNICAS E LABORATÓRIOS?\nSim. Clínicas e laboratórios também estão entre as indicações informadas.\nPODE SER UTILIZADO EM COZINHA E RESTAURANTE?\nSim. Cozinhas e restaurantes estão entre os ambientes de utilização indicados para o produto.\nATENDE À NR 32?\nConforme as especificações fornecidas para o produto, o calçado atende às normas de segurança da NR 32 relacionadas aos trabalhadores dos serviços de saúde.\nPOSSO ESCOLHER O TAMANHO?\nSim. Escolha o tamanho desejado entre as variações disponíveis no momento da compra.\nQUAL TAMANHO VOU RECEBER?\nSerá enviado exatamente o tamanho selecionado no pedido.\nQUANTOS PARES ACOMPANHAM O PEDIDO?\nO anúncio corresponde a 01 par.\nSPIDER PRO – SEGURANÇA E ADERÊNCIA PARA SUA ROTINA PROFISSIONAL\nO Sapato Antiderrapante Spider Pro CA 48583 combina TPE Expandido, estrutura flexível, solado antiderrapante e palmilha removível em EVA para proporcionar segurança, resistência e conforto durante diferentes atividades profissionais.\nIndicado especialmente para ambientes com pisos lisos e escorregadios, como hospitais, clínicas, laboratórios, cozinhas, restaurantes, hotéis e serviços de limpeza.\nESCOLHA O TAMANHO DESEJADO NO MOMENTO DA COMPRA!",
+          "condicao": 1,
+          "tipoProducao": "T",
+          "marca": "Monseg",
+          "tributacao": {
+            "origem": 0,
+            "nFCI": "",
+            "ncm": "6404.11.00",
+            "cest": "",
+            "codigoListaServicos": "",
+            "spedTipoItem": "",
+            "codigoItem": "",
+            "percentualTributos": 0,
+            "valorBaseStRetencao": 0,
+            "valorStRetencao": 0,
+            "valorICMSSubstituto": 0,
+            "codigoExcecaoTipi": "0",
+            "classeEnquadramentoIpi": "",
+            "valorIpiFixo": 0,
+            "codigoSeloIpi": "",
+            "valorPisFixo": 0,
+            "valorCofinsFixo": 0,
+            "codigoANP": "",
+            "descricaoANP": "",
+            "percentualGLP": 0,
+            "percentualGasNacional": 0,
+            "percentualGasImportado": 0,
+            "valorPartida": 0,
+            "tipoArmamento": 0,
+            "descricaoCompletaArmamento": "",
+            "dadosAdicionais": "",
+            "grupoProduto": {
+              "id": 0
+            }
+          },
+          "gtin": "2005400969580",
+          "preco": 85.5
+        },
+        "issues": [
+          "Dimensões logísticas não informadas; medidas técnicas não foram usadas como embalagem.",
+          "Peso bruto não informado; nenhum peso fictício aplicado."
+        ],
+        "variation_plan": {
+          "status": "ready",
+          "reason": "Criar variações em: Tamanho.",
+          "analysis": {
+            "ok": true,
+            "should_create_any": true,
+            "summary": "Criar variações em: Tamanho.",
+            "axes": [
+              {
+                "axis": "Cor",
+                "should_create": false,
+                "blocked": false,
+                "block_scope": "none",
+                "block_reason": "",
+                "decision_reason": "Não criar Cor: nenhuma lista clara de 2+ opções escolhíveis.",
+                "options": [],
+                "ignored": []
+              },
+              {
+                "axis": "Tamanho",
+                "should_create": true,
+                "blocked": false,
+                "block_scope": "none",
+                "block_reason": "",
+                "decision_reason": "Criar Tamanho: 11 opções escolhíveis listadas.",
+                "options": [
+                  {
+                    "value": "33",
+                    "stock": 9,
+                    "stock_status": "explicit_quantity",
+                    "evidence": "33 (9 unidades)"
+                  },
+                  {
+                    "value": "34",
+                    "stock": 10,
+                    "stock_status": "explicit_quantity",
+                    "evidence": "34 (10 unidades)"
+                  },
+                  {
+                    "value": "35",
+                    "stock": 19,
+                    "stock_status": "explicit_quantity",
+                    "evidence": "35 (19 unidades)"
+                  },
+                  {
+                    "value": "36",
+                    "stock": 15,
+                    "stock_status": "explicit_quantity",
+                    "evidence": "36 (15 unidades)"
+                  },
+                  {
+                    "value": "37",
+                    "stock": 24,
+                    "stock_status": "explicit_quantity",
+                    "evidence": "37 (24 unidades)"
+                  },
+                  {
+                    "value": "38",
+                    "stock": 26,
+                    "stock_status": "explicit_quantity",
+                    "evidence": "38 (26 unidades)"
+                  },
+                  {
+                    "value": "39",
+                    "stock": 24,
+                    "stock_status": "explicit_quantity",
+                    "evidence": "39 (24 unidades)"
+                  },
+                  {
+                    "value": "40",
+                    "stock": 13,
+                    "stock_status": "explicit_quantity",
+                    "evidence": "40 (13 unidades)"
+                  },
+                  {
+                    "value": "41",
+                    "stock": 5,
+                    "stock_status": "explicit_quantity",
+                    "evidence": "41 (5 unidades)"
+                  },
+                  {
+                    "value": "42",
+                    "stock": 7,
+                    "stock_status": "explicit_quantity",
+                    "evidence": "42 (7 unidades)"
+                  },
+                  {
+                    "value": "43",
+                    "stock": 3,
+                    "stock_status": "explicit_quantity",
+                    "evidence": "43 (3 unidades)"
+                  }
+                ],
+                "ignored": [
+                  "Escolher entre as variações disponíveis no momento da compra: frase longa/descritiva",
+                  "Escolher entre as variações disponíveis no momento da compra: frase longa/descritiva"
+                ]
+              },
+              {
+                "axis": "Modelo",
+                "should_create": false,
+                "blocked": false,
+                "block_scope": "none",
+                "block_reason": "",
+                "decision_reason": "Não criar Modelo: nenhuma lista clara de 2+ opções escolhíveis.",
+                "options": [],
+                "ignored": []
+              },
+              {
+                "axis": "Medida",
+                "should_create": false,
+                "blocked": false,
+                "block_scope": "none",
+                "block_reason": "",
+                "decision_reason": "Não criar Medida: nenhuma lista clara de 2+ opções escolhíveis.",
+                "options": [],
+                "ignored": []
+              }
+            ],
+            "blockers": []
+          },
+          "entries": [
+            {
+              "axis": "Tamanho",
+              "value": "33",
+              "stock": 9,
+              "stock_status": "explicit_quantity",
+              "evidence": "33 (9 unidades)"
+            },
+            {
+              "axis": "Tamanho",
+              "value": "34",
+              "stock": 10,
+              "stock_status": "explicit_quantity",
+              "evidence": "34 (10 unidades)"
+            },
+            {
+              "axis": "Tamanho",
+              "value": "35",
+              "stock": 19,
+              "stock_status": "explicit_quantity",
+              "evidence": "35 (19 unidades)"
+            },
+            {
+              "axis": "Tamanho",
+              "value": "36",
+              "stock": 15,
+              "stock_status": "explicit_quantity",
+              "evidence": "36 (15 unidades)"
+            },
+            {
+              "axis": "Tamanho",
+              "value": "37",
+              "stock": 24,
+              "stock_status": "explicit_quantity",
+              "evidence": "37 (24 unidades)"
+            },
+            {
+              "axis": "Tamanho",
+              "value": "38",
+              "stock": 26,
+              "stock_status": "explicit_quantity",
+              "evidence": "38 (26 unidades)"
+            },
+            {
+              "axis": "Tamanho",
+              "value": "39",
+              "stock": 24,
+              "stock_status": "explicit_quantity",
+              "evidence": "39 (24 unidades)"
+            },
+            {
+              "axis": "Tamanho",
+              "value": "40",
+              "stock": 13,
+              "stock_status": "explicit_quantity",
+              "evidence": "40 (13 unidades)"
+            },
+            {
+              "axis": "Tamanho",
+              "value": "41",
+              "stock": 5,
+              "stock_status": "explicit_quantity",
+              "evidence": "41 (5 unidades)"
+            },
+            {
+              "axis": "Tamanho",
+              "value": "42",
+              "stock": 7,
+              "stock_status": "explicit_quantity",
+              "evidence": "42 (7 unidades)"
+            },
+            {
+              "axis": "Tamanho",
+              "value": "43",
+              "stock": 3,
+              "stock_status": "explicit_quantity",
+              "evidence": "43 (3 unidades)"
+            }
+          ],
+          "created": 0,
+          "applied": false
+        },
+        "content_mode": "source",
+        "stock": 155,
+        "photos": 12,
+        "facts": {
+          "brand": "Monseg",
+          "category": "Calçado de Segurança",
+          "ncm": "6404.11.00",
+          "gtin": "2005400969580",
+          "stock": 155,
+          "technical": {
+            "Material": "TPE Expandido (Elastômero Termoplástico Expandido)",
+            "Solado": "TPE injetado",
+            "Palmilha": "EVA",
+            "Linha": "Spider Pro",
+            "Certificado de Aprovação": "CA 48583"
+          },
+          "children": [
+            {
+              "value": "33",
+              "axis": "Tamanho",
+              "supplier_sku": "PRODDP2405",
+              "stock": 9
+            },
+            {
+              "value": "34",
+              "axis": "Tamanho",
+              "supplier_sku": "PRODDP2406",
+              "stock": 10
+            },
+            {
+              "value": "35",
+              "axis": "Tamanho",
+              "supplier_sku": "PRODDP2407",
+              "stock": 19
+            },
+            {
+              "value": "36",
+              "axis": "Tamanho",
+              "supplier_sku": "PRODDP2408",
+              "stock": 15
+            },
+            {
+              "value": "37",
+              "axis": "Tamanho",
+              "supplier_sku": "PRODDP2409",
+              "stock": 24
+            },
+            {
+              "value": "38",
+              "axis": "Tamanho",
+              "supplier_sku": "PRODDP2410",
+              "stock": 26
+            },
+            {
+              "value": "39",
+              "axis": "Tamanho",
+              "supplier_sku": "PRODDP2411",
+              "stock": 24
+            },
+            {
+              "value": "40",
+              "axis": "Tamanho",
+              "supplier_sku": "PRODDP2412",
+              "stock": 13
+            },
+            {
+              "value": "41",
+              "axis": "Tamanho",
+              "supplier_sku": "PRODDP2413",
+              "stock": 5
+            },
+            {
+              "value": "42",
+              "axis": "Tamanho",
+              "supplier_sku": "PRODDP2414",
+              "stock": 7
+            },
+            {
+              "value": "43",
+              "axis": "Tamanho",
+              "supplier_sku": "PRODDP2415",
+              "stock": 3
+            }
+          ],
+          "description": "SAPATO ANTIDERRAPANTE SPIDER PRO CA 48583\n\nSegurança, aderência e conforto para profissionais que trabalham em ambientes onde pisos lisos e escorregadios fazem parte da rotina.\n\nO Sapato Antiderrapante Spider Pro é um calçado de uso profissional confeccionado em TPE Expandido (Elastômero Termoplástico Expandido), material desenvolvido para proporcionar resistência, flexibilidade e conforto durante a utilização.\n\nO modelo possui estrutura projetada para reduzir o risco de escorregamentos, oferecendo aderência em pisos cerâmicos e metálicos, conforme classificação SRC informada para o produto.\n\nConta ainda com palmilha interna removível em EVA de 4,0 mm, lavável e desenvolvida com agentes antimicóticos e bactericidas.\n\nPossui Certificado de Aprovação CA 48583.\n\nATENÇÃO: ESCOLHA O TAMANHO DESEJADO ENTRE AS VARIAÇÕES DISPONÍVEIS NO MOMENTO DA COMPRA.\n\n------------------------------------------------\nPRINCIPAIS BENEFÍCIOS\n------------------------------------------------\n\n- Linha Spider Pro.\n- Calçado profissional.\n- CA 48583.\n- Confeccionado em TPE Expandido.\n- Material resistente.\n- Leve, macio e flexível.\n- Alta resistência à tração, flexão e rasgamento.\n- Desenvolvido para reduzir o risco de escorregamentos.\n- Indicado para pisos lisos e escorregadios.\n- Desempenho informado em pisos cerâmicos e metálicos.\n- Classificação SRC.\n- Material resistente à sujidade.\n- Fácil manutenção e limpeza.\n- Palmilha interna removível.\n- Palmilha lavável.\n- Palmilha em EVA de 4,0 mm.\n- Agentes antimicóticos e bactericidas na palmilha.\n- Solado injetado em TPE.\n- Sistema Unissola.\n- Indicado para diferentes ambientes profissionais.\n\n------------------------------------------------\nMATERIAL EM TPE EXPANDIDO\n------------------------------------------------\n\nO Sapato Spider Pro é confeccionado em TPE Expandido, sigla para Elastômero Termoplástico Expandido.\n\nDe acordo com as especificações fornecidas para o produto, esse material proporciona características importantes para o uso profissional, incluindo:\n\n- Resistência à tração.\n- Resistência à flexão.\n- Resistência ao rasgamento.\n- Flexibilidade.\n- Durabilidade.\n- Leveza.\n\nO material também apresenta resistência à sujidade, característica que facilita a conservação e a limpeza do calçado durante a rotina profissional.\n\n------------------------------------------------\nPROTEÇÃO CONTRA ESCORREGAMENTOS\n------------------------------------------------\n\nUm dos principais diferenciais do Spider Pro é sua estrutura desenvolvida para proporcionar aderência ao solo e reduzir o risco de escorregamentos.\n\nO modelo é indicado para utilização em pisos lisos e escorregadios, inclusive em ambientes profissionais mais exigentes.\n\nConforme as especificações fornecidas, o desempenho antiderrapante atende pisos cerâmicos e pisos metálicos, com classificação SRC.\n\nIMPORTANTE: Calçados antiderrapantes ajudam a reduzir o risco de escorregamentos, mas não eliminam completamente a possibilidade de quedas. É necessário manter os cuidados adequados durante a utilização.\n\n------------------------------------------------\nSOLADO EM TPE - SISTEMA UNISSOLA\n------------------------------------------------\n\nO solado possui salto e é injetado em TPE através do sistema Unissola.\n\nDe acordo com as especificações fornecidas para o produto, essa construção é realizada sem risco de descolamento entre o solado e a estrutura correspondente do calçado.\n\n------------------------------------------------\nPALMILHA INTERNA EM EVA\n------------------------------------------------\n\nO Spider Pro possui palmilha interna em EVA com espessura de 4,0 mm.\n\nA palmilha conta ainda com reforço denominado \"tubox\" de 1,5 mm, conforme especificação fornecida para o produto.\n\nCaracterísticas da palmilha:\n\n- EVA.\n- Espessura de 4,0 mm.\n- Reforço \"tubox\" de 1,5 mm.\n- Agentes antimicóticos.\n- Agentes bactericidas.\n- Higiênica.\n- Lavável.\n- Removível.\n\nA possibilidade de remoção facilita os cuidados de limpeza e conservação da palmilha.\n\n------------------------------------------------\nCONFORTO PARA USO PROFISSIONAL\n------------------------------------------------\n\nAlém das características relacionadas à segurança, a linha Spider Pro foi desenvolvida pensando no conforto durante a rotina profissional.\n\nO calçado é descrito como:\n\n- Leve.\n- Macio.\n- Flexível.\n\nEssas características favorecem sua utilização durante diferentes atividades profissionais.\n\n------------------------------------------------\nCERTIFICADO DE APROVAÇÃO\n------------------------------------------------\n\nCertificado de Aprovação informado para o produto:\n\nCA 48583\n\n------------------------------------------------\nNORMAS E SEGURANÇA\n------------------------------------------------\n\nConforme as informações fornecidas para o produto, o Spider Pro atende às normas ABNT NBR ISO aplicáveis ao calçado.\n\nTambém é informado atendimento às normas de segurança da NR 32, relacionadas à segurança e à saúde dos trabalhadores dos serviços de saúde.\n\n------------------------------------------------\nINDICAÇÕES DE USO\n------------------------------------------------\n\nA linha Spider Pro foi desenvolvida para profissionais de diferentes segmentos, incluindo:\n\n- Hospitais.\n- Clínicas.\n- Laboratórios.\n- Cozinhas.\n- Restaurantes.\n- Hotéis.\n- Serviços de limpeza.\n- Segmento hoteleiro.\n- Facilities.\n- Estabelecimentos comerciais.\n- Outros ambientes profissionais compatíveis com as características do produto.\n\nÉ especialmente indicado para atividades realizadas em ambientes com pisos lisos e escorregadios, respeitando sempre as condições e exigências específicas de cada atividade profissional.\n\n------------------------------------------------\nIDEAL PARA ÁREA DA SAÚDE\n------------------------------------------------\n\nO Spider Pro também é indicado para profissionais que atuam em hospitais, clínicas e laboratórios.\n\nConforme as informações fornecidas para o produto, o calçado atende às normas de segurança da NR 32 relacionadas à proteção da segurança e saúde dos trabalhadores dos serviços de saúde.\n\n------------------------------------------------\nIDEAL PARA COZINHAS E RESTAURANTES\n------------------------------------------------\n\nEm cozinhas, restaurantes e outros ambientes de alimentação, a presença de pisos lisos exige atenção especial durante a movimentação.\n\nO Spider Pro possui estrutura antiderrapante desenvolvida para proporcionar aderência e auxiliar na redução do risco de escorregamentos durante a rotina profissional.\n\n------------------------------------------------\nFÁCIL LIMPEZA E MANUTENÇÃO\n------------------------------------------------\n\nO TPE Expandido utilizado no calçado apresenta resistência à sujidade, facilitando os cuidados de limpeza e conservação.\n\nA palmilha interna também pode ser removida e lavada separadamente.\n\n------------------------------------------------\nESCOLHA O TAMANHO\n------------------------------------------------\n\nATENÇÃO ANTES DE FINALIZAR A COMPRA:\n\nEste produto possui VARIAÇÕES DE TAMANHO.\n\nSelecione o TAMANHO desejado entre as opções disponíveis no anúncio antes de finalizar o pedido.\n\nSerá enviado exatamente o tamanho selecionado no momento da compra.\n\nConfira atentamente a numeração escolhida antes de concluir o pedido.\n\n------------------------------------------------\nCARACTERÍSTICAS DO PRODUTO\n------------------------------------------------\n\nProduto: Sapato Antiderrapante Profissional\n\nLinha: Spider Pro\n\nCertificado de Aprovação: CA 48583\n\nMaterial: TPE Expandido (Elastômero Termoplástico Expandido)\n\nCaracterísticas do material: Resistente, leve e flexível\n\nSolado: TPE injetado\n\nSistema do solado: Unissola\n\nSolado com salto: Sim\n\nCaracterística antiderrapante: Sim\n\nClassificação informada: SRC\n\nAplicação informada: Pisos cerâmicos e metálicos\n\nPalmilha: EVA\n\nEspessura da palmilha: 4,0 mm\n\nReforço informado: \"Tubox\" de 1,5 mm\n\nPalmilha removível: Sim\n\nPalmilha lavável: Sim\n\nAgentes antimicóticos na palmilha: Sim\n\nAgentes bactericidas na palmilha: Sim\n\nNormas: ABNT NBR ISO, conforme especificação fornecida\n\nNR 32: Atendimento informado para o produto\n\nTamanho: Escolher entre as variações disponíveis no momento da compra\n\n------------------------------------------------\nCONTEÚDO DA EMBALAGEM\n------------------------------------------------\n\n01 PAR de Sapato Antiderrapante Spider Pro CA 48583.\n\n01 PAR de palmilhas internas removíveis, já instalado no calçado.\n\nTAMANHO CONFORME A VARIAÇÃO SELECIONADA NO MOMENTO DA COMPRA.\n\n------------------------------------------------\nGARANTIA\n------------------------------------------------\n\nGarantia informada pelo vendedor: 1 mês.\n\n------------------------------------------------\nCUIDADOS E CONSERVAÇÃO\n------------------------------------------------\n\n- Realize a limpeza regularmente de acordo com as condições de uso.\n- Utilize produtos adequados ao material.\n- Evite produtos químicos agressivos não recomendados para o TPE.\n- A palmilha pode ser removida para limpeza.\n- Deixe o calçado e a palmilha secarem adequadamente antes da utilização.\n- Evite exposição direta a fontes intensas de calor.\n- Armazene em local seco e adequado.\n- Verifique periodicamente as condições do solado e demais componentes.\n- Substitua o calçado quando apresentar desgaste que possa comprometer suas características de utilização.\n\n------------------------------------------------\nINFORMAÇÕES IMPORTANTES\n------------------------------------------------\n\nEste anúncio corresponde a 01 PAR de Sapato Antiderrapante Spider Pro.\n\nCA: 48583.\n\nMATERIAL: TPE EXPANDIDO.\n\nSOLADO: TPE INJETADO NO SISTEMA UNISSOLA.\n\nCLASSIFICAÇÃO ANTIDERRAPANTE INFORMADA: SRC.\n\nPALMILHA: EVA DE 4,0 MM.\n\nPALMILHA REMOVÍVEL E LAVÁVEL.\n\nO TAMANHO DEVE SER ESCOLHIDO NO MOMENTO DA COMPRA.\n\nConfira atentamente a numeração selecionada antes de finalizar o pedido.\n\n------------------------------------------------\nPERGUNTAS FREQUENTES\n------------------------------------------------\n\nÉ UM SAPATO PROFISSIONAL?\n\nSim. O Spider Pro é um calçado desenvolvido para utilização profissional.\n\nQUAL É O CA?\n\nO Certificado de Aprovação informado é CA 48583.\n\nO SAPATO É ANTIDERRAPANTE?\n\nSim. O produto foi desenvolvido para proporcionar aderência e reduzir o risco de escorregamentos.\n\nQUAL É A CLASSIFICAÇÃO ANTIDERRAPANTE?\n\nA classificação informada para o produto é SRC, com indicação para pisos cerâmicos e metálicos.\n\nQUAL É O MATERIAL DO CALÇADO?\n\nO modelo é confeccionado em TPE Expandido, ou Elastômero Termoplástico Expandido.\n\nO SAPATO É FLEXÍVEL?\n\nSim. Flexibilidade está entre as características informadas para o TPE Expandido utilizado no produto.\n\nA PALMILHA É REMOVÍVEL?\n\nSim. A palmilha interna pode ser removida.\n\nA PALMILHA É LAVÁVEL?\n\nSim. A palmilha é informada como higiênica, lavável e removível.\n\nQUAL É A ESPESSURA DA PALMILHA?\n\nA palmilha em EVA possui espessura informada de 4,0 mm.\n\nA PALMILHA POSSUI AGENTES ANTIMICÓTICOS E BACTERICIDAS?\n\nSim. Essas características são informadas para a palmilha deste modelo.\n\nPODE SER UTILIZADO EM HOSPITAL?\n\nSim. Hospitais estão entre as indicações fornecidas para a linha Spider Pro.\n\nPODE SER UTILIZADO EM CLÍNICAS E LABORATÓRIOS?\n\nSim. Clínicas e laboratórios também estão entre as indicações informadas.\n\nPODE SER UTILIZADO EM COZINHA E RESTAURANTE?\n\nSim. Cozinhas e restaurantes estão entre os ambientes de utilização indicados para o produto.\n\nATENDE À NR 32?\n\nConforme as especificações fornecidas para o produto, o calçado atende às normas de segurança da NR 32 relacionadas aos trabalhadores dos serviços de saúde.\n\nPOSSO ESCOLHER O TAMANHO?\n\nSim. Escolha o tamanho desejado entre as variações disponíveis no momento da compra.\n\nQUAL TAMANHO VOU RECEBER?\n\nSerá enviado exatamente o tamanho selecionado no pedido.\n\nQUANTOS PARES ACOMPANHAM O PEDIDO?\n\nO anúncio corresponde a 01 par.\n\n------------------------------------------------\nSPIDER PRO – SEGURANÇA E ADERÊNCIA PARA SUA ROTINA PROFISSIONAL\n------------------------------------------------\n\nO Sapato Antiderrapante Spider Pro CA 48583 combina TPE Expandido, estrutura flexível, solado antiderrapante e palmilha removível em EVA para proporcionar segurança, resistência e conforto durante diferentes atividades profissionais.\n\nIndicado especialmente para ambientes com pisos lisos e escorregadios, como hospitais, clínicas, laboratórios, cozinhas, restaurantes, hotéis e serviços de limpeza.\n\nESCOLHA O TAMANHO DESEJADO NO MOMENTO DA COMPRA!",
+          "dimensions": null,
+          "gross_weight": null
+        },
+        "image_urls": [
+          "https://orgbling.s3.amazonaws.com/5e64aeb45945b7c19ef979768eb0b581/383426f5c97595ad1b1e702b3eeb50ca?AWSAccessKeyId=AKIATCLMSGFXTAGX6WUM&Expires=1794594643&Signature=F12rWSVN3Al%2B7D44X2NI8VwR8ok%3D",
+          "https://orgbling.s3.amazonaws.com/5e64aeb45945b7c19ef979768eb0b581/be2da2a20c60519d0d788b197348aef4?AWSAccessKeyId=AKIATCLMSGFXTAGX6WUM&Expires=1794594643&Signature=1gzV6XSgbg6lG9SMJsK8S27t7M0%3D",
+          "https://orgbling.s3.amazonaws.com/5e64aeb45945b7c19ef979768eb0b581/4cefda4e8c79676d66f0c821cd70af29?AWSAccessKeyId=AKIATCLMSGFXTAGX6WUM&Expires=1794594643&Signature=wGdOtLxddz92c5MrjCdAdDXYVgA%3D",
+          "https://orgbling.s3.amazonaws.com/5e64aeb45945b7c19ef979768eb0b581/5ff8a40efa9eef15a590213ada9cf837?AWSAccessKeyId=AKIATCLMSGFXTAGX6WUM&Expires=1794594643&Signature=iMvu8m7sBSSXqu9ir2QMV6SZXNk%3D",
+          "https://orgbling.s3.amazonaws.com/5e64aeb45945b7c19ef979768eb0b581/94cb321ec81544b04ce6d41bf7f7607f?AWSAccessKeyId=AKIATCLMSGFXTAGX6WUM&Expires=1794594643&Signature=XQSbnWf%2FiKAwZPfq32yaR4zWu38%3D",
+          "https://orgbling.s3.amazonaws.com/5e64aeb45945b7c19ef979768eb0b581/f5dba26d8d79f861b6f4f3fef52e66ae?AWSAccessKeyId=AKIATCLMSGFXTAGX6WUM&Expires=1794594643&Signature=6iWEh3lgrP2o%2B32MXHEHmfUZB0w%3D",
+          "https://orgbling.s3.amazonaws.com/5e64aeb45945b7c19ef979768eb0b581/f5da6b56c4df9f0698b7637773275ff4?AWSAccessKeyId=AKIATCLMSGFXTAGX6WUM&Expires=1794594643&Signature=hKXpRDDhG%2FmzGP2RmW9hP51%2BKo0%3D",
+          "https://orgbling.s3.amazonaws.com/5e64aeb45945b7c19ef979768eb0b581/69710a071041c942ffd5eaa2b8d393d1?AWSAccessKeyId=AKIATCLMSGFXTAGX6WUM&Expires=1794594643&Signature=juX%2Bm8Fy5B3QB6vGAl8WUFSFsVs%3D",
+          "https://orgbling.s3.amazonaws.com/5e64aeb45945b7c19ef979768eb0b581/f9188ef6737a55c57337420935dac52d?AWSAccessKeyId=AKIATCLMSGFXTAGX6WUM&Expires=1794594643&Signature=m6YWBLNGgfPOkmvWD4txk5%2BZ22Q%3D",
+          "https://orgbling.s3.amazonaws.com/5e64aeb45945b7c19ef979768eb0b581/2062b0c96c55ce5af2d4aa900bc29129?AWSAccessKeyId=AKIATCLMSGFXTAGX6WUM&Expires=1794594643&Signature=FYYrI7cI%2Fq4OGSqXZ4YOchykr0A%3D",
+          "https://orgbling.s3.amazonaws.com/5e64aeb45945b7c19ef979768eb0b581/4699e6378b002a4499189515ee26a523?AWSAccessKeyId=AKIATCLMSGFXTAGX6WUM&Expires=1794594643&Signature=0%2B7%2BF8Wj8fo2XvZojJpYuDBafDM%3D",
+          "https://orgbling.s3.amazonaws.com/5e64aeb45945b7c19ef979768eb0b581/bca6bae98537ec4f7fc95253669eede1?AWSAccessKeyId=AKIATCLMSGFXTAGX6WUM&Expires=1794594643&Signature=kJkSnEvxCILI8UlKYe51bHq4Gu8%3D"
+        ]
+      }
+    ]
+  },
+  "dropper_logs": [
+    {
+      "created_at": "2026-11-06T18:30:47.003138+00:00",
+      "level": "success",
+      "message": "Dropper simulação: 1 itens; 0 falhas/pendências"
+    },
+    {
+      "created_at": "2026-11-06T18:30:38.298669+00:00",
+      "level": "success",
+      "message": "Dropper: login OK"
+    },
+    {
+      "created_at": "2026-11-06T18:30:32.819766+00:00",
+      "level": "info",
+      "message": "Dropper: abrindo login..."
+    },
+    {
+      "created_at": "2026-11-06T18:27:01.312946+00:00",
+      "level": "success",
+      "message": "Dropper simulação: 1 itens; 0 falhas/pendências"
+    },
+    {
+      "created_at": "2026-11-06T18:26:54.404462+00:00",
+      "level": "success",
+      "message": "Dropper: login OK"
+    },
+    {
+      "created_at": "2026-11-06T18:26:48.800627+00:00",
+      "level": "info",
+      "message": "Dropper: abrindo login..."
+    },
+    {
+      "created_at": "2026-11-06T18:24:07.984123+00:00",
+      "level": "warning",
+      "message": "Dropper simulação: 1 itens; 1 falhas/pendências"
+    },
+    {
+      "created_at": "2026-11-06T18:24:07.935995+00:00",
+      "level": "error",
+      "message": "Dropper: login falhou"
+    },
+    {
+      "created_at": "2026-11-06T18:24:05.432084+00:00",
+      "level": "warning",
+      "message": "Dropper: formulário enviado, mas redirecionamento não confirmado no prazo. Sem nova tentativa automática."
+    },
+    {
+      "created_at": "2026-11-06T18:23:19.113455+00:00",
+      "level": "info",
+      "message": "Dropper: abrindo login..."
+    },
+    {
+      "created_at": "2026-11-06T18:13:10.942263+00:00",
+      "level": "success",
+      "message": "Dropper simulação: 1 itens; 0 falhas/pendências"
+    },
+    {
+      "created_at": "2026-11-06T18:13:03.955419+00:00",
+      "level": "success",
+      "message": "Dropper: login OK"
+    },
+    {
+      "created_at": "2026-11-06T18:12:57.773795+00:00",
+      "level": "info",
+      "message": "Dropper: abrindo login..."
+    },
+    {
+      "created_at": "2026-11-06T17:50:21.071591+00:00",
+      "level": "success",
+      "message": "Dropper: login OK"
+    },
+    {
+      "created_at": "2026-11-06T17:50:14.974297+00:00",
+      "level": "info",
+      "message": "Dropper: abrindo login..."
+    },
+    {
+      "created_at": "2026-11-06T17:25:18.386026+00:00",
+      "level": "warning",
+      "message": "Dropper importação: 5 itens; 5 falhas/pendências"
+    },
+    {
+      "created_at": "2026-11-06T17:20:47.302507+00:00",
+      "level": "success",
+      "message": "Dropper: login OK"
+    },
+    {
+      "created_at": "2026-11-06T17:20:42.119059+00:00",
+      "level": "info",
+      "message": "Dropper: abrindo login..."
+    },
+    {
+      "created_at": "2026-11-06T17:03:08.228361+00:00",
+      "level": "warning",
+      "message": "Dropper importação: 1 itens; 1 falhas/pendências"
+    },
+    {
+      "created_at": "2026-11-06T17:00:59.919266+00:00",
+      "level": "success",
+      "message": "Dropper: login OK"
+    },
+    {
+      "created_at": "2026-11-06T17:00:53.643880+00:00",
+      "level": "info",
+      "message": "Dropper: abrindo login..."
+    },
+    {
+      "created_at": "2026-11-06T16:26:12.170418+00:00",
+      "level": "error",
+      "message": "Dropper import falhou: Não foi possível atualizar os dados no Dropper; nenhum estoque será presumido."
+    },
+    {
+      "created_at": "2026-11-06T16:26:12.128484+00:00",
+      "level": "error",
+      "message": "Dropper: login falhou"
+    },
+    {
+      "created_at": "2026-11-06T16:25:23.843654+00:00",
+      "level": "info",
+      "message": "Dropper: abrindo login..."
+    },
+    {
+      "created_at": "2026-11-06T16:24:34.954485+00:00",
+      "level": "success",
+      "message": "Dropper simulação: 1 itens; 0 falhas/pendências"
+    },
+    {
+      "created_at": "2026-11-06T16:24:28.376456+00:00",
+      "level": "success",
+      "message": "Dropper: login OK"
+    },
+    {
+      "created_at": "2026-11-06T16:24:23.467234+00:00",
+      "level": "info",
+      "message": "Dropper: abrindo login..."
+    },
+    {
+      "created_at": "2026-11-06T16:23:29.708616+00:00",
+      "level": "error",
+      "message": "Dropper import falhou: cannot import name 'TextDelta' from 'emergentintegrations.llm.chat' (/root/.venv/lib/python3.11/site-packages/emergentintegrations/llm/chat.py)"
+    },
+    {
+      "created_at": "2026-11-06T16:19:17.932691+00:00",
+      "level": "success",
+      "message": "Dropper: login OK"
+    },
+    {
+      "created_at": "2026-11-06T16:19:11.547092+00:00",
+      "level": "info",
+      "message": "Dropper: abrindo login..."
+    },
+    {
+      "created_at": "2026-11-06T16:11:23.324145+00:00",
+      "level": "success",
+      "message": "Dropper importação: 1 itens; 0 falhas/pendências"
+    },
+    {
+      "created_at": "2026-11-06T16:11:03.236030+00:00",
+      "level": "success",
+      "message": "Dropper simulação: 1 itens; 0 falhas/pendências"
+    },
+    {
+      "created_at": "2026-11-06T15:10:17.234480+00:00",
+      "level": "success",
+      "message": "Dropper simulação: 1 itens"
+    }
+  ]
+}

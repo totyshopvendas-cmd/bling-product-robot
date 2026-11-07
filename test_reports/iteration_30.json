@@ -1,0 +1,77 @@
+{
+  "summary": "Focused Dropper create/repair safety review. Isolated suite:15/22 passed,7 reproducible failures; ALL Bling/Mongo/supplier/AI writes MOCKED. Public preview/validation/log reads:5/5 passed. JohnDrop stock/variation regression subset:8/8 passed. Real PRODDP2404 dry-run repair refreshed source successfully:6 supplier photos,11 sizes33-43,155 units,Monseg,NCM6404.11.00,valid GTIN2005400969580,cost37.65,sale85.50; no AI or Bling writes. Preview preserves12 existing photo links plus6 source links (18 planned photos). UI controls/read-only integration pass, but3 misleading/missing UI behaviors remain. No application code changed.",
+  "backend_issues": {
+    "critical": [
+      {"endpoint": "/api/dropper/import/start (dry_run=false)", "issue": "Unknown child quantity still allows create_variations(apply_stock=False), which PATCHes parent formato=V/actionEstoque=Z. Later safety guard prevents child balances, but parent stock has already been zeroed. Reproduced test_unknown_child_prevents_parent_conversion. Preflight every child quantity/mapping before conversion.", "priority": "CRITICAL"},
+      {"endpoint": "dropper_pipeline.verify_payload / PATCH produtos", "issue": "Read-back accepts wrong physical dimensions and an unrelated pre-existing image of the same count. Dimensions are never checked; photos compare counts only. Existing curated photos can satisfy count without importing the required supplier photos. Reproduced test_verification_rejects_wrong_photos_and_dimensions.", "priority": "HIGH"},
+      {"endpoint": "dropper_bot._link_dropper_supplier", "issue": "POST200 returning empty data is reported created without GET read-back; PUT also trusts status only. Pipeline can claim supplier_link updated/created although relationship/fields never persisted. Reproduced test_supplier_link_requires_readback.", "priority": "HIGH"},
+      {"endpoint": "dropper_bot._collect_detail_product", "issue": "Cost and price use the LAST currency anywhere in body/card, not SEU CUSTO DE COMPRA. Synthetic page with cost37.65 and later delivery9.99 yields cost9.99, corrupting pricing and supplier purchase fields. Current real PRODDP2404 cost is correct; other layouts unsafe. Reproduced test_detail_cost_not_unrelated_last_currency.", "priority": "HIGH"},
+      {"endpoint": "dropper_pipeline.apply_product / variation_plan", "issue": "Child photo/field verification errors accumulate in issues and action correctly becomes partial, yet plan unconditionally becomes applied/stock_confirmed=true when balances match. UI labels it Variações criadas despite incomplete child payload. Reproduced test_child_patch_failure_must_not_claim_plan_applied; stock confirmation itself is accurate.", "priority": "HIGH"},
+      {"endpoint": "dropper_pipeline.run_pipeline / db.dropper_runs", "issue": "refresh_products happens BEFORE run_id allocation and per-product try/persistence. Global login/source failure produces no saved failed run or per-SKU errors. Reproduced test_refresh_failure_persisted_and_no_stale_preview.", "priority": "HIGH"},
+      {"endpoint": "GET /api/dropper/status", "issue": "When current state=error and last_preview is empty, status falls back to latest unrelated saved run, resurrecting an earlier would_repair preview. Reproduced test_status_does_not_resurrect_stale_preview; known handoff screenshot matches this root cause.", "priority": "HIGH"}
+    ],
+    "minor": [
+      {"endpoint": "Dropper _login/read-only source refresh", "issue": "Historical Mongo robot logs confirm login failure2026-11-06T16:26:12 after~48s, immediately followed by source-refresh failure. Six nearby successful logins include our18:13:03 attempt. No current login failure reproduced; root cause cannot be established from generic messages. _login swallows wait_for_url exceptions and only checks URL, retaining no sanitized validation/network diagnostics. Auth untouched; main must consult its auth playbook before changing login."}
+    ]
+  },
+  "frontend_issues": {
+    "ui_bugs": [
+      {"component": "DropperRobot captured product stock", "issue": "Null/unknown stock is rendered as Estoque0 via p.stock??0; violates unknown-not-zero rule. Reproduced with browser-only MOCKED product.", "selector": "[data-testid=dropper-product-TEST_UNKNOWN]", "priority": "HIGH"},
+      {"component": "DropperRobot photo preview", "issue": "Neither captured products nor preview renders any product img/gallery. Real PRODDP2404 has6 supplier photos and18 planned merged links, but UI only shows Fotos count. User cannot inspect actual photos before correction.", "selector": "[data-testid=dropper-products-card], [data-testid=dropper-preview-card]", "priority": "MEDIUM"}
+    ],
+    "integration_issues": [
+      {"flow": "Testar login", "issue": "HTTP200 {ok:false,url_after_login:null} still produces green Login Dropper validado success toast. runAction ignores response.data.ok. Reproduced with MOCKED login POST; no real auth change.", "affected_selectors": ["[data-testid=dropper-login-test-button]", "[data-sonner-toast]"]},
+      {"flow": "Current preview after source error", "issue": "Backend status fallback can show previous approved plan beside current error, without timestamp/run provenance. Reproduced isolated status test; no real failure forced.", "affected_selectors": ["[data-testid=dropper-preview-card]", "[data-testid=dropper-error-alert]"]}
+    ],
+    "design_issues": []
+  },
+  "test_report_links": [
+    "/app/backend/tests/test_dropper_pipeline_review30.py",
+    "/app/backend/tests/test_dropper_public_review30.py",
+    "/app/tests/ui_dropper_review30.py",
+    "/app/test_reports/pytest/iteration_30_isolated.xml",
+    "/app/test_reports/pytest/iteration_30_public.xml",
+    "/app/test_reports/pytest/iteration_30_logs.xml",
+    "/app/test_reports/pytest/iteration_30_johndrop.xml",
+    "/app/test_reports/dropper30_public.json"
+  ],
+  "action_items": [
+    "Do not enable live Dropper correction until stock conversion preflight and persistence/verification failures are fixed.",
+    "Check ALL child quantities and identities before any formatoV/actionEstoqueZ conversion. Preserve UNKNOWN; do not reset source-unconfirmed parent balance.",
+    "Read-back dimensions, supplier relationship fields and required images using an upload-aware image correspondence strategy, not image count alone.",
+    "Keep variation plan in review/partial when child payload or supplier verification fails; snapshot child state and persist intermediate stock results before later failures.",
+    "Allocate/persist run before source refresh; record global/per-SKU failures. Only expose preview belonging to current run, or explicitly label historical result.",
+    "Parse purchase cost from labelled product section, not final body currency.",
+    "Show actual photo gallery, unknown-stock label and truthful ok=false login error.",
+    "Main should use auth playbook and sanitized supplier-page diagnostics to investigate historical login intermittency; do not change credentials based on this successful run.",
+    "Rerun new isolated suite and UI checks after fixes. Public suite starts one READ-ONLY repair preview only; do not run broad legacy Dropper creation assertions or real Bling writes."
+  ],
+  "critical_code_review_comments": [
+    "dropper_pipeline.py:140-149 resolves deposit but converts before checking entry.stock; bling_variations.py:165-166 actionEstoqueZ remains active even with apply_stock=False. The flag disables legacy balance helpers, not the destructive conversion stock reset.",
+    "dropper_pipeline.py:159-177 fetches and changes children without db.dropper_before_changes snapshots; only parent snapshot exists. If second balance raises, run_pipeline catches it and records generic error, losing product_id/first stock_result/variation stage evidence. Recovery cannot accurately show prior partial writes.",
+    "bling_variations.py:156-159 still calls rebalance_children_stock on all-skipped path regardless apply_stock. Normal pipeline preserve_existing protects current call path, but helper's apply_stock=False contract is incomplete for other callers.",
+    "New children use cloneInfo=true; pipeline omits parent gtin on child PATCH but never verifies actual child GTIN inheritance. Existing child GTIN/origin are preserved by PATCH payload test; newly inherited GTIN behavior remains unverified against real Bling and must not be claimed safe.",
+    "dropper_capture.verify_image rejects tested localhost/http/credential URLs, but DNS checked by getaddrinfo is not pinned to HTTP client's later resolution (DNS-rebinding/TOCTOU risk). No exploit exercised.",
+    "DropperRobot.load catch logs only; failed polls can leave stale status/product data without a visible load-error/freshness indicator. Current dry-run is counted success even with explicit missing physical-data issues; clarify preview success is analysis success, not complete readiness.",
+    "dropper_bot.py and bling_variations.py exceed700 lines; split auth/capture/routes and variation/image/legacy-stock helpers after functional safety corrections. PRD still describes older Dropper preserve-existing/fiscal-review contracts and lacks this new authorized repair flow."
+  ],
+  "updated_files": [
+    "/app/backend/tests/test_dropper_pipeline_review30.py",
+    "/app/backend/tests/test_dropper_public_review30.py",
+    "/app/tests/ui_dropper_review30.py",
+    "/app/test_reports/iteration_30.json",
+    "/app/test_reports/dropper30_public.json",
+    "/app/test_reports/pytest/iteration_30_isolated.xml",
+    "/app/test_reports/pytest/iteration_30_public.xml",
+    "/app/test_reports/pytest/iteration_30_logs.xml",
+    "/app/test_reports/pytest/iteration_30_johndrop.xml"
+  ],
+  "success_rate": {"backend": "80% overall (28/35); new isolated15/22,public5/5,JohnDrop regression8/8", "frontend": "6 functional/read-only checks passed;3 unresolved photo/stock/login UI behaviors"},
+  "test_credentials": "Read mandated credentials reference; no secrets printed by test scripts, no .env credential values read or changed. Existing source browser auth invoked once through authorized dry-run.",
+  "seed_data_creation": "None. No seed/reset/migration or real supplier/contact/product/stock/publishing writes. One authorized fresh read-only preview inherently refreshed existing PRODDP2404 source cache/product_raw and saved a dry-run run plus informational robot logs. No test-created real products/accounts to delete. All isolated TEST_ data is in-memory and UI interceptions are browser-only MOCKED.",
+  "flaky_tests": [],
+  "retest_needed": true,
+  "should_main_agent_self_test": false,
+  "context_for_next_testing_agent": "Run focused new test_dropper_pipeline_review30 suite, not obsolete Dropper basic tests in delivery28/29. Public source refresh currently works; original transient failure remains historically confirmed but not reproduced. Real preview returned18 merged image links because12 existed in Bling and6 came from supplier; no live writes performed. UI script intercepts ALL nonGET API requests before clicking controls; only login/import return MOCKED responses, others abort. Unknown-stock/running status checks use MOCKED browser responses. Initial UI failure was test-only collapsed details; test now opens data-testid toggle and passes. AI nonstream send_message/cache tested with MOCKED chat; NO real AI call or cost. Current parser handles11 footwear sizes and explicit stock without cartesian combinations, private URL guards pass, repair_only never creates and failedGET blocks creation, stock balance reads before/after and unchanged balances avoidPOST. Existing-childGTIN/fiscalorigin preserved. Actual photo persistence/new-child barcode inheritance cannot be verified without future authorized live write; do not claim production tested.",
+  "rca of the issue": "Seven failing assertions reproduce independent defects directly with mocked IO: conversion executes before unknown-stock guard; payload verifier omits dimensions and counts photos only; supplier link trusts HTTP status; detail parser selects price_matches[-1]; child plan ignores accumulated payload errors; refresh fails before run_id/persistence; status substitutes historical preview whenever current preview empty and not running. UI stock defaults null to0 and generic runAction always shows success after any resolved request. Historical login48-second timeout is consistent with swallowed45-second wait_for_url timeout but supplier-side reason is unknown from current logs. No functionality fixes applied."
+}
