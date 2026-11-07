@@ -1,4 +1,5 @@
 """Absolute balances in one confirmed deposit, verified by read-back (never blind retry)."""
+import asyncio
 import bling_service
 import httpx
 
@@ -30,6 +31,22 @@ async def read_balance(product_id, deposit_id):
     return float(balance)
 
 
+async def _confirm_balance(product_id, deposit_id, qty):
+    """Bling may expose the old balance briefly. Retry GET only, never POST."""
+    last_error = "Saldo após gravação diverge do fornecedor; revisão necessária."
+    for delay in (0, 0.5, 1, 2):
+        if delay:
+            await asyncio.sleep(delay)
+        try:
+            after = await read_balance(product_id, deposit_id)
+            if after == qty:
+                return after
+            last_error = "Saldo após gravação diverge do fornecedor; revisão necessária."
+        except (RuntimeError, httpx.TransportError) as exc:
+            last_error = str(exc)[:200]
+    raise RuntimeError(f"{last_error} Confirmação pendente após leituras; gravação não reenviada.")
+
+
 async def set_balance(product_id: int, qty: int, sku: str, deposit_id: int) -> dict:
     if qty is None or qty < 0:
         raise RuntimeError("Quantidade do fornecedor não confirmada.")
@@ -43,9 +60,7 @@ async def set_balance(product_id: int, qty: int, sku: str, deposit_id: int) -> d
             response = None  # The write may have succeeded: verify, never replay.
         if response is not None and 400 <= response.status_code < 500:
             raise RuntimeError(f"Saldo não gravado (HTTP {response.status_code}); não repetido automaticamente.")
-    after = await read_balance(product_id, deposit_id)
-    if after != qty:
-        raise RuntimeError("Saldo após gravação diverge do fornecedor; revisão necessária.")
+    after = await _confirm_balance(product_id, deposit_id, qty)
     return {"before": before, "after": after, "deposit_id": deposit_id, "verified": True}
 
 
@@ -61,15 +76,26 @@ async def sync_product_stock(product, current, entries=None, checkpoint=None):
     if checkpoint:
         await checkpoint(product, stage="stock_planned", stock_plan=targets, stock_before=before)
     results = []
-    for target in targets:
+    for index, target in enumerate(targets):
         if checkpoint:
             await checkpoint(product, stage="stock_requested", write_attempted=True,
-                             stock_target={"product_id": target["product_id"], "quantity": target["stock"], "deposit_id": deposit}, stocks=list(results))
-        result = await set_balance(target["product_id"], target["stock"], target["sku"], deposit)
+                             stock_target={"product_id": target["product_id"], "sku": target["sku"], "quantity": target["stock"], "deposit_id": deposit},
+                             stocks=[r for r in results if r["verified"]], stock_errors=[r for r in results if not r["verified"]])
+        try:
+            result = await set_balance(target["product_id"], target["stock"], target["sku"], deposit)
+        except Exception as exc:
+            # A single child cannot suppress the remaining colors/sizes.
+            # Keep the failure explicit, with no guessed zero or success.
+            result = {"before": before[str(target["product_id"])], "after": None,
+                      "deposit_id": deposit, "verified": False, "quantity": target["stock"], "error": str(exc)[:240]}
         results.append({**result, "product_id": target["product_id"], "sku": target["sku"],
                         "value": target["value"], "stock_source": target["stock_source"]})
         if checkpoint:
-            await checkpoint(product, stage="stock_verified", stocks=list(results))
+            await checkpoint(product, stage="stock_verified" if result["verified"] else "stock_failed",
+                             stocks=[r for r in results if r["verified"]], stock_errors=[r for r in results if not r["verified"]])
+        if not result["verified"] and "HTTP 429" in result.get("error", "") and index + 1 < len(targets):
+            # Pause before the NEXT child; the rejected write is NOT replayed.
+            await asyncio.sleep(3)
     # For a V product, stock lives on children only. Do not write the source
     # total onto the parent or zero an ambiguous aggregate returned by Bling.
     return results

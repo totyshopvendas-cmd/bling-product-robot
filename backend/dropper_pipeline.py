@@ -299,9 +299,15 @@ async def apply_product(product, current, prepared):
         plan["stock_confirmed"] = True
     else:
         issues.append("Variações existentes/combinações sem correspondência segura: estoques preservados.")
-    await checkpoint(product, stage="finished", stocks=list(stock_results), issues=issues, variation_plan=plan)
+    stock_errors = [result for result in stock_results if result.get("verified") is not True]
+    stock_results = [result for result in stock_results if result.get("verified") is True]
+    if stock_errors:
+        issues.extend(f"Estoque {result.get('sku') or result.get('value')}: {result.get('error') or 'saldo não confirmado'}" for result in stock_errors)
+        plan.update(status="review", stock_confirmed=False, stock_errors=stock_errors,
+                    reason=f"{len(stock_results)} saldos confirmados; {len(stock_errors)} pendentes, sem repetir gravações.")
+    await checkpoint(product, stage="finished", stocks=list(stock_results), stock_errors=stock_errors, issues=issues, variation_plan=plan)
     return {"sku": sku, "action": "partial" if issues else "repaired" if current else "created", "product_id": product_id,
-            "issues": issues, "variation_plan": plan, "stocks": stock_results, "photos": len(image_urls(await full_product(product_id))),
+            "issues": issues, "variation_plan": plan, "stocks": stock_results, "stock_errors": stock_errors, "photos": len(image_urls(await full_product(product_id))),
             "content_mode": prepared["content_mode"], "supplier_link": linked, "image_urls": image_urls(await full_product(product_id))}
 
 

@@ -1,0 +1,133 @@
+{
+  "sku": "PRODDP2023",
+  "started_at": "2026-11-07T23:53:55.461042+00:00",
+  "writes": [
+    {
+      "product_id": 16731712993,
+      "quantity": 143,
+      "deposit_id": 14888016108
+    },
+    {
+      "product_id": 16731712994,
+      "quantity": 142,
+      "deposit_id": 14888016108
+    }
+  ],
+  "status": "passed",
+  "parent_id": 16731711524,
+  "children_count": 3,
+  "deposit_id": 14888016108,
+  "plan": [
+    {
+      "value": "Rosa",
+      "axis": "Cor",
+      "supplier_sku": "PRODDP2024",
+      "stock": 141,
+      "product_id": 16731712992,
+      "sku": "PRODDP2023-COR-ROSA",
+      "stock_source": "explicit"
+    },
+    {
+      "value": "Azul",
+      "axis": "Cor",
+      "supplier_sku": "PRODDP2025",
+      "stock": 143,
+      "product_id": 16731712993,
+      "sku": "PRODDP2023-COR-AZUL",
+      "stock_source": "explicit"
+    },
+    {
+      "value": "Lilás",
+      "axis": "Cor",
+      "supplier_sku": "PRODDP2026",
+      "stock": 142,
+      "product_id": 16731712994,
+      "sku": "PRODDP2023-COR-LILAS",
+      "stock_source": "explicit"
+    }
+  ],
+  "source_read_at": "2026-11-07T23:54:11.121034+00:00",
+  "before": {
+    "16731711524": 0.0,
+    "16731712992": 141.0,
+    "16731712993": 0.0,
+    "16731712994": 0.0
+  },
+  "progress": {
+    "stage": "stock_verified",
+    "stocks": [
+      {
+        "before": 141.0,
+        "after": 141.0,
+        "deposit_id": 14888016108,
+        "verified": true,
+        "product_id": 16731712992,
+        "sku": "PRODDP2023-COR-ROSA",
+        "value": "Rosa",
+        "stock_source": "explicit"
+      },
+      {
+        "before": 0.0,
+        "after": 143.0,
+        "deposit_id": 14888016108,
+        "verified": true,
+        "product_id": 16731712993,
+        "sku": "PRODDP2023-COR-AZUL",
+        "value": "Azul",
+        "stock_source": "explicit"
+      },
+      {
+        "before": 0.0,
+        "after": 142.0,
+        "deposit_id": 14888016108,
+        "verified": true,
+        "product_id": 16731712994,
+        "sku": "PRODDP2023-COR-LILAS",
+        "value": "Lilás",
+        "stock_source": "explicit"
+      }
+    ],
+    "stock_errors": []
+  },
+  "results": [
+    {
+      "before": 141.0,
+      "after": 141.0,
+      "deposit_id": 14888016108,
+      "verified": true,
+      "product_id": 16731712992,
+      "sku": "PRODDP2023-COR-ROSA",
+      "value": "Rosa",
+      "stock_source": "explicit"
+    },
+    {
+      "before": 0.0,
+      "after": 143.0,
+      "deposit_id": 14888016108,
+      "verified": true,
+      "product_id": 16731712993,
+      "sku": "PRODDP2023-COR-AZUL",
+      "value": "Azul",
+      "stock_source": "explicit"
+    },
+    {
+      "before": 0.0,
+      "after": 142.0,
+      "deposit_id": 14888016108,
+      "verified": true,
+      "product_id": 16731712994,
+      "sku": "PRODDP2023-COR-LILAS",
+      "value": "Lilás",
+      "stock_source": "explicit"
+    }
+  ],
+  "after": {
+    "16731711524": 0.0,
+    "16731712992": 141.0,
+    "16731712993": 143.0,
+    "16731712994": 142.0
+  },
+  "non_stock_changes": [],
+  "verified_total": 426.0,
+  "finished_at": "2026-11-07T23:54:32.246963+00:00"
+}

@@ -1,0 +1,58 @@
+{
+  "passed": true,
+  "sku": "PRODDP2023",
+  "mocked_apis": [
+    "Bling",
+    "MongoDB"
+  ],
+  "external_writes": 0,
+  "scenario": "Rosa already correct; Azul POST429; Lilás accepted with delayed read-back",
+  "simulated_post_ids": [
+    3,
+    4
+  ],
+  "simulated_balances": {
+    "2": 141,
+    "3": 0,
+    "4": 142
+  },
+  "action": "partial",
+  "verified_stocks": [
+    {
+      "before": 141.0,
+      "after": 141.0,
+      "deposit_id": 99,
+      "verified": true,
+      "product_id": 2,
+      "sku": "PRODDP2023-COR-ROSA",
+      "value": "Rosa",
+      "stock_source": "explicit"
+    },
+    {
+      "before": 0.0,
+      "after": 142.0,
+      "deposit_id": 99,
+      "verified": true,
+      "product_id": 4,
+      "sku": "PRODDP2023-COR-LILAS",
+      "value": "Lilás",
+      "stock_source": "explicit"
+    }
+  ],
+  "pending_stocks": [
+    {
+      "before": 0.0,
+      "after": null,
+      "deposit_id": 99,
+      "verified": false,
+      "quantity": 143,
+      "error": "Saldo não gravado (HTTP 429); não repetido automaticamente.",
+      "product_id": 3,
+      "sku": "PRODDP2023-COR-AZUL",
+      "value": "Azul",
+      "stock_source": "explicit"
+    }
+  ],
+  "stock_confirmed": false,
+  "checkpoint_verified": true
+}

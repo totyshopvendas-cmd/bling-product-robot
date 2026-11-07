@@ -3,6 +3,9 @@
 Atualizado: 2026-11-07. Contexto e estado em `PRD.md`; histórico integral em `CHANGELOG.md`.
 
 ## Prioridade mais recente — escopo restrito
+- PRODDP2023: usuário autorizou correção individual adicional; concluída com fonte relida e GET final noBling. Rosa141preservado, Azul0→143, Lilás0→142, total426; pai0,2POSTssemretry, nenhum outrocampo/SKU alterado. Relatório `test_reports/dropper_stock_proddp2023_repair.json`.
+- Causa recuperada do histórico: HTTP429 emAzul abortavaLilás. Correção em `dropper_stock.py`/agregação pipeline isola falhas porfilho, pausa antes do próximo após429, repete SOMENTE leituras de confirmação e não conta pendência como sucesso. Validada isoladamente com APIsMOCKADAS e depois correçãoREAL autorizada; código ainda sópreview, saldoBling real já corrigido.
+- Usuário perguntou pelos outros produtos: próximo revisar/listar pendências de estoque e definir escopo autorizado antes de lote; não corrigir cadastros/variações em conjunto. Sugestão: relatório antes/depois de cadaSKU.
 - Estoque Dropper corrigido isoladamente;1teste real autorizado em PRODDP2416 passou (9filhos0→82unidades no total, pai0). NÃO repetir teste nem executar outroSKU; relatório `test_reports/dropper_stock_single_sku.json`.
 - Código de estoque novo no preview; publicação anterior do usuário era do ajuste Chromium. Nenhuma publicação nova solicitada/executada neste ciclo.
 - Variações JohnDrop CELL-11068LR44/B125A-P18Sortido continuam pendentes, fora do escopo atual. Não alterar/retomar robôs para testar sem autorização.
