@@ -105,50 +105,20 @@ def _find_chromium_binary() -> Optional[str]:
 
 
 async def _ensure_chromium_installed() -> bool:
-    """Block until a chromium binary matching the CURRENT Playwright version exists.
-    If the installed version mismatches what Playwright expects, reinstalls."""
-    import sys
-    expected = _expected_chromium_path()
-    if expected and os.path.isfile(expected):
-        return True
-    if expected:
-        await add_log(
-            "warning",
-            f"Chromium ausente em {expected} (Playwright atualizado). Instalando agora (~109 MB)...",
-        )
-    else:
-        await add_log("warning", "Chromium ausente. Instalando agora (~109 MB)...")
-    try:
-        proc = await asyncio.create_subprocess_exec(
-            sys.executable, "-m", "playwright", "install", "chromium",
-            env={**os.environ, "PLAYWRIGHT_BROWSERS_PATH": "/pw-browsers"},
-            stdout=asyncio.subprocess.PIPE,
-            stderr=asyncio.subprocess.PIPE,
-        )
-        await asyncio.wait_for(proc.wait(), timeout=300)
-    except Exception as e:
-        await add_log("error", f"Falha ao instalar Chromium: {e}")
-        return False
-    # Invalidate cache so we re-read the expected version
-    _EXPECTED_VERSION_CACHE["checked"] = False
-    _EXPECTED_VERSION_CACHE["version"] = None
-    expected = _expected_chromium_path()
-    if expected and os.path.isfile(expected):
-        await add_log("success", "Chromium instalado com sucesso, retomando...")
-        return True
-    if _find_chromium_binary():
-        await add_log("success", "Chromium detectado (via fallback), retomando...")
-        return True
-    await add_log("error", "Chromium não encontrado após tentativa de instalação")
-    return False
+    """Wait for one completed on-demand installation, shared by all callers."""
+    from chromium_runtime import ensure_installed
+    return await ensure_installed(_find_chromium_binary, _expected_chromium_path, add_log)
 
 
 def chromium_status() -> dict:
     """Public helper used by /api/system/chromium-status endpoint."""
+    from chromium_runtime import binary_ready, installation_in_progress
     expected = _expected_chromium_path()
     found = _find_chromium_binary()
+    installing = installation_in_progress()
     return {
-        "installed": bool(found) and (expected is None or os.path.isfile(expected)),
+        "installed": binary_ready(expected or found) and not installing,
+        "installing": installing,
         "path": found,
         "expected": expected,
         "matches_expected": bool(expected) and bool(found) and (found == expected),

@@ -22,7 +22,8 @@ from pydantic import BaseModel, Field
 import bling_enrichment
 import bling_service
 from db import db
-from johndrop_bot import _ensure_chromium_installed, _find_chromium_binary, chromium_status
+from johndrop_bot import _ensure_chromium_installed, chromium_status
+from chromium_runtime import launch_chromium
 from pricing_service import lookup_price
 from robot_service import add_log
 from robot_variations import build_variation_plan, apply_variation_plan
@@ -441,7 +442,7 @@ async def _scrape_dropper_products(limit: int = 5) -> list[dict]:
             return
 
     async with async_playwright() as pw:
-        browser = await pw.chromium.launch(headless=True, executable_path=_find_chromium_binary(), args=["--no-sandbox", "--disable-dev-shm-usage"])
+        browser = await launch_chromium(pw, headless=True, args=["--no-sandbox", "--disable-dev-shm-usage"])
         context = await browser.new_context(viewport={"width": 1366, "height": 900})
         page = await context.new_page()
         page.on("response", on_response)
@@ -668,7 +669,7 @@ async def login_test() -> dict:
     await _ensure_chromium_installed()
     from playwright.async_api import async_playwright
     async with async_playwright() as pw:
-        browser = await pw.chromium.launch(headless=True, executable_path=_find_chromium_binary(), args=["--no-sandbox", "--disable-dev-shm-usage"])
+        browser = await launch_chromium(pw, headless=True, args=["--no-sandbox", "--disable-dev-shm-usage"])
         page = await (await browser.new_context()).new_page()
         try:
             ok = await _login(page)
@@ -731,7 +732,7 @@ async def discovery() -> dict:
     await _ensure_chromium_installed()
     from playwright.async_api import async_playwright
     async with async_playwright() as pw:
-        browser = await pw.chromium.launch(headless=True, executable_path=_find_chromium_binary(), args=["--no-sandbox", "--disable-dev-shm-usage"])
+        browser = await launch_chromium(pw, headless=True, args=["--no-sandbox", "--disable-dev-shm-usage"])
         context = await browser.new_context(viewport={"width": 1366, "height": 900})
         page = await context.new_page()
         try:

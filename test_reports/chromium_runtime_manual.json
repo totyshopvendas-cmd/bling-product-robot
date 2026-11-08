@@ -1,0 +1,14 @@
+{
+  "passed": true,
+  "partial_binary_rejected": true,
+  "concurrent_installers": 1,
+  "etxtbsy_launch_attempts": 2,
+  "real_empty_browser": true,
+  "mocked": [
+    "installer download in temporary directory",
+    "first ETXTBSY launch"
+  ],
+  "supplier_requests": 0,
+  "bling_requests": 0,
+  "product_changes": 0
+}

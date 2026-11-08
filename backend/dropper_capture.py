@@ -35,12 +35,12 @@ async def verify_image(url: str) -> bool:
 
 async def refresh_products(products: list[dict], state) -> list[dict]:
     import dropper_bot as bot
-    from johndrop_bot import _find_chromium_binary
+    from chromium_runtime import launch_chromium
     from playwright.async_api import async_playwright
     await bot._ensure_chromium_installed()
     refreshed = []
     async with async_playwright() as pw:
-        browser = await pw.chromium.launch(headless=True, executable_path=_find_chromium_binary(), args=["--no-sandbox", "--disable-dev-shm-usage"])
+        browser = await launch_chromium(pw, headless=True, args=["--no-sandbox", "--disable-dev-shm-usage"])
         page = await browser.new_page()
         try:
             if not await bot._login(page):

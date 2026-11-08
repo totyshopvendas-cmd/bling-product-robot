@@ -1,8 +1,10 @@
 # TotyShop — próximos passos
 
-Atualizado: 2026-11-07. Contexto e estado em `PRD.md`; histórico integral em `CHANGELOG.md`.
+Atualizado: 2026-11-08. Contexto e estado em `PRD.md`; histórico integral em `CHANGELOG.md`.
 
 ## Prioridade mais recente — escopo restrito
+- P0: proteção contra ChromiumETXTBSY implementada/verificada no preview (instalação sobdemanda coordenada porflock, prontidão por marcador/permissão, launchDropper aguardando/repetindo apenasETXTBSY). RCA confirmou concorrência de3instaladores emprodução e DESCARTOU frontend apontarpreview. Código novo ainda não publicado nesta intervenção; conferir captura após atualização autorizada.
+- Validação Chromium: cenários de corridaMOCKADOS + aberturaREAL de página vazia; zero chamadas fornecedor/Bling/produtos. SugestãoP2: indicar visualmente preparação usando novo campoAPIinstalling.
 - PRODDP2023: usuário autorizou correção individual adicional; concluída com fonte relida e GET final noBling. Rosa141preservado, Azul0→143, Lilás0→142, total426; pai0,2POSTssemretry, nenhum outrocampo/SKU alterado. Relatório `test_reports/dropper_stock_proddp2023_repair.json`.
 - Causa recuperada do histórico: HTTP429 emAzul abortavaLilás. Correção em `dropper_stock.py`/agregação pipeline isola falhas porfilho, pausa antes do próximo após429, repete SOMENTE leituras de confirmação e não conta pendência como sucesso. Validada isoladamente com APIsMOCKADAS e depois correçãoREAL autorizada; código ainda sópreview, saldoBling real já corrigido.
 - Usuário perguntou pelos outros produtos: próximo revisar/listar pendências de estoque e definir escopo autorizado antes de lote; não corrigir cadastros/variações em conjunto. Sugestão: relatório antes/depois de cadaSKU.

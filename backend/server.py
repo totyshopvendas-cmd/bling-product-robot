@@ -26,6 +26,7 @@ import pricing_service
 import bling_service
 import robot_service
 import johndrop_bot
+from chromium_runtime import queue_installation
 from llm_cleaner import llm_clean_title
 import bling_enrichment
 import bulk_enrichment
@@ -80,16 +81,9 @@ async def _startup() -> None:
     # Auto-install Chromium if missing (container may be reset between deploys).
     # Uses dynamic version detection — works with any playwright version.
     try:
-        import subprocess
-        import sys
-        if not johndrop_bot._find_chromium_binary():
+        if not johndrop_bot.chromium_status()["installed"]:
             logger.warning("Chromium ausente — instalando em background...")
-            subprocess.Popen(
-                [sys.executable, "-m", "playwright", "install", "chromium"],
-                env={**os.environ, "PLAYWRIGHT_BROWSERS_PATH": "/pw-browsers"},
-                stdout=subprocess.DEVNULL,
-                stderr=subprocess.DEVNULL,
-            )
+            queue_installation(johndrop_bot._ensure_chromium_installed)
         else:
             logger.info(f"Chromium pronto: {johndrop_bot._find_chromium_binary()}")
     except Exception as e:
@@ -137,17 +131,10 @@ async def system_chromium_status() -> dict:
 @api.post("/system/install-chromium")
 async def system_install_chromium() -> dict:
     """Trigger a background Chromium install. Idempotent — returns immediately."""
-    import subprocess
-    import sys
     status = johndrop_bot.chromium_status()
     if status["installed"]:
         return {"ok": True, "already_installed": True, "path": status["path"]}
-    subprocess.Popen(
-        [sys.executable, "-m", "playwright", "install", "chromium"],
-        env={**os.environ, "PLAYWRIGHT_BROWSERS_PATH": "/pw-browsers"},
-        stdout=subprocess.DEVNULL,
-        stderr=subprocess.DEVNULL,
-    )
+    queue_installation(johndrop_bot._ensure_chromium_installed)
     return {"ok": True, "installing": True}
 
 
