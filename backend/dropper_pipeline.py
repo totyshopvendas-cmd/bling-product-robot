@@ -313,6 +313,8 @@ async def apply_product(product, current, prepared):
 
 async def run_pipeline(limit=5, dry_run=True, skus=None, repair_only=False):
     import dropper_bot as bot
+    from dropper_source import select_source_skus
+    skus = await select_source_skus(skus, repair_only)
     query = {"sku": {"$in": skus}} if skus else {}
     docs = await db[bot.COLLECTION].find(query, {"_id": 0}).sort("updated_at", -1).limit(limit).to_list(limit)
     if not docs:
@@ -323,8 +325,14 @@ async def run_pipeline(limit=5, dry_run=True, skus=None, repair_only=False):
     await db.dropper_runs.update_one({"id": run_id}, {"$set": {"dry_run": dry_run, "items": [], "status": "reading", "updated_at": datetime.now(timezone.utc).isoformat()}}, upsert=True)
     try:
         fresh = await refresh_products(docs, bot.dropper_state)
+        if not fresh and not bot.dropper_state.stop_flag:
+            raise RuntimeError('A fonte não retornou produtos atualizados; histórico não enviado ao Bling.')
     except Exception as exc:
-        fresh = [{**product, "capture_error": str(exc)[:200]} for product in docs]
+        await db.dropper_runs.update_one({'id': run_id}, {'$set': {
+            'status': 'blocked', 'error': str(exc)[:220], 'items': [],
+            'updated_at': datetime.now(timezone.utc).isoformat(),
+        }})
+        raise RuntimeError(str(exc)[:220]) from None
     for product in fresh:
         if bot.dropper_state.stop_flag:
             break
@@ -335,6 +343,8 @@ async def run_pipeline(limit=5, dry_run=True, skus=None, repair_only=False):
         try:
             if product.get("capture_error"):
                 raise RuntimeError(product["capture_error"])
+            if product.get('source_refreshed') is not True:
+                raise RuntimeError('Leitura atual da fonte não confirmada; histórico não enviado ao Bling.')
             existing = await bot._bling_product_exists(sku)
             if repair_only and not existing:
                 raise RuntimeError("SKU não cadastrado no Bling; modo corrigir não cria novos produtos.")

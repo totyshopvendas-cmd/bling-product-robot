@@ -1,0 +1,29 @@
+{
+  "passed": true,
+  "environment": "preview",
+  "state": "idle",
+  "message": null,
+  "login": {
+    "key": "login",
+    "checked_at": "2026-11-08T00:39:58.764450+00:00",
+    "code": "authenticated",
+    "http_status": 200,
+    "message": "Sessão Dropper confirmada.",
+    "ok": true,
+    "session_confirmed": true
+  },
+  "capture": {
+    "id": "e69a4d6c-5357-4c06-8009-5937cfe88231",
+    "saved": 1,
+    "skus": [
+      "PRODDP2439"
+    ],
+    "started_at": "2026-11-08T00:39:55.696875+00:00",
+    "status": "completed",
+    "updated_at": "2026-11-08T00:40:04.381385+00:00"
+  },
+  "processed": 1,
+  "failed": 0,
+  "bling_import_started": false,
+  "real_capture_attempts": 1
+}

@@ -69,6 +69,7 @@ export default function DropperRobot() {
     } catch (err) {
       toast.error(parseError(err));
     } finally {
+      await load();
       setBusy(false);
     }
   };
@@ -76,6 +77,11 @@ export default function DropperRobot() {
   const running = status?.state === "running";
   const credsOk = status?.credentials?.username_set && status?.credentials?.password_set;
   const chromiumOk = status?.chromium?.installed;
+  const loginFailed = status?.last_login?.ok === false;
+  const captureReady = status?.capture?.status === "completed" && status.capture.saved > 0;
+  const historicalProducts = !captureReady || status?.last_action === "scrape" && status?.state === "error";
+  const captureLabel = historicalProducts ? "Produtos salvos anteriormente" : "Produtos da última captura";
+  const visibleProducts = historicalProducts ? products : products.filter(p => p.capture_run_id === status.capture.id);
 
   return (
     <div className="space-y-6" data-testid="dropper-page">
@@ -89,7 +95,7 @@ export default function DropperRobot() {
 
       {loadError && <p role="alert" className="border border-amber-200 bg-amber-50 p-3 text-sm text-amber-800" data-testid="dropper-load-error">{loadError}</p>}
       <section className="grid grid-cols-1 md:grid-cols-3 gap-3" data-testid="dropper-status-grid">
-        <StatusCard testid="dropper-credentials-status" label="Credenciais" ok={credsOk} text={credsOk ? "Salvas" : "Pendentes"} />
+        <StatusCard testid="dropper-credentials-status" label="Acesso Dropper" ok={credsOk && !loginFailed} text={loginFailed ? "Acesso não confirmado" : status?.last_login?.ok ? "Último login confirmado" : credsOk ? "Credenciais salvas — validar" : "Credenciais pendentes"} />
         <StatusCard testid="dropper-chromium-status" label="Navegador" ok={chromiumOk} text={chromiumOk ? "Pronto" : "Instalando/indisponível"} />
         <StatusCard testid="dropper-state-status" label="Estado" ok={status?.state !== "error"} text={stateLabel[status?.state] || "—"} pulse={running} />
       </section>
@@ -143,10 +149,10 @@ export default function DropperRobot() {
           <ActionButton testid="dropper-supplier-button" disabled={busy || running} icon={UserPlus} onClick={() => runAction(endpoints.dropperSupplierEnsure, "Fornecedor Dropper conferido no Bling")}>
             Criar fornecedor
           </ActionButton>
-          <ActionButton testid="dropper-import-button" disabled={busy || running} icon={Play} primary onClick={() => runAction(() => endpoints.dropperImportStart(safeLimit(), dryRun, selectedSkus()), dryRun ? "Prévia completa iniciada" : "Cadastro completo iniciado")}>
+          <ActionButton testid="dropper-import-button" disabled={busy || running || loginFailed || !captureReady && selectedSkus().length === 0} icon={Play} primary onClick={() => runAction(() => endpoints.dropperImportStart(safeLimit(), dryRun, selectedSkus()), dryRun ? "Prévia completa iniciada" : "Cadastro completo iniciado")}>
             {dryRun ? "Prévia completa" : "Cadastrar e completar"}
           </ActionButton>
-          <ActionButton testid="dropper-repair-button" disabled={busy || running} icon={PackageSearch} onClick={() => runAction(() => endpoints.dropperImportStart(safeLimit(), dryRun, selectedSkus(), true), dryRun ? "Prévia de correção iniciada" : "Correção dos cadastrados iniciada")}>
+          <ActionButton testid="dropper-repair-button" disabled={busy || running || loginFailed} icon={PackageSearch} onClick={() => runAction(() => endpoints.dropperImportStart(safeLimit(), dryRun, selectedSkus(), true), dryRun ? "Prévia de correção iniciada" : "Correção dos cadastrados iniciada")}>
             {dryRun ? "Conferir cadastrados" : "Corrigir cadastrados"}
           </ActionButton>
           <ActionButton testid="dropper-stop-button" disabled={!running} icon={Square} onClick={() => runAction(endpoints.dropperStop, "Parada solicitada")}>
@@ -170,6 +176,10 @@ export default function DropperRobot() {
           <span>{status.message}</span>
         </div>
       )}
+      {loginFailed && status?.state !== "error" && <div role="alert" className="border border-rose-200 bg-rose-50 text-rose-800 p-4 text-sm" data-testid="dropper-login-error">{status.last_login.message}</div>}
+      {historicalProducts && products.length > 0 && <div role="status" className="border border-amber-200 bg-amber-50 text-amber-900 p-4 text-sm" data-testid="dropper-history-notice">
+        Nenhuma captura atual confirmada. Os produtos abaixo são do histórico e não serão usados automaticamente no cadastro.
+      </div>}
 
       {status?.last_preview?.length > 0 && (
         <section className="border border-border bg-white" data-testid="dropper-preview-card">
@@ -200,13 +210,13 @@ export default function DropperRobot() {
       <section className="border border-border bg-white" data-testid="dropper-products-card">
         <div className="px-4 py-3 border-b border-border flex items-center gap-2">
           <Bot className="h-4 w-4 text-[#EE7B22]" />
-          <span className="font-semibold text-sm">Produtos Dropper capturados</span>
+          <span className="font-semibold text-sm" data-testid="dropper-products-heading">{captureLabel}</span>
         </div>
-        {products.length === 0 ? (
+        {visibleProducts.length === 0 ? (
           <div className="p-6 text-sm text-muted-foreground" data-testid="dropper-empty-products">Nenhum produto capturado ainda.</div>
         ) : (
           <div className="divide-y divide-border">
-            {products.map((p) => (
+            {visibleProducts.map((p) => (
               <div key={p.sku} className="p-4 text-sm" data-testid={`dropper-product-${p.sku}`}>
                 <div className="flex flex-wrap items-center gap-2">
                   <span className="font-mono font-semibold">{p.sku}</span>
@@ -215,6 +225,10 @@ export default function DropperRobot() {
                   {p.variations?.length ? <span className="text-emerald-700 bg-emerald-50 border border-emerald-200 px-2 py-0.5">{p.variations.length} variações</span> : null}
                 </div>
                 <div className="mt-1 font-medium break-words">{p.raw_title}</div>
+                <div className="mt-1 text-xs text-zinc-500" data-testid={`dropper-product-provenance-${p.sku}`}>
+                  {captureReady && p.capture_run_id === status.capture.id ? "Capturado nesta leitura" : "Histórico — fora da última captura"}
+                  {p.captured_at ? ` · ${new Date(p.captured_at).toLocaleString("pt-BR")}` : ""}
+                </div>
                 <DropperPhotos urls={p.images} name={p.raw_title || p.sku} testId={`dropper-source-photos-${p.sku}`} />
                 <div className="mt-1 text-xs text-zinc-500 line-clamp-2">{p.raw_description}</div>
                 <RobotVariationDecision plan={p.variation_plan} testId={`dropper-product-variations-${p.sku}`} />
@@ -250,16 +264,22 @@ function Metric({ label, value, tone = "zinc", testid }) {
 }
 
 function ActionButton({ children, icon: Icon, primary, disabled, onClick, testid }) {
+  const [pending, setPending] = useState(false);
+  const handleClick = async () => {
+    setPending(true);
+    try { await onClick(); } finally { setPending(false); }
+  };
   return (
     <button
       data-testid={testid}
       disabled={disabled}
-      onClick={onClick}
+      aria-busy={pending}
+      onClick={handleClick}
       className={`inline-flex items-center gap-2 px-4 py-2 text-sm font-medium border disabled:opacity-50 transition-colors ${
         primary ? "bg-[#EE7B22] border-[#EE7B22] text-white hover:bg-[#d96d1c]" : "bg-white border-border hover:bg-zinc-50"
       }`}
     >
-      {disabled ? <Loader2 className="h-4 w-4 animate-spin" /> : <Icon className="h-4 w-4" />}
+      {pending ? <Loader2 className="h-4 w-4 animate-spin" /> : <Icon className="h-4 w-4" />}
       {children}
     </button>
   );

@@ -28,6 +28,8 @@ from pricing_service import lookup_price
 from robot_service import add_log
 from robot_variations import build_variation_plan, apply_variation_plan
 from dropper_facts import extract_facts, detector_text
+from dropper_login import login_supplier, DropperLoginError
+from dropper_source import capture_and_save, latest_capture, select_source_skus
 from title_cleaner import clean_title
 
 
@@ -284,32 +286,21 @@ def _dedupe(products: list[dict], limit: int) -> list[dict]:
 async def _login(page) -> bool:
     username, password = _get_creds()
     await add_log("info", "Dropper: abrindo login...")
-    await page.goto(DROPPER_DASHBOARD_URL, wait_until="domcontentloaded", timeout=60000)
-    # The portal can redirect client-side after DOMContentLoaded. Wait for a
-    # real form or authenticated navigation before deciding whether to submit.
     try:
-        await page.locator('input[type="email"], a[href*="/cliente/produtos"]').first.wait_for(state="visible", timeout=20000)
-        # Server-rendered inputs can appear before the portal's event handlers
-        # are ready. Wait for its own scripts/initial requests, without resubmitting.
-        await page.wait_for_load_state("networkidle", timeout=20000)
-    except Exception:
-        await add_log("warning", "Dropper: formulário ou navegação autenticada não ficaram disponíveis no prazo.")
-        return False
-    if "login" in page.url.lower() or await page.locator('input[type="email"]').is_visible():
-        await page.fill('input[type="email"], input[placeholder*="E-mail"], input[placeholder*="Email"]', username)
-        await page.fill('input[type="password"], input[placeholder*="Senha"]', password)
-        await page.click('button[type="submit"], button:has-text("Entrar")')
-        try:
-            await page.wait_for_url(lambda url: "login" not in url.lower(), timeout=45000)
-        except Exception:
-            # Do not retry credential submission or log form/session contents.
-            await add_log("warning", "Dropper: formulário enviado, mas redirecionamento não confirmado no prazo. Sem nova tentativa automática.")
-            return False
-    await page.wait_for_timeout(2500)
-    parsed = urlparse(page.url)
-    ok = bool(parsed.hostname and parsed.hostname.endswith(".dropping.com.br") and parsed.path.startswith("/cliente/"))
-    await add_log("success" if ok else "error", "Dropper: login OK" if ok else "Dropper: login falhou")
-    return ok
+        result = await login_supplier(page, DROPPER_LOGIN_URL, username, password)
+    except DropperLoginError as exc:
+        await db.dropper_access.update_one({'key': 'login'}, {'$set': {
+            'ok': False, 'code': exc.code, 'message': str(exc), 'http_status': exc.http_status,
+            'checked_at': datetime.now(timezone.utc).isoformat(),
+        }}, upsert=True)
+        await add_log('error', f'Dropper login [{exc.code}]: {exc}')
+        raise
+    await db.dropper_access.update_one({'key': 'login'}, {'$set': {
+        **result, 'message': 'Sessão Dropper confirmada.', 'http_status': 200,
+        'checked_at': datetime.now(timezone.utc).isoformat(),
+    }}, upsert=True)
+    await add_log('success', 'Dropper: login e sessão confirmados')
+    return True
 
 
 async def _collect_dom_products(page, limit: int) -> list[dict]:
@@ -434,6 +425,8 @@ async def _scrape_dropper_products(limit: int = 5) -> list[dict]:
         try:
             ctype = (resp.headers.get("content-type") or "").lower()
             url = resp.url.lower()
+            if '/api/auth/' in urlparse(url).path:
+                return  # Session/CSRF payloads are never product candidates.
             if "json" not in ctype and not any(k in url for k in ["product", "produto", "catalog", "estoque"]):
                 return
             data = await resp.json()
@@ -527,10 +520,10 @@ async def _save_products(products: list[dict]) -> int:
 
 
 async def scrape_and_save(limit: int = 5) -> dict:
-    products = await _scrape_dropper_products(limit)
-    saved = await _save_products(products)
+    result = await capture_and_save(limit, _scrape_dropper_products, _save_products)
+    saved = result['saved']
     await add_log("success" if saved else "warning", f"Dropper: {saved} produto(s) capturados para validação")
-    return {"ok": bool(saved), "saved": saved, "products": products}
+    return result
 
 
 async def ensure_dropper_supplier() -> dict:
@@ -619,6 +612,7 @@ async def _run_scrape(limit: int):
         dropper_state.state = "error"
         dropper_state.message = str(e)[:220]
         await add_log("error", f"Dropper scrape falhou: {str(e)[:180]}")
+        dropper_state.failed = max(1, dropper_state.failed)
     finally:
         dropper_state.finish()
 
@@ -638,6 +632,7 @@ async def _run_import(limit: int, dry_run: bool, skus=None, repair_only=False):
         dropper_state.state = "error"
         dropper_state.message = str(e)[:220]
         await add_log("error", f"Dropper import falhou: {str(e)[:180]}")
+        dropper_state.failed = max(1, dropper_state.failed)
     finally:
         dropper_state.finish()
 
@@ -655,6 +650,8 @@ async def status() -> dict:
         state["run_id"] = (saved or {}).get("id")
     return {
         **state,
+        "last_login": await db.dropper_access.find_one({'key': 'login'}, {'_id': 0}),
+        "capture": await latest_capture(),
         "credentials": _creds_status(),
         "chromium": chromium_status(),
         "cached_products": total,
@@ -674,6 +671,8 @@ async def login_test() -> dict:
         try:
             ok = await _login(page)
             return {"ok": ok, "url_after_login": page.url if ok else None}
+        except DropperLoginError as exc:
+            return {"ok": False, "code": exc.code, "message": str(exc)}
         finally:
             await browser.close()
 
@@ -714,6 +713,10 @@ async def import_start(req: DropperRunRequest) -> dict:
     skus = list(dict.fromkeys(s.strip().upper() for s in req.skus if s.strip()))
     if any(not re.fullmatch(r"PRODDP\d+", s) for s in skus):
         raise HTTPException(422, "Use somente SKUs Dropper, por exemplo PRODDP2404.")
+    try:
+        await select_source_skus(skus, req.repair_only)
+    except RuntimeError as exc:
+        raise HTTPException(409, str(exc)) from None
     dropper_state.reset("import_dry_run" if req.dry_run else "import")
     dropper_state.task = asyncio.create_task(_run_import(req.max_products, req.dry_run, skus, req.repair_only))
     return {"ok": True, "started": True, "action": "import", "dry_run": req.dry_run, "max_products": req.max_products}

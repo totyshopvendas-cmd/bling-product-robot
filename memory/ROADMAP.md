@@ -3,6 +3,9 @@
 Atualizado: 2026-11-08. Contexto e estado em `PRD.md`; histórico integral em `CHANGELOG.md`.
 
 ## Prioridade mais recente — escopo restrito
+- P0 mais recente(08/11): login/captura/histórico Dropper. Chromium confirmado funcionando emprodução; login antigo não avança após submissão. Novo fluxo confirma sessão, classifica falhas e impede cadastrar histórico após captura falha. Preview: UMA captura REAL doPRODDP2439 passou,1processado/0falhas, semBling/IA. Código ainda requer atualização/verificação emprodução; não afirmar raiz de authprod resolvida sóporpreviewpassar.
+- UI: histórico explicitamente identificado, cadastro automático limitado ao último lote confirmado, falha de login bloqueia ações, botão desabilitado não gira como se trabalhasse. Desktop/mobile semoverflow. Testes de falhaMOCKADOS + login/capturaREAIS, semtestingagent.
+- Credenciais Dropper não alteradas. Slotslive/test existentes; seprodução mostrar rejeição explícita, coletar atualização via cartão seguro, nuncachat. P1demaisestoquesaguardam acesso estável/autorização; P2histórico visual das etapas acesso/leitura/envio.
 - P0: proteção contra ChromiumETXTBSY implementada/verificada no preview (instalação sobdemanda coordenada porflock, prontidão por marcador/permissão, launchDropper aguardando/repetindo apenasETXTBSY). RCA confirmou concorrência de3instaladores emprodução e DESCARTOU frontend apontarpreview. Código novo ainda não publicado nesta intervenção; conferir captura após atualização autorizada.
 - Validação Chromium: cenários de corridaMOCKADOS + aberturaREAL de página vazia; zero chamadas fornecedor/Bling/produtos. SugestãoP2: indicar visualmente preparação usando novo campoAPIinstalling.
 - PRODDP2023: usuário autorizou correção individual adicional; concluída com fonte relida e GET final noBling. Rosa141preservado, Azul0→143, Lilás0→142, total426; pai0,2POSTssemretry, nenhum outrocampo/SKU alterado. Relatório `test_reports/dropper_stock_proddp2023_repair.json`.

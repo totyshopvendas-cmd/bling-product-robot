@@ -1,0 +1,39 @@
+{
+  "passed": true,
+  "auth": [
+    {
+      "case": "success",
+      "result": "authenticated",
+      "submissions": 1
+    },
+    {
+      "case": "invalid",
+      "result": "invalid_credentials",
+      "submissions": 1
+    },
+    {
+      "case": "challenge",
+      "result": "challenge_required",
+      "submissions": 0
+    },
+    {
+      "case": "false_dashboard",
+      "result": "session_unconfirmed",
+      "submissions": 1
+    }
+  ],
+  "source": {
+    "old_products_preserved": true,
+    "failed_capture_blocks_default_import": true,
+    "failed_login_aborts_before_processing_cache": true,
+    "unverified_source_blocks_bling": true,
+    "default_import_selects_only_latest_capture": true,
+    "bling_requests": 0
+  },
+  "mocked_apis": [
+    "supplier form/session",
+    "MongoDB",
+    "Bling guard"
+  ],
+  "real_supplier_logins": 0
+}
