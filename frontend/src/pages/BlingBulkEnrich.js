@@ -7,7 +7,7 @@ import {
 } from "lucide-react";
 import { toast } from "sonner";
 
-const PAGE_SIZE = 20;
+const PAGE_SIZE = 50;
 const JOB_POLL_MS = 2500;
 
 const FILTROS = [
@@ -37,7 +37,7 @@ export default function BlingBulkEnrichPage() {
     setLoadError(null);
     try {
       if (filtro === "recent") {
-        const { data } = await api.get("/bling/recent-skus", { params: { limit: 50 } });
+        const { data } = await api.get("/bling/recent-skus", { params: { limit: 50 }, timeout: 120000 });
         const mapped = (data.items || []).map((p) => ({
           id: p.product_id,
           codigo: p.sku,

@@ -469,7 +469,7 @@ async def bling_request(method: str, path: str, params=None, json=None) -> httpx
                     resp = await _raw_request(method, path, params=params, json_body=json)
                 except Exception as exc:
                     logger.warning("refresh após 401 falhou: %s", exc)
-        await asyncio.sleep(0.5)
+        await asyncio.sleep(0.35)
 
     if resp.status_code == 401:
         raise HTTPException(
@@ -480,7 +480,7 @@ async def bling_request(method: str, path: str, params=None, json=None) -> httpx
         await asyncio.sleep(2.0)
         async with _bling_rate_limit:
             resp = await _raw_request(method, path, params=params, json_body=json)
-            await asyncio.sleep(0.5)
+            await asyncio.sleep(0.35)
     return resp
 
 

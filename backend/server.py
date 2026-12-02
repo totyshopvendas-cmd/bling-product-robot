@@ -739,7 +739,7 @@ async def bling_products_with_status(
 ) -> dict:
     """Paginated Bling product list tagged as enriched / not enriched.
     filtro = 'all' | 'enriched' | 'not_enriched'."""
-    return await bulk_enrichment.list_products_with_status(pagina, limite, filtro, busca)
+    return await bulk_enrichment.list_products_with_status(pagina, limite, filtro, busca, fast=True)
 
 
 @api.get("/bling/recent-skus")

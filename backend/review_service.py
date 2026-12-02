@@ -261,7 +261,7 @@ async def _run_scan_and_review(max_items: int) -> None:
             job.current_sku = f"Pág. {pagina}"
             job.current_name = f"Varrendo catálogo Bling ({len(ids)}/{max_items} encontrados)..."
             data = await bulk_enrichment.list_products_with_status(
-                pagina=pagina, limite=50, filtro="not_enriched",
+                pagina=pagina, limite=100, filtro="not_enriched", fast=True,
             )
             for it in data.get("items", []):
                 if it.get("id"):

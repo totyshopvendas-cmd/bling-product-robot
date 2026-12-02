@@ -399,7 +399,7 @@ def test_list_products_skips_variation_children_before_fetch_full(monkeypatch):
 def test_start_all_not_enriched_runs_scan_in_background(monkeypatch):
     enriched_ids = []
 
-    async def fake_list(pagina=1, limite=50, filtro="not_enriched", busca=""):
+    async def fake_list(pagina=1, limite=100, filtro="not_enriched", busca="", fast=False):
         if pagina == 1:
             return {"items": [{"id": 2001}, {"id": 2002}], "has_more": False}
         return {"items": [], "has_more": False}
@@ -428,3 +428,51 @@ def test_start_all_not_enriched_runs_scan_in_background(monkeypatch):
     assert enriched_ids == [2001, 2002]
     assert state["state"] == "done"
     assert state["completed"] == 2
+
+
+def test_list_products_fast_mode_avoids_fetch_full_and_uses_cache(monkeypatch):
+    pid_ok = 99887701
+    pid_pending = 99887702
+    pid_child = 99887703
+    full_calls = []
+
+    class Response:
+        status_code = 200
+        text = ""
+
+        def json(self):
+            return {"data": [
+                {"id": pid_ok, "codigo": "SKU-OK", "nome": "Ok", "idProdutoPai": 0},
+                {"id": pid_pending, "codigo": "SKU-PEND", "nome": "Pend", "idProdutoPai": 0},
+                {"id": pid_child, "codigo": "SKU-PEND-AZ", "nome": "Filho", "idProdutoPai": pid_pending},
+            ]}
+
+    async def fake_request(method, path, **kwargs):
+        assert kwargs.get("params", {}).get("criterio") == 2
+        return Response()
+
+    async def fail_if_called(pid):
+        full_calls.append(pid)
+        raise AssertionError("_fetch_full não deve ser chamado em modo fast=True")
+
+    async def run():
+        monkeypatch.setattr(bulk_enrichment.bling_service, "bling_request", fake_request)
+        monkeypatch.setattr(bulk_enrichment, "_fetch_full", fail_if_called)
+        await db.bling_enriched_cache.insert_one({
+            "product_id": pid_ok,
+            "marca": "TotyShop",
+            "completion_contract": bling_enrichment.ENRICHMENT_CONTRACT_VERSION,
+        })
+        try:
+            all_res = await bulk_enrichment.list_products_with_status(limite=50, filtro="all", fast=True)
+            pend_res = await bulk_enrichment.list_products_with_status(limite=50, filtro="not_enriched", fast=True)
+            return all_res, pend_res
+        finally:
+            await db.bling_enriched_cache.delete_one({"product_id": pid_ok})
+
+    all_res, pend_res = asyncio.run(run())
+    assert full_calls == []
+    assert [it["id"] for it in all_res["items"]] == [pid_ok, pid_pending]
+    assert all_res["items"][0]["enriched"] is True
+    assert all_res["items"][1]["enriched"] is False
+    assert [it["id"] for it in pend_res["items"]] == [pid_pending]
