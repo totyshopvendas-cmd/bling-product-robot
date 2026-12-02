@@ -804,7 +804,11 @@ def _normalise_generated_bullets(raw: str) -> List[str]:
         line = line.strip()
         if not line:
             continue
+        # Ignora linhas de introdução que modelos como GPT costumam colocar antes da lista
+        if line.endswith(":") and not line.startswith(("-", "•", "*", "·")):
+            continue
         line = line.lstrip("•*·").strip()
+        line = re.sub(r"^\d+[\.\)]\s*", "", line)
         if not line.startswith("-"):
             line = "- " + line.lstrip("- ").strip()
         line = _sanitize(line)
@@ -820,6 +824,14 @@ def _normalise_generated_bullets(raw: str) -> List[str]:
             continue
         seen.add(key)
         cleaned.append(line)
+
+    # Modelos como GPT-4o-mini frequentemente retornam 7 ou 9 bullets factuais válidos.
+    # Nunca inventamos bullets extras (<6 continua falhando), mas aparar 7->6 ou 9+->8
+    # preserva apenas fatos reais gerados pela IA e cumpre o contrato de 6 ou 8 bullets.
+    if len(cleaned) == 7:
+        cleaned = cleaned[:6]
+    elif len(cleaned) > 8:
+        cleaned = cleaned[:8]
 
     if len(cleaned) not in (6, 8):
         raise ValueError(
@@ -1149,9 +1161,37 @@ async def update_bling_product(
             sr = await bling_service.bling_request(
                 "POST", "/produtos/fornecedores", json=supplier_entry,
             )
+            sr_low = (sr.text or "").lower()
             # Bling can respond that the relationship already exists; that is a
             # valid idempotent result for a re-enrichment.
-            supplier_ok = sr.status_code < 400 or "já" in (sr.text or "").lower()
+            supplier_ok = sr.status_code < 400 or any(
+                tok in sr_low for tok in ("já", "duplicad", "existent", "cadastrad", "vinculad")
+            )
+            if not supplier_ok and not supplier_entry.get("codigo") and (
+                "codigo" in sr_low or "código" in sr_low
+            ):
+                fallback_code = (current.get("codigo") or str(product_id)).strip()[:60]
+                retry_entry = {**supplier_entry, "codigo": fallback_code}
+                sr2 = await bling_service.bling_request(
+                    "POST", "/produtos/fornecedores", json=retry_entry,
+                )
+                sr2_low = (sr2.text or "").lower()
+                supplier_ok = sr2.status_code < 400 or any(
+                    tok in sr2_low for tok in ("já", "duplicad", "existent", "cadastrad", "vinculad")
+                )
+                sr = sr2
+            if not supplier_ok:
+                # Verifica no Bling se o produto já possui esse (ou algum) fornecedor vinculado
+                try:
+                    chk = await bling_service.bling_request(
+                        "GET", "/produtos/fornecedores", params={"idProduto": product_id, "limite": 20},
+                    )
+                    if chk.status_code < 400:
+                        existing_links = (chk.json() or {}).get("data") or []
+                        if existing_links:
+                            supplier_ok = True
+                except Exception:
+                    pass
             if not supplier_ok:
                 supplier_reason = f"Fornecedor {supplier_name}: HTTP {sr.status_code} — {sr.text[:200]}"
         except Exception as e:

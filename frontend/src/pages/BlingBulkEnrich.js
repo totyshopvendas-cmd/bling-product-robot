@@ -218,6 +218,39 @@ export default function BlingBulkEnrichPage() {
               </span>
             )}
           </div>
+          {Array.isArray(job.items) && job.items.length > 0 && (
+            <div className="mt-4 border-t border-border pt-3">
+              <div className="text-[11px] uppercase tracking-wider text-muted-foreground mb-2">
+                Detalhes dos últimos itens processados ({job.items.length})
+              </div>
+              <div className="max-h-48 overflow-y-auto divide-y divide-border border border-border rounded-sm text-xs">
+                {[...job.items].reverse().slice(0, 30).map((it, idx) => (
+                  <div
+                    key={`${it.product_id || it.sku}-${idx}`}
+                    className="px-3 py-1.5 flex items-start justify-between gap-3 bg-white"
+                  >
+                    <div className="min-w-0">
+                      <span className="font-mono font-semibold text-zinc-800 mr-2">{it.sku}</span>
+                      <span className={it.status === "error" ? "text-rose-700" : it.status === "success" ? "text-emerald-700" : "text-zinc-500"}>
+                        {it.message}
+                      </span>
+                    </div>
+                    <span
+                      className={`shrink-0 text-[10px] uppercase font-semibold px-1.5 py-0.5 rounded-sm ${
+                        it.status === "success"
+                          ? "bg-emerald-100 text-emerald-700"
+                          : it.status === "error"
+                            ? "bg-rose-100 text-rose-700"
+                            : "bg-zinc-100 text-zinc-600"
+                      }`}
+                    >
+                      {it.status === "success" ? "OK" : it.status === "error" ? "Erro" : "Pulado"}
+                    </span>
+                  </div>
+                ))}
+              </div>
+            </div>
+          )}
         </div>
       )}
 

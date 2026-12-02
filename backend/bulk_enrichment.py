@@ -248,7 +248,9 @@ async def _enrich_one(product_id: int) -> dict:
         return {"ok": False, "reason": "produto sem SKU"}
     # Pass empty raw_desc when Bling has nothing — enrich_product_by_sku will
     # look up the persisted version from Mongo (product_raw collection).
-    return await bling_enrichment.enrich_product_by_sku(sku, name, raw_desc)
+    return await bling_enrichment.enrich_product_by_sku(
+        sku, name, raw_desc, wait_for_product=False,
+    )
 
 
 async def _run_job(product_ids: List[int]) -> None:
@@ -306,13 +308,22 @@ async def _run_job(product_ids: List[int]) -> None:
                     })
                 else:
                     job.errors += 1
+                    reason = result.get("reason", "falhou")
                     job.items.append({
                         "product_id": pid,
                         "sku": job.current_sku,
                         "name": job.current_name,
                         "status": "error",
-                        "message": result.get("reason", "falhou"),
+                        "message": reason,
                     })
+                    if result.get("needs_ai_retry") and "nenhuma chave de ia" in reason.lower():
+                        job.completed += 1
+                        job.state = "error"
+                        await add_log(
+                            "warning",
+                            "Enriquecimento em lote interrompido: nenhuma chave de IA configurada em Configurações → Inteligência Artificial",
+                        )
+                        break
             except Exception as e:
                 job.errors += 1
                 job.items.append({

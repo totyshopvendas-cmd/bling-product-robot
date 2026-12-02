@@ -24,6 +24,26 @@ def test_complementary_description_accepts_six_distinct_factual_bullets():
     assert _description_contract_error("Descrição do produto suficientemente completa.", bullets) is None
 
 
+def test_complementary_description_handles_gpt_header_and_seven_or_nine_bullets():
+    raw_with_header_and_7 = (
+        "Aqui estão os destaques do produto:\n"
+        "1. Material em silicone macio\n"
+        "2. Formato ergonômico\n"
+        "3. Base antiderrapante\n"
+        "4. Compatível com notebook\n"
+        "5. Fácil de limpar\n"
+        "6. Uso doméstico e escritório\n"
+        "7. Leve e compacto para transporte\n"
+    )
+    bullets = _normalise_generated_bullets(raw_with_header_and_7)
+    assert len(bullets) == 6
+    assert not any("Aqui estão" in b for b in bullets)
+    assert all(b.startswith("- ") for b in bullets)
+
+    raw_9 = "\n".join(f"- Característica real {n}" for n in range(1, 10))
+    assert len(_normalise_generated_bullets(raw_9)) == 8
+
+
 def test_complementary_description_rejects_incomplete_or_repeated_reply():
     five_bullets = "\n".join(f"- Item técnico {n}" for n in range(1, 6))
     repeated = "\n".join(["- Material resistente"] * 6)
