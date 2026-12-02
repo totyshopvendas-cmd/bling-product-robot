@@ -185,6 +185,28 @@ def test_per_sku_check_protects_variation_sharing_parent_photos_and_flags_missin
     assert plan["missing_photo_products"][0]["skus_without_photos"][0]["sku"] == "CAM-01-PRETO"
 
 
+def test_browser_cleanup_script_includes_only_unprotected_duplicate_ids(monkeypatch):
+    async def fake_scan(_scan_id=None):
+        return {
+            "scan_id": "scan_ok",
+            "include_redundant_children": False,
+            "protected_anexo_ids": [1001, 1002],
+            "duplicates": [
+                {"product_id": 10, "parent_id": 10, "sku": "SKU-1", "anexo_id": 1001},  # protected -> MUST skip
+                {"product_id": 10, "parent_id": 10, "sku": "SKU-1", "anexo_id": 2001},
+                {"product_id": 10, "parent_id": 10, "sku": "SKU-1", "anexo_id": 2002},
+            ],
+        }
+
+    monkeypatch.setattr(bic, "get_latest_scan_full", fake_scan)
+    res = asyncio.run(bic.generate_browser_cleanup_script())
+    assert res["ok"] is True
+    assert res["count"] == 2
+    assert "xajax_deleteAttachments" in res["script"]
+    assert "2001" in res["script"] and "2002" in res["script"]
+    assert "1001" not in res["script"]
+
+
 def test_global_safety_shield_never_deletes_shared_anexo_id():
     """If anexo_id=999 is protected on product A, it must NEVER be deleted even
     if it appeared as a duplicate reference on product B."""

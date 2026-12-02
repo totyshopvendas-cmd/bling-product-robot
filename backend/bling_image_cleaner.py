@@ -512,17 +512,122 @@ async def _persist_state() -> None:
 
 async def get_latest_scan_summary() -> Optional[dict]:
     doc = await db.image_cleaner_scans.find_one(
-        {}, {"_id": 0, "protected_anexo_ids": 0, "protected_filenames": 0, "duplicates": 0},
+        {"include_redundant_children": {"$ne": True}},
+        {"_id": 0, "protected_anexo_ids": 0, "protected_filenames": 0, "duplicates": 0},
         sort=[("finished_at", -1)],
     )
     return doc
 
 
 async def get_latest_scan_full(scan_id: Optional[str] = None) -> Optional[dict]:
-    query = {"scan_id": scan_id} if scan_id else {}
+    query = {"scan_id": scan_id} if scan_id else {"include_redundant_children": {"$ne": True}}
     return await db.image_cleaner_scans.find_one(
         query, {"_id": 0}, sort=[("finished_at", -1)],
     )
+
+
+async def generate_browser_cleanup_script(
+    scan_id: Optional[str] = None,
+    product_ids: Optional[List[int]] = None,
+    max_deletes: int = 500,
+    batch_size: int = 20,
+) -> dict:
+    """Build a safe JS snippet that runs inside the user's already-logged-in Bling
+    Gerenciador de arquivos tab and deletes ONLY exact duplicate anexo_ids via
+    Bling's native xajax_deleteAttachments() — zero password, zero 2FA, zero risk
+    to protected photos."""
+    import json
+
+    scan = await get_latest_scan_full(scan_id)
+    if not scan:
+        return {"ok": False, "error": "Execute primeiro o Passo 1 (Analisar Imagens Repetidas)."}
+
+    protected_ids: Set[int] = set(int(x) for x in (scan.get("protected_anexo_ids") or []) if x is not None)
+    raw_dups: List[dict] = list(scan.get("duplicates") or [])
+    if product_ids:
+        allowed = {int(x) for x in product_ids}
+        raw_dups = [
+            d for d in raw_dups
+            if (d.get("parent_id") in allowed or d.get("product_id") in allowed)
+        ]
+
+    # Keep ONLY exact numeric anexo_ids that are NOT in protected_ids
+    target_ids: List[int] = []
+    seen: Set[int] = set()
+    skus_touched: List[str] = []
+    for d in raw_dups:
+        aid = d.get("anexo_id")
+        if aid is None:
+            continue
+        aid_int = int(aid)
+        if aid_int in protected_ids or aid_int in seen:
+            continue
+        seen.add(aid_int)
+        target_ids.append(aid_int)
+        sku = (d.get("sku") or "").strip()
+        if sku and sku not in skus_touched:
+            skus_touched.append(sku)
+        if max_deletes > 0 and len(target_ids) >= max_deletes:
+            break
+
+    if not target_ids:
+        return {
+            "ok": True,
+            "count": 0,
+            "skus_count": 0,
+            "sample_skus": [],
+            "script": "",
+            "message": "Nenhuma imagem repetida para apagar nesta seleção.",
+        }
+
+    ids_json = json.dumps(target_ids)
+    bs = max(1, min(int(batch_size or 20), 50))
+    script = f"""(async () => {{
+  if (!location.href.includes('anexos.gerenciador.php') || typeof window.xajax_deleteAttachments !== 'function') {{
+    alert('Abra primeiro https://www.bling.com.br/anexos.gerenciador.php logado na sua conta e cole novamente no Console.');
+    return;
+  }}
+  const IDS = {ids_json};
+  const BATCH = {bs};
+  let box = document.getElementById('totyshop-cleaner-box');
+  if (box) box.remove();
+  box = document.createElement('div');
+  box.id = 'totyshop-cleaner-box';
+  box.style.cssText = 'position:fixed;bottom:20px;right:20px;z-index:999999;background:#18181b;color:#fff;padding:16px 20px;border-radius:10px;box-shadow:0 10px 30px rgba(0,0,0,.35);font-family:system-ui,sans-serif;font-size:13px;min-width:320px;border:2px solid #EE7B22;';
+  box.innerHTML = '<div style="font-weight:700;color:#fb923c;margin-bottom:6px;">TotyShop · Limpeza de Imagens Repetidas</div><div id="ts-msg">Iniciando...</div>';
+  document.body.appendChild(box);
+  const setMsg = (m) => {{ const el = document.getElementById('ts-msg'); if (el) el.textContent = m; console.log('[TotyShop Cleaner]', m); }};
+  let deleted = 0, errors = 0;
+  for (let i = 0; i < IDS.length; i += BATCH) {{
+    const chunk = IDS.slice(i, i + BATCH);
+    setMsg(`Apagando lote ${{Math.floor(i / BATCH) + 1}}/${{Math.ceil(IDS.length / BATCH)}} (${{deleted}}/${{IDS.length}} removidas)...`);
+    await new Promise((resolve) => {{
+      try {{
+        window.xajax_deleteAttachments(chunk, function(res) {{
+          const errs = (res && Array.isArray(res.errors)) ? res.errors : [];
+          errors += errs.length;
+          deleted += Math.max(0, chunk.length - errs.length);
+          resolve();
+        }});
+      }} catch (e) {{
+        errors += chunk.length;
+        resolve();
+      }}
+    }});
+    await new Promise(r => setTimeout(r, 700));
+  }}
+  setMsg(`Concluído! ${{deleted}} imagem(ns) repetida(s) apagada(s)${{errors ? ' · ' + errors + ' já não existiam/aviso' : ''}}. Atualizando lista...`);
+  if (typeof window.listar === 'function') window.listar();
+}})();"""
+
+    return {
+        "ok": True,
+        "scan_id": scan.get("scan_id"),
+        "count": len(target_ids),
+        "skus_count": len(skus_touched),
+        "sample_skus": skus_touched[:10],
+        "script": script,
+    }
 
 
 async def list_scan_results(

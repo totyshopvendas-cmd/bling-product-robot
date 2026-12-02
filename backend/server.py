@@ -1358,6 +1358,22 @@ async def bling_image_cleaner_test_login(req: BlingWebLoginTestRequest) -> dict:
     return await bling_files_bot.test_bling_web_login(req.bling_user, req.bling_pass)
 
 
+class BrowserCleanupScriptRequest(BaseModel):
+    scan_id: Optional[str] = None
+    product_ids: Optional[List[int]] = None
+    max_deletes: int = 500
+
+
+@api.post("/bling/image-cleaner/browser-script")
+async def bling_image_cleaner_browser_script(req: BrowserCleanupScriptRequest) -> dict:
+    """Gera comando pronto para rodar na aba já logada do Gerenciador de arquivos do Bling (sem senha/2FA)."""
+    return await bling_image_cleaner.generate_browser_cleanup_script(
+        scan_id=req.scan_id,
+        product_ids=req.product_ids,
+        max_deletes=req.max_deletes,
+    )
+
+
 @api.get("/bling/image-cleaner/results")
 async def bling_image_cleaner_results(
     scan_id: Optional[str] = None,
