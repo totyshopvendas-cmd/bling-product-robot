@@ -14,7 +14,7 @@ import asyncio
 import os
 import re
 import time
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from typing import Optional
 
 from fastapi import APIRouter
@@ -439,10 +439,45 @@ async def _tick() -> None:
     )
 
 
+STALE_PROCESSING_MINUTES = 15
+
+
+async def _recover_interrupted_processing(only_stale: bool = False) -> int:
+    """Return items left stuck in 'processing' (e.g. after a Railway restart/deploy)
+    back to 'pending' so enrichment and immediate stock sync automatically resume."""
+    query: dict = {"status": "processing"}
+    if only_stale:
+        cutoff = (datetime.now(timezone.utc) - timedelta(minutes=STALE_PROCESSING_MINUTES)).isoformat()
+        query["$or"] = [
+            {"started_at": {"$lt": cutoff}},
+            {"started_at": {"$exists": False}},
+        ]
+    res = await db.enrich_pending.update_many(
+        query,
+        {"$set": {
+            "status": "pending",
+            "last_status": "recovered_after_restart",
+            "last_check": datetime.now(timezone.utc).isoformat(),
+        }},
+    )
+    count = int(getattr(res, "modified_count", 0) or 0)
+    if count > 0:
+        await add_log(
+            "warning",
+            f"Worker enrich: {count} item(ns) interrompido(s) em 'processing' devolvido(s) para 'pending'.",
+        )
+    return count
+
+
 async def _loop() -> None:
     _WORKER_STATE["running"] = True
+    try:
+        await _recover_interrupted_processing(only_stale=False)
+    except Exception as e:
+        await add_log("warning", f"Worker enrich recovery na inicialização falhou: {e}")
     while _WORKER_STATE["running"]:
         try:
+            await _recover_interrupted_processing(only_stale=True)
             await _tick()
         except Exception as e:
             await add_log("error", f"Worker enrich tick crashed: {e}")

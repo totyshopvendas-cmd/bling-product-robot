@@ -504,3 +504,36 @@ def test_parse_singular_cor_apenas_uma_opcao_ignora():
     """'Disponível na cor Preto' com apenas 1 item continua sendo descritivo."""
     raw = "Disponível na cor Preto"
     assert _parse_variations(raw) == []
+
+
+def test_recover_interrupted_processing_resets_stuck_items(monkeypatch):
+    """Items stuck in 'processing' across a container restart/deploy must return to 'pending'."""
+    import enrich_worker
+
+    captured = {}
+
+    class _FakeRes:
+        modified_count = 3
+
+    class _FakeColl:
+        async def update_many(self, q, u):
+            captured["query"] = q
+            captured["update"] = u
+            return _FakeRes()
+
+    class _FakeDB:
+        enrich_pending = _FakeColl()
+
+    logs = []
+
+    async def _fake_log(level, msg):
+        logs.append((level, msg))
+
+    monkeypatch.setattr(enrich_worker, "db", _FakeDB())
+    monkeypatch.setattr(enrich_worker, "add_log", _fake_log)
+
+    n = asyncio.run(enrich_worker._recover_interrupted_processing(only_stale=False))
+    assert n == 3
+    assert captured["query"] == {"status": "processing"}
+    assert captured["update"]["$set"]["status"] == "pending"
+    assert any("devolvido(s) para 'pending'" in m for _, m in logs)
