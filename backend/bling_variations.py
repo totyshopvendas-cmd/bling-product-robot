@@ -367,36 +367,49 @@ async def create_variations(
             except Exception:
                 pass
 
-    # Copy parent images onto each child variation so the Bling listing shows
-    # a thumbnail for each variation. We RE-FETCH the parent here so we can pull
-    # the freshly-hosted Bling URLs (after our PATCH uploaded them) instead of
-    # the original JohnDrop S3 presigned URLs (Bling rejects external URLs in
-    # variation children with HTTP 500).
+    # Only push per-variation images when the filename explicitly identifies a
+    # specific color AND the parent already has Bling-hosted images.
+    # When no color matches (fallback), rely solely on Bling's native
+    # ``cloneInfo: True`` inheritance instead of sending ``imagensURL`` via
+    # PATCH — Bling ignores empty-array clears on PATCH and downloads/appends
+    # every URL as brand-new files in paid Bling storage, causing 2x/3x
+    # duplicate galleries on variations.
     if saved_ids:
-        urls_to_copy = parent_images or []
+        urls_to_copy: List[str] = []
         try:
             r = await bling_service.bling_request("GET", f"/produtos/{parent_id}")
             if r.status_code < 400:
                 refreshed = (r.json() or {}).get("data") or {}
                 imgs = (refreshed.get("midia") or {}).get("imagens") or {}
                 internal = [(i.get("link") or "") for i in (imgs.get("internas") or []) if i.get("link")]
+                external = [(i.get("link") or "") for i in (imgs.get("externas") or []) if i.get("link")]
                 if internal:
                     urls_to_copy = internal[:12]
+                elif external:
+                    urls_to_copy = external[:12]
         except Exception:
-            pass
+            imgs = (parent_current.get("midia") or {}).get("imagens") or {}
+            internal = [(i.get("link") or "") for i in (imgs.get("internas") or []) if i.get("link")]
+            external = [(i.get("link") or "") for i in (imgs.get("externas") or []) if i.get("link")]
+            urls_to_copy = (internal or external)[:12]
         image_plan, fallback_names = _image_plan_for_variations(child_names, urls_to_copy)
+        fallback_keys = {_variation_key(name) for name in fallback_names}
         by_child = {
-            name_to_id[_variation_key(name)]: image_plan.get(name, urls_to_copy)
+            name_to_id[_variation_key(name)]: image_plan[name]
             for name in child_names
             if name_to_id.get(_variation_key(name))
+            and _variation_key(name) not in fallback_keys
+            and image_plan.get(name)
         }
         if fallback_names:
             await add_log(
-                "warning",
+                "info",
                 f"Imagem por cor não identificada para: {', '.join(fallback_names[:8])}. "
-                "Mantido fallback das imagens do pai para revisão manual.",
+                "Mantida herança nativa do pai (cloneInfo) sem reenviar imagens para evitar duplicação no Bling.",
             )
-        await _copy_images_to_children(saved_ids, urls_to_copy, images_by_child=by_child)
+        matched_child_ids = [cid for cid in saved_ids if cid in by_child]
+        if matched_child_ids:
+            await _copy_images_to_children(matched_child_ids, urls_to_copy, images_by_child=by_child)
 
     flat = ", ".join(variations[:6]) + ("…" if len(variations) > 6 else "")
     await add_log(
@@ -582,50 +595,61 @@ async def _copy_images_to_children(
     child_ids: List[int], image_urls: List[str],
     images_by_child: Optional[dict[int, List[str]]] = None,
 ) -> int:
-    """Push parent images onto each child variation so the Bling listing shows
-    a thumbnail per variation.
+    """Push deduplicated color-matched Bling images onto child variations that
+    do not already hold images in Bling.
 
-    HISTÓRICO: testes anteriores indicaram que Bling com `cloneInfo=true`
-    silenciosamente ignora PATCHes em `midia.imagens` de filhos. Porém o
-    usuário relata que ANTES funcionava — provavelmente porque a versão
-    inicial usava `imagensURL` (URL list) e o Bling baixa o asset no momento
-    da chamada. Restauramos essa tentativa: se a Bling aceitar, ótimo
-    (variação fica com a mesma imagem do pai); se rejeitar, logamos.
-
-    Estratégia: quando o nome do arquivo contém a cor, envia somente as
-    imagens daquela cor para a filha. Sem uma identificação confiável, usa as
-    imagens do pai como fallback, preservando o comportamento anterior para
-    revisão manual.
+    Bling API v3 ignores empty arrays on ``PATCH /produtos/{id}`` and appends
+    every URL sent in ``midia.imagens.imagensURL`` as a brand-new internal file.
+    To prevent duplicating/triplicating galleries and wasting Bling storage:
+      1. Deduplicate URLs by normalized filename (ignoring ``data:``/``blob:``).
+      2. Inspect ``GET /produtos/{cid}`` before writing; if the child already
+         has any internal/external image, skip the ``PATCH`` completely.
+      3. Never send a no-op empty-array clear ``PATCH``.
     """
-    # Dedupe URLs pelo nome base do arquivo — evita passar a MESMA imagem
-    # do JohnDrop em duas fontes (meucatalogofacil.com vs jonhdrop.com.br/uploads)
-    seen: set = set()
-    dedup_urls: List[str] = []
-    for u in image_urls or []:
-        if not u or u.startswith(("data:", "blob:")):
-            continue
-        key = u.split("?")[0].split("#")[0].rsplit("/", 1)[-1]
-        if key not in seen:
-            seen.add(key)
-            dedup_urls.append(u)
-    if not dedup_urls or not child_ids:
+    def _dedupe_urls(urls: List[str]) -> List[str]:
+        seen: set = set()
+        out: List[str] = []
+        for u in urls or []:
+            if not u or u.startswith(("data:", "blob:")):
+                continue
+            key = u.split("?")[0].split("#")[0].rsplit("/", 1)[-1] or u
+            if key not in seen:
+                seen.add(key)
+                out.append(u)
+        return out[:12]
+
+    dedup_urls = _dedupe_urls(image_urls or [])
+    if not child_ids:
         return 0
-    payload_imgs = [{"link": u} for u in dedup_urls[:12]]
     ok = 0
+    skipped_existing = 0
     failures: List[str] = []
     for cid in child_ids:
         try:
-            child_urls = (images_by_child or {}).get(cid, dedup_urls) or dedup_urls
-            child_urls = list(dict.fromkeys(child_urls))[:12]
+            if images_by_child is not None:
+                raw_child_urls = images_by_child.get(cid) or []
+            else:
+                raw_child_urls = dedup_urls
+            child_urls = _dedupe_urls(raw_child_urls)
+            if not child_urls:
+                continue
+
+            # Idempotency guard: check whether the child already has images in
+            # Bling (inherited via cloneInfo or copied earlier). Because Bling
+            # PATCH appends ``imagensURL`` rather than replacing, pushing onto a
+            # child that already has images would duplicate/triplicate storage.
+            check = await bling_service.bling_request("GET", f"/produtos/{cid}")
+            if check.status_code >= 400:
+                failures.append(f"{cid}:GET_HTTP{check.status_code}")
+                continue
+            existing_data = (check.json() or {}).get("data") or {}
+            existing_imgs = (existing_data.get("midia") or {}).get("imagens") or {}
+            existing_count = len(existing_imgs.get("internas") or []) + len(existing_imgs.get("externas") or [])
+            if existing_count > 0:
+                skipped_existing += 1
+                continue
+
             child_payload_imgs = [{"link": u} for u in child_urls]
-            # STEP 1: limpa imagens antigas do child (Bling acumula em vez de
-            # substituir quando se envia `imagensURL`). Sem esse clear, rodar
-            # o enrichment duas vezes duplica as imagens.
-            await bling_service.bling_request(
-                "PATCH", f"/produtos/{cid}",
-                json={"midia": {"imagens": {"imagensURL": [], "internas": [], "externas": []}}},
-            )
-            # STEP 2: aplica as novas
             r = await bling_service.bling_request(
                 "PATCH", f"/produtos/{cid}",
                 json={"midia": {"imagens": {"imagensURL": child_payload_imgs}}},
@@ -640,7 +664,13 @@ async def _copy_images_to_children(
         await add_log(
             "info",
             f"Imagens replicadas em {ok}/{len(child_ids)} variações "
-            f"({len(dedup_urls)} URLs únicas por variação)",
+            f"(sem duplicação)",
+        )
+    if skipped_existing:
+        await add_log(
+            "info",
+            f"Replicação de imagens pulada em {skipped_existing}/{len(child_ids)} variações "
+            "que já possuem imagens no Bling (evita duplicação de armazenamento).",
         )
     if failures:
         await add_log(
