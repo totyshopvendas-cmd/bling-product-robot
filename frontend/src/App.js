@@ -34,6 +34,7 @@ function App() {
       <Layout>
         <Routes>
           <Route path="/" element={CORE_ONLY ? <CoreDashboard /> : <Dashboard />} />
+          <Route path="/painel-core" element={<CoreDashboard />} />
           <Route path="/limpeza" element={<TitleCleaner />} />
           <Route path="/precos" element={<Pricing />} />
           <Route path="/robo" element={<Robot />} />
