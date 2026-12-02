@@ -252,6 +252,14 @@ async def create_variations(
         })
 
     if not new_vars:
+        existing_map: dict = {}
+        for v in (parent_current.get("variacoes") or []):
+            vid = v.get("id")
+            vname = ((v.get("variacao") or {}).get("nome") or "").strip()
+            if vid:
+                existing_map[vname or str(vid)] = int(vid)
+        if existing_map:
+            await _sync_images_to_empty_children(parent_id, parent_current, existing_map)
         return {
             "created": 0,
             "skipped": skipped,
@@ -368,48 +376,18 @@ async def create_variations(
                 pass
 
     # Only push per-variation images when the filename explicitly identifies a
-    # specific color AND the parent already has Bling-hosted images.
-    # When no color matches (fallback), rely solely on Bling's native
-    # ``cloneInfo: True`` inheritance instead of sending ``imagensURL`` via
-    # PATCH — Bling ignores empty-array clears on PATCH and downloads/appends
-    # every URL as brand-new files in paid Bling storage, causing 2x/3x
-    # duplicate galleries on variations.
+    # Bling's `cloneInfo: True` does NOT copy images onto child variations.
+    # Always ensure every child variation gets 1 deduplicated copy of its
+    # color-matched photos (or the parent's unique photos as fallback) ONLY when
+    # the child currently has 0 images in Bling — guaranteeing every variation
+    # has photos while strictly preventing 2x/3x duplication.
     if saved_ids:
-        urls_to_copy: List[str] = []
-        try:
-            r = await bling_service.bling_request("GET", f"/produtos/{parent_id}")
-            if r.status_code < 400:
-                refreshed = (r.json() or {}).get("data") or {}
-                imgs = (refreshed.get("midia") or {}).get("imagens") or {}
-                internal = [(i.get("link") or "") for i in (imgs.get("internas") or []) if i.get("link")]
-                external = [(i.get("link") or "") for i in (imgs.get("externas") or []) if i.get("link")]
-                if internal:
-                    urls_to_copy = internal[:12]
-                elif external:
-                    urls_to_copy = external[:12]
-        except Exception:
-            imgs = (parent_current.get("midia") or {}).get("imagens") or {}
-            internal = [(i.get("link") or "") for i in (imgs.get("internas") or []) if i.get("link")]
-            external = [(i.get("link") or "") for i in (imgs.get("externas") or []) if i.get("link")]
-            urls_to_copy = (internal or external)[:12]
-        image_plan, fallback_names = _image_plan_for_variations(child_names, urls_to_copy)
-        fallback_keys = {_variation_key(name) for name in fallback_names}
-        by_child = {
-            name_to_id[_variation_key(name)]: image_plan[name]
+        target_map = {
+            name: name_to_id[_variation_key(name)]
             for name in child_names
             if name_to_id.get(_variation_key(name))
-            and _variation_key(name) not in fallback_keys
-            and image_plan.get(name)
         }
-        if fallback_names:
-            await add_log(
-                "info",
-                f"Imagem por cor não identificada para: {', '.join(fallback_names[:8])}. "
-                "Mantida herança nativa do pai (cloneInfo) sem reenviar imagens para evitar duplicação no Bling.",
-            )
-        matched_child_ids = [cid for cid in saved_ids if cid in by_child]
-        if matched_child_ids:
-            await _copy_images_to_children(matched_child_ids, urls_to_copy, images_by_child=by_child)
+        await _sync_images_to_empty_children(parent_id, parent_current, target_map)
 
     flat = ", ".join(variations[:6]) + ("…" if len(variations) > 6 else "")
     await add_log(
@@ -675,10 +653,88 @@ async def _copy_images_to_children(
     if failures:
         await add_log(
             "warning",
-            f"Replicação de imagens falhou em {len(failures)} variações: "
-            f"{', '.join(failures[:5])}",
+            f"Replicação de imagens falhou em {len(failures)}/{len(child_ids)} "
+            f"variações: {', '.join(failures[:5])}",
         )
     return ok
+
+
+async def _sync_images_to_empty_children(
+    parent_id: int,
+    parent_current: Optional[dict],
+    child_name_to_id: dict[str, int],
+) -> int:
+    """Copy parent Bling images (color-matched when possible, otherwise parent
+    unique photos) onto every child variation that currently has 0 images.
+
+    Children that already have images in Bling are skipped inside
+    `_copy_images_to_children`, preventing any 2x/3x duplication.
+    """
+    if not child_name_to_id:
+        return 0
+    urls_to_copy: List[str] = []
+    try:
+        r = await bling_service.bling_request("GET", f"/produtos/{parent_id}")
+        if r.status_code < 400:
+            refreshed = (r.json() or {}).get("data") or {}
+            imgs = (refreshed.get("midia") or {}).get("imagens") or {}
+            internal = [(i.get("link") or "") for i in (imgs.get("internas") or []) if i.get("link")]
+            external = [(i.get("link") or "") for i in (imgs.get("externas") or []) if i.get("link")]
+            if internal:
+                urls_to_copy = internal[:12]
+            elif external:
+                urls_to_copy = external[:12]
+    except Exception:
+        imgs = ((parent_current or {}).get("midia") or {}).get("imagens") or {}
+        internal = [(i.get("link") or "") for i in (imgs.get("internas") or []) if i.get("link")]
+        external = [(i.get("link") or "") for i in (imgs.get("externas") or []) if i.get("link")]
+        urls_to_copy = (internal or external)[:12]
+
+    if not urls_to_copy:
+        return 0
+
+    child_names = list(child_name_to_id.keys())
+    image_plan, fallback_names = _image_plan_for_variations(child_names, urls_to_copy)
+    by_child: dict[int, List[str]] = {}
+    ordered_ids: List[int] = []
+    for name in child_names:
+        cid = child_name_to_id.get(name)
+        plan_urls = image_plan.get(name) or urls_to_copy
+        if cid and plan_urls:
+            by_child[cid] = plan_urls
+            if cid not in ordered_ids:
+                ordered_ids.append(cid)
+
+    if fallback_names:
+        await add_log(
+            "info",
+            f"Imagem por cor não identificada para: {', '.join(fallback_names[:8])}. "
+            "Copiando fotos únicas do pai (1x por variação sem imagem, sem duplicar).",
+        )
+    if not ordered_ids:
+        return 0
+    return await _copy_images_to_children(ordered_ids, urls_to_copy, images_by_child=by_child)
+
+
+async def fill_empty_variation_images(parent_id: int, parent_current: Optional[dict] = None) -> int:
+    """Ensure existing child variations of a parent product receive parent photos if empty."""
+    cur = parent_current
+    if not cur or not cur.get("variacoes"):
+        try:
+            r = await bling_service.bling_request("GET", f"/produtos/{parent_id}")
+            if r.status_code < 400:
+                cur = (r.json() or {}).get("data") or {}
+        except Exception:
+            return 0
+    child_map: dict[str, int] = {}
+    for v in ((cur or {}).get("variacoes") or []):
+        vid = v.get("id")
+        vname = ((v.get("variacao") or {}).get("nome") or "").strip()
+        if vid:
+            child_map[vname or str(vid)] = int(vid)
+    if not child_map:
+        return 0
+    return await _sync_images_to_empty_children(parent_id, cur, child_map)
 
 
 async def redistribute_all_variation_stocks(max_items: int = 100) -> dict:
@@ -794,3 +850,4 @@ async def find_and_create(parent_sku: str, variations: List[str], total_stock: i
     full = (full_resp.json() or {}).get("data") if full_resp.status_code < 400 else target
     result = await create_variations(target["id"], full, variations, total_stock, parent_images=parent_images)
     return {"ok": True, **result}
+

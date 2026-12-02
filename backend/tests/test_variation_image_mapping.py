@@ -47,11 +47,13 @@ class _FakeResponse:
         return self._data
 
 
-def test_create_variations_fallback_skips_child_image_patch_to_prevent_duplication(monkeypatch):
-    """Generic parent image filenames must rely on cloneInfo: True without
-    sending PATCH imagensURL (which duplicates/triplicates Bling storage)."""
+def test_create_variations_fallback_copies_parent_images_once_when_child_is_empty(monkeypatch):
+    """Bling cloneInfo does NOT copy images onto variations: generic parent
+    filenames must copy 1 deduplicated set of parent photos onto each empty
+    variation without duplicating on subsequent runs."""
     parent_urls = [f"https://orgbling.s3.amazonaws.com/p/foto-{i}.jpg" for i in range(1, 8)]
     calls = []
+    child_store = {501: [], 502: []}
 
     async def fake_request(method, path, **kwargs):
         calls.append((method, path, kwargs.get("json")))
@@ -64,6 +66,16 @@ def test_create_variations_fallback_skips_child_image_patch_to_prevent_duplicati
             return _FakeResponse({"data": {"midia": {"imagens": {
                 "internas": [{"link": u} for u in parent_urls],
             }}}})
+        if method == "GET" and path in ("/produtos/501", "/produtos/502"):
+            cid = int(path.rsplit("/", 1)[-1])
+            return _FakeResponse({"data": {"midia": {"imagens": {
+                "internas": list(child_store[cid]),
+            }}}})
+        if method == "PATCH" and path in ("/produtos/501", "/produtos/502"):
+            cid = int(path.rsplit("/", 1)[-1])
+            imgs = ((kwargs.get("json") or {}).get("midia") or {}).get("imagens", {}).get("imagensURL") or []
+            child_store[cid].extend(imgs)
+            return _FakeResponse({"data": {"id": cid}})
         raise AssertionError(f"Unexpected Bling call: {method} {path}")
 
     async def noop(*_args, **_kwargs):
@@ -87,7 +99,22 @@ def test_create_variations_fallback_skips_child_image_patch_to_prevent_duplicati
 
     assert result["created"] == 2
     child_patches = [c for c in calls if c[0] == "PATCH" and c[1] in ("/produtos/501", "/produtos/502")]
-    assert child_patches == []
+    assert len(child_patches) == 2
+    assert len(child_store[501]) == 7
+    assert len(child_store[502]) == 7
+    # Re-running fill_empty_variation_images must NOT patch children that already have photos
+    copied_again = asyncio.run(bling_variations.fill_empty_variation_images(
+        500,
+        {
+            "id": 500,
+            "variacoes": [
+                {"id": 501, "variacao": {"nome": "Cor:Preto"}},
+                {"id": 502, "variacao": {"nome": "Cor:Branco"}},
+            ],
+        },
+    ))
+    assert copied_again == 0
+    assert len([c for c in calls if c[0] == "PATCH" and c[1] in ("/produtos/501", "/produtos/502")]) == 2
 
 
 def test_copy_images_skips_child_that_already_has_images_in_bling(monkeypatch):
@@ -199,9 +226,9 @@ def test_create_variations_never_uses_external_parent_images_when_bling_parent_i
     assert [c for c in calls if c[0] == "PATCH" and c[1] == "/produtos/801"] == []
 
 
-def test_create_variations_copies_only_matched_color_child_and_skips_fallback_child(monkeypatch):
-    """In mixed mode, only the color-matched child (when empty) gets a single
-    PATCH with its color URL; the unmatched child stays on native cloneInfo."""
+def test_create_variations_copies_color_match_for_matched_and_parent_fallback_for_unmatched(monkeypatch):
+    """In mixed mode, the color-matched child gets its matched color URL and the
+    unmatched empty child gets 1 deduplicated copy of the parent's photos."""
     calls = []
     parent_urls = [
         "https://orgbling.s3.amazonaws.com/p/item-azul.jpg",
@@ -219,10 +246,10 @@ def test_create_variations_copies_only_matched_color_child_and_skips_fallback_ch
             return _FakeResponse({"data": {"midia": {"imagens": {
                 "internas": [{"link": u} for u in parent_urls],
             }}}})
-        if method == "GET" and path == "/produtos/901":
+        if method == "GET" and path in ("/produtos/901", "/produtos/902"):
             return _FakeResponse({"data": {"midia": {"imagens": {"internas": [], "externas": []}}}})
-        if method == "PATCH" and path == "/produtos/901":
-            return _FakeResponse({"data": {"id": 901}})
+        if method == "PATCH" and path in ("/produtos/901", "/produtos/902"):
+            return _FakeResponse({"data": {"id": int(path.rsplit("/", 1)[-1])}})
         raise AssertionError(f"Unexpected call: {method} {path}")
 
     async def noop(*_args, **_kwargs):
@@ -249,4 +276,9 @@ def test_create_variations_copies_only_matched_color_child_and_skips_fallback_ch
     assert patch_901 == [{
         "midia": {"imagens": {"imagensURL": [{"link": "https://orgbling.s3.amazonaws.com/p/item-azul.jpg"}]}}
     }]
-    assert patch_902 == []
+    assert patch_902 == [{
+        "midia": {"imagens": {"imagensURL": [
+            {"link": "https://orgbling.s3.amazonaws.com/p/item-azul.jpg"},
+            {"link": "https://orgbling.s3.amazonaws.com/p/foto-generica.jpg"},
+        ]}}
+    }]

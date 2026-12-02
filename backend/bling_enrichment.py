@@ -1672,6 +1672,12 @@ async def enrich_product_by_sku(
             )
         except Exception as e:
             await add_log("warning", f"Variações pós-enrich falharam para {sku}: {e}")
+    elif (full.get("formato") or "").upper() == "V" and (full.get("variacoes") or []):
+        try:
+            import bling_variations
+            await bling_variations.fill_empty_variation_images(product_id, full)
+        except Exception as e:
+            await add_log("warning", f"Cópia de imagens para variações existentes falhou para {sku}: {e}")
 
     issues = _completion_issues(
         category_id=category_id,
