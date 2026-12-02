@@ -65,21 +65,15 @@ export default function Layout({ children }) {
       {/* Sidebar */}
       <aside
         data-testid="app-sidebar"
-        className={`${open ? "fixed inset-y-0 left-0 z-40" : "hidden"} md:flex md:static w-64 flex-col border-r border-border bg-white`}
+        className={`${open ? "fixed inset-y-0 left-0 z-40" : "hidden"} md:flex md:static w-72 flex-col border-r border-border bg-white shadow-[4px_0_24px_rgba(15,15,16,0.04)]`}
       >
-        <div className="flex items-center gap-3 px-5 py-4 border-b border-border">
+        <div className="flex items-center justify-center px-5 py-4 border-b border-border bg-white">
           <img
-            src="/logo.svg"
+            src="/totyshop-logo.jpg"
             alt="TotyShop"
-            className="h-11 w-11 rounded-sm object-cover"
+            className="h-20 w-44 object-contain"
             data-testid="brand-logo"
           />
-          <div>
-            <div className="font-display font-bold tracking-tight text-base leading-none">
-              <span className="text-zinc-900">Toty</span><span className="text-[#EE7B22]">Shop</span>
-            </div>
-            <div className="label-overline mt-1">Automação</div>
-          </div>
         </div>
 
         <nav className="flex-1 px-3 py-4 space-y-1">
@@ -92,9 +86,9 @@ export default function Layout({ children }) {
                 data-testid={`nav-${to.replace("/", "") || "home"}`}
                 onClick={() => setOpen(false)}
                 className={`flex items-center gap-3 px-3 py-2.5 rounded-sm text-sm transition-colors ${
-                  active
-                    ? "bg-[#EE7B22] text-white"
-                    : "text-zinc-700 hover:bg-zinc-100"
+                    active
+                    ? "bg-[#FFF1E5] text-[#B94F0A] font-semibold border-l-4 border-[#EE7B22] pl-2"
+                    : "text-zinc-700 hover:bg-[#FFF8F2] hover:text-[#B94F0A]"
                 }`}
               >
                 <Icon className="h-4 w-4" strokeWidth={2} />
@@ -115,7 +109,7 @@ export default function Layout({ children }) {
 
       {/* Main */}
       <div className="flex-1 min-w-0 flex flex-col">
-        <header className="h-14 border-b border-border bg-white flex items-center justify-between px-4 md:px-8">
+        <header className="h-16 border-b border-border bg-white flex items-center justify-between px-4 md:px-8 shadow-[0_2px_12px_rgba(15,15,16,0.03)]">
           <button
             data-testid="menu-toggle"
             className="md:hidden p-2 -ml-2"
@@ -128,13 +122,13 @@ export default function Layout({ children }) {
             <span className="text-zinc-400">/</span>
             <span className="font-medium">{NAV.find(n => n.to === location.pathname)?.label || "Painel"}</span>
           </div>
-          <div className="flex items-center gap-2 text-xs text-muted-foreground">
-            <CircleDot className="h-3.5 w-3.5 text-emerald-500" />
-            <span>backend conectado</span>
+          <div className="flex items-center gap-2 text-xs text-emerald-800 bg-emerald-50 border border-emerald-200 rounded-full px-3 py-1.5">
+            <CircleDot className="h-3.5 w-3.5 text-emerald-500 fill-emerald-500" />
+            <span className="font-medium">Sistema conectado</span>
           </div>
         </header>
 
-        <main className="flex-1 overflow-auto bg-zinc-50">
+        <main className="flex-1 overflow-auto bg-[#FCFCFB]">
           <div className="max-w-[1400px] mx-auto px-4 md:px-8 py-6 md:py-8">
             {children}
           </div>

@@ -31,7 +31,9 @@
         --radius: 0.25rem;
         --brand-orange: #EE7B22;
         --brand-orange-hover: #C9651A;
+        --brand-orange-soft: #FFF1E5;
         --brand-black: #0F0F10;
+        --brand-ink-soft: #373737;
     }
 }
 
@@ -48,6 +50,10 @@
         font-feature-settings: "ss01", "cv11";
         -webkit-font-smoothing: antialiased;
         -moz-osx-font-smoothing: grayscale;
+    }
+    ::selection {
+        background: var(--brand-orange);
+        color: white;
     }
     h1, h2, h3, h4, .font-display {
         font-family: "Cabinet Grotesk", "IBM Plex Sans", sans-serif;
