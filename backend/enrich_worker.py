@@ -205,6 +205,69 @@ async def _is_ready_for_enrichment(product: dict) -> tuple[bool, str]:
     return False, "no_images"
 
 
+def _is_johndrop_item(item: dict) -> bool:
+    """Return whether a queue item belongs to the JohnDrop supplier.
+
+    The worker is shared with TrimPro.  Immediate stock reconciliation must
+    never open JohnDrop for another supplier or alter its Bling product.
+    """
+    supplier = str(item.get("supplier_name") or "").casefold()
+    source = str(item.get("source") or "").casefold()
+    return (
+        "johndrop" in supplier
+        or "jonh" in supplier
+        or "johndrop" in source
+        or "jonh" in source
+        or bool(item.get("johndrop_id"))
+    )
+
+
+async def _sync_johndrop_stock_after_enrichment(
+    sku: str, snapshot: Optional[dict] = None,
+) -> tuple[dict, dict]:
+    """Reconcile one SKU immediately after its JohnDrop enrichment.
+
+    ``snapshot`` is a per-worker-tick cache.  A single JohnDrop login/catalog
+    read can therefore serve several products enriched in the same tick, while
+    the regular manual/daily full sync remains unchanged.
+    """
+    import stock_sync
+    import stock_sync_bot
+
+    state = snapshot if snapshot is not None else {}
+    if not state.get("loaded"):
+        try:
+            state.update(await stock_sync_bot.collect_supplier_items())
+            state["loaded"] = True
+        except Exception as exc:
+            state["loaded"] = True
+            state["error"] = str(exc)[:240]
+            return {"sku": sku, "error": f"coleta_johndrop: {state['error']}"}, state
+
+    wanted = (sku or "").strip().casefold()
+    items = [
+        item for item in (state.get("items") or [])
+        if (item.get("sku") or "").strip().casefold() == wanted
+    ]
+    if not items:
+        return {"sku": sku, "error": "sku_nao_encontrado_no_catalogo_johndrop"}, state
+
+    try:
+        summary = await stock_sync.run_sync(items)
+        reports = summary.get("reports") or []
+        return {
+            "sku": sku,
+            "catalog_count": state.get("catalog_count"),
+            "alerts_count": state.get("alerts_count"),
+            "report": reports[0] if reports else None,
+            "stock_updates": summary.get("stock_updates", 0),
+            "price_updates": summary.get("price_updates", 0),
+            "error": None,
+        }, state
+    except Exception as exc:
+        return {"sku": sku, "error": f"aplicacao_estoque: {str(exc)[:240]}"}, state
+
+
 async def _tick() -> None:
     """One pass through the pending queue."""
     global _NEXT_MANUAL_DISCOVERY_AT
@@ -223,6 +286,11 @@ async def _tick() -> None:
     pending = await db.enrich_pending.find(
         {"status": "pending"}, {"_id": 0},
     ).sort("queued_at", 1).to_list(50)
+
+    # Loaded lazily only after a JohnDrop item really finishes enrichment.
+    # The cache is intentionally limited to this tick; the next tick reads the
+    # supplier again and sees any subsequent stock changes.
+    immediate_stock_snapshot: dict = {}
 
     for item in pending:
         sku = item["sku"]
@@ -285,6 +353,21 @@ async def _tick() -> None:
                 supplier_name=item.get("supplier_name"),
             )
             if result.get("ok"):
+                stock_result = None
+                if _is_johndrop_item(item):
+                    stock_result, immediate_stock_snapshot = await _sync_johndrop_stock_after_enrichment(
+                        sku, immediate_stock_snapshot,
+                    )
+                    if stock_result.get("error"):
+                        await add_log(
+                            "warning",
+                            f"Estoque imediato JohnDrop {sku} não aplicado: {stock_result['error']}",
+                        )
+                    else:
+                        await add_log(
+                            "success",
+                            f"Estoque imediato JohnDrop {sku} aplicado após enriquecimento",
+                        )
                 await db.enrich_pending.update_one(
                     {"sku": sku},
                     {"$set": {
@@ -296,6 +379,7 @@ async def _tick() -> None:
                             "product_id": result.get("product_id"),
                             "variations": result.get("variations_created", 0),
                         },
+                        "stock_sync_after_enrichment": stock_result,
                     }},
                 )
             elif result.get("needs_ai_retry"):
