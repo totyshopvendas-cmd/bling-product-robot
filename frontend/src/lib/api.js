@@ -67,7 +67,7 @@ export const endpoints = {
   saveBrandSettings: (mode, store_name) =>
     api.post("/settings/brand", { mode, store_name }),
 
-  reviewEstimate: (max_items) => api.post("/review/estimate", { max_items }),
+  reviewEstimate: (max_items) => api.post("/review/estimate", { max_items }, { timeout: 120000 }),
   reviewStart: (product_ids, max_items) =>
     api.post("/review/start", { product_ids, max_items }),
   reviewStatus: () => api.get("/review/status"),

@@ -1188,15 +1188,13 @@ async def bling_enrich_bulk(payload: BulkEnrichRequest) -> dict:
     """
     ids = payload.product_ids or []
     if payload.enrich_all_not_enriched:
-        scanned = await bulk_enrichment.collect_not_enriched_ids(max_items=payload.max_items)
-        # Merge with explicit IDs (de-dup, preserve order)
-        seen = set()
-        merged: list[int] = []
-        for i in list(ids) + scanned:
-            if i not in seen:
-                merged.append(i)
-                seen.add(i)
-        ids = merged
+        result = await bulk_enrichment.start_all_not_enriched(
+            max_items=payload.max_items,
+            extra_ids=ids,
+        )
+        if not result.get("ok"):
+            raise HTTPException(409, result.get("reason", "falha"))
+        return result
     if not ids:
         raise HTTPException(400, "Nenhum produto selecionado")
     result = await bulk_enrichment.start(ids)
@@ -1237,11 +1235,10 @@ class ReviewStartRequest(BaseModel):
 async def review_start(payload: ReviewStartRequest) -> dict:
     if payload.product_ids:
         return await review_service.start(payload.product_ids)
-    # Varre produtos não enriquecidos (mesmo critério do Enriquecer em Lote)
-    scanned = await bulk_enrichment.collect_not_enriched_ids(max_items=payload.max_items)
-    if not scanned:
-        raise HTTPException(400, "Nenhum produto para revisar")
-    return await review_service.start(scanned)
+    result = await review_service.start_all_not_enriched(max_items=payload.max_items)
+    if not result.get("ok"):
+        raise HTTPException(409, result.get("reason", "falha"))
+    return result
 
 
 @api.get("/review/status")

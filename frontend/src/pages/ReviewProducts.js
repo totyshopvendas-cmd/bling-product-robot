@@ -73,7 +73,11 @@ export default function ReviewProductsPage() {
       const { data } = await endpoints.reviewStart(null, 200);
       setShowEstimate(false);
       setJob((prev) => ({ ...prev, ...data }));
-      toast.success(`Revisão iniciada: ${data.total} produtos`);
+      if (data.scanning) {
+        toast.success("Revisão iniciada! Varrendo catálogo Bling em segundo plano...");
+      } else {
+        toast.success(`Revisão iniciada: ${data.total} produtos`);
+      }
       loadJob();
     } catch (err) {
       toast.error(err?.response?.data?.detail || "Falha ao iniciar revisão");

@@ -7,7 +7,7 @@ import {
 } from "lucide-react";
 import { toast } from "sonner";
 
-const PAGE_SIZE = 50;
+const PAGE_SIZE = 20;
 const JOB_POLL_MS = 2500;
 
 const FILTROS = [
@@ -55,6 +55,7 @@ export default function BlingBulkEnrichPage() {
       } else {
         const { data } = await api.get("/bling/products-with-status", {
           params: { pagina, limite: PAGE_SIZE, filtro, busca },
+          timeout: 120000,
         });
         setItems(data.items || []);
         setHasMore(Boolean(data.has_more));
@@ -132,7 +133,11 @@ export default function BlingBulkEnrichPage() {
         enrich_all_not_enriched: true,
         max_items: maxItems,
       });
-      toast.success(`Varredura concluída: ${data.total} produtos na fila`);
+      if (data.scanning) {
+        toast.success("Varredura iniciada em segundo plano! Acompanhe o progresso acima.");
+      } else {
+        toast.success(`Varredura concluída: ${data.total} produtos na fila`);
+      }
       setEnrichAllOpen(false);
       refreshJob();
     } catch (err) {
@@ -207,8 +212,10 @@ export default function BlingBulkEnrichPage() {
             <span><strong className="text-emerald-700">{job.success}</strong> sucesso</span>
             <span><strong className="text-rose-700">{job.errors}</strong> erros</span>
             <span><strong className="text-zinc-500">{job.skipped}</strong> pulados</span>
-            {running && job.current_sku && (
-              <span className="text-[#EE7B22] font-mono">→ {job.current_sku}</span>
+            {running && (job.current_sku || job.current_name) && (
+              <span className="text-[#EE7B22] font-mono">
+                → {job.current_sku}{job.current_name ? ` — ${job.current_name}` : ""}
+              </span>
             )}
           </div>
         </div>

@@ -57,6 +57,18 @@ export default function EnrichQueuePage() {
     } catch (e) { toast.error("Erro ao retentar"); }
   };
 
+  const retryAll = async () => {
+    try {
+      const { data: res } = await api.post("/enrich/queue/retry-all");
+      if (res.requeued > 0) {
+        toast.success(`${res.requeued} produto(s) recolocado(s) na fila!`);
+      } else {
+        toast.info("Nenhum produto parado para retentar");
+      }
+      reload();
+    } catch (e) { toast.error("Erro ao retentar fila"); }
+  };
+
   const remove = async (sku) => {
     if (!window.confirm(`Remover ${sku} da fila?`)) return;
     try {
@@ -82,6 +94,11 @@ export default function EnrichQueuePage() {
           </p>
         </div>
         <div className="flex gap-2">
+          {((s.waiting_ai || 0) + (s.needs_review || 0) + (s.giveup || 0)) > 0 && (
+            <button onClick={retryAll} data-testid="retry-all-queue" className="px-3 py-2 text-sm bg-[#EE7B22] text-white hover:bg-[#C9651A] rounded-sm flex items-center gap-2">
+              <RotateCw className="h-4 w-4" /> Retentar parados ({(s.waiting_ai || 0) + (s.needs_review || 0) + (s.giveup || 0)})
+            </button>
+          )}
           <button onClick={tickNow} data-testid="tick-now" className="px-3 py-2 text-sm bg-emerald-600 text-white hover:bg-emerald-700 rounded-sm flex items-center gap-2">
             <Zap className="h-4 w-4" /> Verificar agora
           </button>

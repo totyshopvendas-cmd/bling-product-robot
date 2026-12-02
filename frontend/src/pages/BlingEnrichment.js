@@ -67,7 +67,7 @@ export default function BlingEnrichmentPage() {
         sku: manual.sku,
         raw_title: manual.title,
         raw_description: manual.description,
-      });
+      }, { timeout: 180000 });
       if (data.ok) {
         toast.success("Enriquecido com sucesso");
         clearForm();

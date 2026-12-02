@@ -85,8 +85,27 @@ async def list_products_with_status(
     # The /produtos LIST does NOT return descriptions — we must fetch each item
     # individually to know its enrichment state. To stay under Bling's rate limit,
     # process sequentially (the global semaphore in bling_service already enforces this).
+    # Skip variation children BEFORE fetching full product details — Bling's list
+    # payload already exposes `idProdutoPai`, avoiding ~65-80% wasted API calls.
+    candidates = [
+        it for it in items_raw
+        if not (it.get("idProdutoPai") or (it.get("produtoPai") or {}).get("id"))
+    ]
+    candidate_ids = [it.get("id") for it in candidates if it.get("id")]
+    cache_map: dict = {}
+    if candidate_ids:
+        try:
+            async for c in db.bling_enriched_cache.find(
+                {"product_id": {"$in": candidate_ids}},
+                {"_id": 0, "product_id": 1, "completion_contract": 1},
+            ):
+                if c.get("product_id") is not None:
+                    cache_map[c["product_id"]] = c
+        except Exception:
+            cache_map = {}
+
     enriched_items: List[dict] = []
-    for it in items_raw:
+    for it in candidates:
         pid = it.get("id")
         full = await _fetch_full(pid) if pid else None
         product = full or it
@@ -101,12 +120,7 @@ async def list_products_with_status(
         # requested variation was saved. The cache is written only after the
         # shared pipeline verifies those steps. Old cache rows (without this
         # version marker) intentionally remain pending for a safe re-check.
-        try:
-            cache = await db.bling_enriched_cache.find_one(
-                {"product_id": pid}, {"_id": 0, "completion_contract": 1},
-            ) if pid else None
-        except Exception:
-            cache = None
+        cache = cache_map.get(pid) if pid else None
         verified = (cache or {}).get("completion_contract") == bling_enrichment.ENRICHMENT_CONTRACT_VERSION
         if not verified:
             gaps.append("fornecedor/variações não verificados")
@@ -303,6 +317,84 @@ async def start(product_ids: List[int]) -> dict:
     job._stop = False
     job._task = asyncio.create_task(_run_job(product_ids))
     return {"ok": True, "job_id": job.id, "total": len(product_ids)}
+
+
+async def _run_scan_and_enrich(max_items: int, extra_ids: Optional[List[int]] = None) -> None:
+    """Varre o catálogo Bling em segundo plano e enriquece os pendentes sem estourar timeout HTTP."""
+    job.state = "running"
+    job.total = 0
+    job.completed = 0
+    job.success = 0
+    job.errors = 0
+    job.skipped = 0
+    job.items = []
+    job.started_at = datetime.now(timezone.utc).isoformat()
+    job.finished_at = None
+    job.current_sku = "Varredura"
+    job.current_name = "Varrendo catálogo Bling para encontrar não enriquecidos..."
+    await add_log("info", f"Enriquecimento em lote: varrendo até {max_items} produtos não enriquecidos no Bling")
+
+    try:
+        seen = set()
+        ids: List[int] = []
+        for raw_id in (extra_ids or []):
+            pid = int(raw_id)
+            if pid not in seen:
+                ids.append(pid)
+                seen.add(pid)
+
+        pagina = 1
+        while pagina < 50 and len(ids) < max_items:
+            if job._stop:
+                job.state = "stopped"
+                job.current_sku = None
+                job.current_name = None
+                job.finished_at = datetime.now(timezone.utc).isoformat()
+                await add_log("warning", "Varredura do enriquecimento em lote interrompida pelo usuário")
+                return
+            job.current_sku = f"Pág. {pagina}"
+            job.current_name = f"Varrendo catálogo Bling ({len(ids)}/{max_items} encontrados)..."
+            data = await list_products_with_status(pagina=pagina, limite=50, filtro="not_enriched")
+            for it in data.get("items", []):
+                if it.get("id"):
+                    pid = int(it["id"])
+                    if pid not in seen:
+                        ids.append(pid)
+                        seen.add(pid)
+                        if len(ids) >= max_items:
+                            break
+            if not data.get("has_more"):
+                break
+            pagina += 1
+
+        if not ids:
+            job.state = "done"
+            job.current_sku = None
+            job.current_name = None
+            job.finished_at = datetime.now(timezone.utc).isoformat()
+            await add_log("info", "Enriquecimento em lote: nenhum produto não enriquecido encontrado")
+            return
+
+        await _run_job(ids)
+    except Exception as e:
+        job.state = "error"
+        job.current_sku = None
+        job.current_name = None
+        job.finished_at = datetime.now(timezone.utc).isoformat()
+        await add_log("error", f"Bulk enrich scan crash: {e}")
+
+
+async def start_all_not_enriched(max_items: int = 200, extra_ids: Optional[List[int]] = None) -> dict:
+    if job.state == "running":
+        return {"ok": False, "reason": "job em execução"}
+    capped = max(1, min(int(max_items or 200), 1000))
+    job.id = str(uuid.uuid4())
+    job.state = "running"
+    job.current_sku = "Varredura"
+    job.current_name = "Varrendo catálogo Bling para encontrar não enriquecidos..."
+    job._stop = False
+    job._task = asyncio.create_task(_run_scan_and_enrich(capped, extra_ids))
+    return {"ok": True, "job_id": job.id, "total": 0, "scanning": True, "max_items": capped}
 
 
 async def stop() -> dict:

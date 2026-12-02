@@ -363,3 +363,68 @@ def test_retry_moves_needs_review_item_back_to_safe_pending_state():
     assert item["status"] == "pending"
     assert item["attempts"] == 0
     assert "completion_issues" not in item
+
+
+def test_list_products_skips_variation_children_before_fetch_full(monkeypatch):
+    fetched = []
+
+    class Response:
+        status_code = 200
+        text = ""
+
+        def json(self):
+            return {"data": [
+                {"id": 1001, "codigo": "PAI-1", "idProdutoPai": 0},
+                {"id": 1002, "codigo": "PAI-1-AZ", "idProdutoPai": 1001},
+                {"id": 1003, "codigo": "PAI-1-PR", "idProdutoPai": 1001},
+            ]}
+
+    async def fake_request(method, path, **_kwargs):
+        return Response()
+
+    async def fake_full(pid):
+        fetched.append(pid)
+        return {"id": pid, "codigo": "PAI-1", "nome": "Produto Pai"}
+
+    async def run():
+        monkeypatch.setattr(bulk_enrichment.bling_service, "bling_request", fake_request)
+        monkeypatch.setattr(bulk_enrichment, "_fetch_full", fake_full)
+        return await bulk_enrichment.list_products_with_status(limite=20, filtro="not_enriched")
+
+    out = asyncio.run(run())
+    assert fetched == [1001]
+    assert [it["id"] for it in out["items"]] == [1001]
+
+
+def test_start_all_not_enriched_runs_scan_in_background(monkeypatch):
+    enriched_ids = []
+
+    async def fake_list(pagina=1, limite=50, filtro="not_enriched", busca=""):
+        if pagina == 1:
+            return {"items": [{"id": 2001}, {"id": 2002}], "has_more": False}
+        return {"items": [], "has_more": False}
+
+    async def fake_run_job(ids):
+        enriched_ids.extend(ids)
+        bulk_enrichment.job.state = "done"
+        bulk_enrichment.job.total = len(ids)
+        bulk_enrichment.job.completed = len(ids)
+
+    async def fake_log(_lvl, _msg):
+        return None
+
+    async def run():
+        bulk_enrichment.job.state = "idle"
+        monkeypatch.setattr(bulk_enrichment, "list_products_with_status", fake_list)
+        monkeypatch.setattr(bulk_enrichment, "_run_job", fake_run_job)
+        monkeypatch.setattr(bulk_enrichment, "add_log", fake_log)
+        res = await bulk_enrichment.start_all_not_enriched(max_items=50)
+        assert res["ok"] is True
+        assert res["scanning"] is True
+        await bulk_enrichment.job._task
+        return bulk_enrichment.job.to_dict()
+
+    state = asyncio.run(run())
+    assert enriched_ids == [2001, 2002]
+    assert state["state"] == "done"
+    assert state["completed"] == 2

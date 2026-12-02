@@ -531,6 +531,20 @@ async def retry_item(sku: str) -> dict:
     return {"ok": True}
 
 
+@router.post("/queue/retry-all")
+async def retry_all_stuck() -> dict:
+    """Reenfileira todos os itens em waiting_ai, needs_review ou giveup e dispara um tick."""
+    r = await db.enrich_pending.update_many(
+        {"status": {"$in": ["waiting_ai", "needs_review", "giveup"]}},
+        {"$set": {"status": "pending", "attempts": 0, "last_error": None},
+         "$unset": {"completion_issues": ""}},
+    )
+    count = int(getattr(r, "modified_count", 0) or 0)
+    if count > 0:
+        asyncio.create_task(_tick())
+    return {"ok": True, "requeued": count}
+
+
 @router.delete("/queue/{sku}")
 async def remove_item(sku: str) -> dict:
     r = await db.enrich_pending.delete_one({"sku": sku})

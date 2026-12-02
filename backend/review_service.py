@@ -83,7 +83,11 @@ async def _count_bling_products() -> int:
         items = (resp.json() or {}).get("data") or []
         if not items:
             break
-        total += len(items)
+        parents = [
+            it for it in items
+            if not (it.get("idProdutoPai") or (it.get("produtoPai") or {}).get("id"))
+        ]
+        total += len(parents)
         if len(items) < 100:
             break
         pagina += 1
@@ -143,13 +147,22 @@ async def _run_job(product_ids: List[int], max_items: Optional[int] = None) -> N
                 break
 
             # respeita pausa (bloqueia até ser retomada)
-            while job._pause and not job._stop:
+            if job._pause and not job._stop:
                 job.state = "paused"
                 await add_log("info", "Revisão pausada — aguardando retomada...")
-                await asyncio.sleep(3)
+                while job._pause and not job._stop:
+                    await asyncio.sleep(3)
+                if job._stop:
+                    job.state = "stopped"
+                    await add_log("warning", "Revisão interrompida pelo usuário")
+                    break
             job.state = "running"
 
             preview = await _fetch_full(pid) or {}
+            if ((preview.get("produtoPai") or {}).get("id")):
+                job.skipped += 1
+                job.completed += 1
+                continue
             job.current_sku = (preview.get("codigo") or "").strip() or str(pid)
             job.current_name = (preview.get("nome") or "").strip()[:80]
 
@@ -207,10 +220,90 @@ async def start(product_ids: List[int]) -> dict:
     if not product_ids:
         return {"ok": False, "reason": "lista vazia"}
     job.id = str(uuid.uuid4())
+    job.state = "running"
     job._stop = False
     job._pause = False
     job._task = asyncio.create_task(_run_job(product_ids))
     return {"ok": True, "job_id": job.id, "total": len(product_ids)}
+
+
+async def _run_scan_and_review(max_items: int) -> None:
+    """Varre o catálogo Bling em segundo plano para revisar produtos sem timeout HTTP."""
+    import bulk_enrichment
+
+    job.state = "running"
+    job.total = 0
+    job.completed = 0
+    job.success = 0
+    job.errors = 0
+    job.skipped = 0
+    job.items = []
+    job.started_at = datetime.now(timezone.utc).isoformat()
+    job.finished_at = None
+    job.pending_delete = []
+    job.delete_approved = False
+    job.current_sku = "Varredura"
+    job.current_name = "Varrendo catálogo Bling para iniciar revisão..."
+    await add_log("info", f"Revisão em lote: varrendo até {max_items} produtos não enriquecidos")
+
+    try:
+        ids: List[int] = []
+        seen = set()
+        pagina = 1
+        while pagina < 50 and len(ids) < max_items:
+            if job._stop:
+                job.state = "stopped"
+                job.current_sku = None
+                job.current_name = None
+                job.finished_at = datetime.now(timezone.utc).isoformat()
+                await add_log("warning", "Varredura da revisão interrompida pelo usuário")
+                return
+            job.current_sku = f"Pág. {pagina}"
+            job.current_name = f"Varrendo catálogo Bling ({len(ids)}/{max_items} encontrados)..."
+            data = await bulk_enrichment.list_products_with_status(
+                pagina=pagina, limite=50, filtro="not_enriched",
+            )
+            for it in data.get("items", []):
+                if it.get("id"):
+                    pid = int(it["id"])
+                    if pid not in seen:
+                        ids.append(pid)
+                        seen.add(pid)
+                        if len(ids) >= max_items:
+                            break
+            if not data.get("has_more"):
+                break
+            pagina += 1
+
+        if not ids:
+            job.state = "done"
+            job.current_sku = None
+            job.current_name = None
+            job.finished_at = datetime.now(timezone.utc).isoformat()
+            await add_log("info", "Revisão em lote: nenhum produto pendente encontrado")
+            return
+
+        await _run_job(ids)
+    except Exception as e:
+        job.state = "error"
+        job.current_sku = None
+        job.current_name = None
+        job.finished_at = datetime.now(timezone.utc).isoformat()
+        await add_log("error", f"Varredura da revisão falhou: {e}")
+
+
+async def start_all_not_enriched(max_items: int = 200) -> dict:
+    if job.state in ("running", "paused"):
+        return {"ok": False, "reason": "job em execução ou pausado"}
+    capped = max(1, min(int(max_items or 200), 1000))
+    job.id = str(uuid.uuid4())
+    job.state = "running"
+    job.current_sku = "Varredura"
+    job.current_name = "Varrendo catálogo Bling para iniciar revisão..."
+    job._stop = False
+    job._pause = False
+    job._task = asyncio.create_task(_run_scan_and_review(capped))
+    return {"ok": True, "job_id": job.id, "total": 0, "scanning": True, "max_items": capped}
 
 
 async def pause() -> dict:
