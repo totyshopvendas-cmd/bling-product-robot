@@ -87,11 +87,40 @@ async def _detect_brand_ai(raw_title: str, raw_description: str) -> Optional[str
     return t or None
 
 
+def _extract_explicit_brand(raw_title: str, raw_description: str) -> Optional[str]:
+    """Read a brand explicitly written by the supplier before using AI.
+
+    JohnDrop descriptions commonly contain lines such as ``Marca: Kapbom``.
+    This deterministic source value is more reliable than an LLM guess and
+    must never be replaced by ``Generico`` or the store name.
+    """
+    text = "\n".join(filter(None, [raw_title or "", raw_description or ""]))
+    if not text.strip():
+        return None
+    match = re.search(
+        r"(?im)^\s*(?:marca|fabricante|brand)\s*[:\-–—]\s*([^\n|;<>]{2,80})",
+        text,
+    )
+    if not match:
+        return None
+    value = re.sub(r"\s+", " ", match.group(1)).strip(" .,:-–—\t\r")
+    if not value or value.casefold() in {"nenhuma", "sem marca", "generico", "genérico", "n/a"}:
+        return None
+    return value
+
+
 async def _resolve_brand(raw_title: str, raw_description: str) -> str:
     """Resolve a marca final conforme o modo escolhido pelo usuário."""
     settings = await _get_brand_settings()
     mode = settings.get("mode", "fabricante")
     store_name = settings.get("store_name") or ""
+
+    # Explicit supplier data always wins.  A source line such as
+    # ``Marca: Kapbom`` is authoritative even when the user selected the
+    # store-brand mode or the AI would otherwise return no brand.
+    explicit = _extract_explicit_brand(raw_title, raw_description)
+    if explicit:
+        return explicit
 
     if mode == "loja":
         return store_name or "Generico"

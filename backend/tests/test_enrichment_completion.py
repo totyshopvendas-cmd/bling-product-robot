@@ -5,7 +5,7 @@ import time
 import bulk_enrichment
 import enrich_worker
 import bling_enrichment
-from bling_enrichment import _completion_issues, _is_johndrop_supplier
+from bling_enrichment import _completion_issues, _extract_explicit_brand, _is_johndrop_supplier
 from db import db
 
 
@@ -121,6 +121,23 @@ def test_legacy_success_log_is_never_shown_as_current_completion():
 def test_trimpro_code_never_uses_johndrop_observation_override():
     assert _is_johndrop_supplier("JONH VARIEDADES") is True
     assert _is_johndrop_supplier("TRIMPRO") is False
+
+
+def test_explicit_supplier_brand_is_extracted_from_description():
+    assert _extract_explicit_brand(
+        "Fone de Ouvido Kapbom",
+        "Descrição do produto.\nMarca: Kapbom\nCódigo: KA-703",
+    ) == "Kapbom"
+
+
+def test_explicit_brand_wins_over_store_mode_and_generic_fallback(monkeypatch):
+    async def settings():
+        return {"mode": "loja", "store_name": "TotyShop"}
+
+    monkeypatch.setattr(bling_enrichment, "_get_brand_settings", settings)
+    assert asyncio.run(bling_enrichment._resolve_brand(
+        "Fone Kapbom", "Marca: Kapbom\nProduto original"
+    )) == "Kapbom"
 
 
 def test_existing_variation_children_count_as_ready_on_reenrichment():
