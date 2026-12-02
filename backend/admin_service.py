@@ -118,6 +118,73 @@ async def auth_logout() -> Response:
 
 
 # ------------------------------------------------------------------- IA ----
+AI_KEYS_SETTINGS_KEY = "ai_keys"
+
+
+def _clean_ai_keys(raw: object) -> Dict[str, str]:
+    if not isinstance(raw, dict):
+        return {}
+    out: Dict[str, str] = {}
+    for prov, val in raw.items():
+        if prov in ai_client.PROVIDERS and isinstance(val, str) and val.strip():
+            out[prov] = val.strip()
+    return out
+
+
+async def hydrate_ai_keys_from_db() -> Dict[str, str]:
+    """Sincroniza chaves de IA entre MongoDB (`db.settings`) e `secrets_store` local.
+
+    Na Railway o disco do container é efêmero e é limpo a cada deploy. Salvar
+    em `db.settings` garante persistência entre deploys; manter o espelho em
+    `secrets_store` preserva a leitura síncrona usada por `ai_client.get_key()`.
+    """
+    local = _clean_ai_keys(secrets_store.read("ai_keys"))
+    remote: Dict[str, str] = {}
+    try:
+        doc = await db.settings.find_one({"key": AI_KEYS_SETTINGS_KEY})
+        remote = _clean_ai_keys((doc or {}).get("value"))
+    except Exception:
+        remote = {}
+
+    merged = {**remote, **local}
+    if merged != local:
+        secrets_store.write("ai_keys", merged)
+    if merged and merged != remote:
+        try:
+            await db.settings.update_one(
+                {"key": AI_KEYS_SETTINGS_KEY},
+                {"$set": {
+                    "key": AI_KEYS_SETTINGS_KEY,
+                    "value": merged,
+                    "updated_at": datetime.utcnow().isoformat(),
+                }},
+                upsert=True,
+            )
+        except Exception:
+            pass
+    return merged
+
+
+async def requeue_waiting_ai(only_missing_key: bool = False) -> int:
+    """Retorna itens em `waiting_ai` para `pending` quando há chave de IA configurada."""
+    if not ai_client.has_text_ai():
+        return 0
+    query: Dict[str, object] = {"status": "waiting_ai"}
+    if only_missing_key:
+        query["last_error"] = {"$regex": "Nenhuma chave de IA", "$options": "i"}
+    try:
+        res = await db.enrich_pending.update_many(
+            query,
+            {
+                "$set": {"status": "pending", "attempts": 0, "last_error": None},
+                "$unset": {"completion_issues": ""},
+            },
+        )
+        return int(getattr(res, "modified_count", 0) or 0)
+    except Exception:
+        return 0
+
+
 class AIKeysRequest(BaseModel):
     anthropic: Optional[str] = None
     openai: Optional[str] = None
@@ -127,23 +194,53 @@ class AIKeysRequest(BaseModel):
 
 @router.get("/settings/ai")
 async def ai_settings() -> dict:
+    if not secrets_store.read("ai_keys"):
+        await hydrate_ai_keys_from_db()
     return ai_client.status()
 
 
 @router.post("/settings/ai")
 async def ai_settings_save(req: AIKeysRequest) -> dict:
-    """Salva/atualiza chaves. Campo vazio ("") apaga; campo ausente (null) mantém."""
-    current: Dict[str, str] = secrets_store.read("ai_keys") or {}
+    """Salva/atualiza chaves no MongoDB e no disco local.
+
+    Campo vazio ("") apaga; campo ausente (null) mantém.
+    """
+    current: Dict[str, str] = dict(await hydrate_ai_keys_from_db())
     for prov, val in req.model_dump().items():
+        if prov not in ai_client.PROVIDERS:
+            continue
         if val is None:
             continue
         val = val.strip()
         if val:
+            _validate_ai_key(prov, val)
             current[prov] = val
         else:
             current.pop(prov, None)
     secrets_store.write("ai_keys", current)
-    return ai_client.status()
+    try:
+        await db.settings.update_one(
+            {"key": AI_KEYS_SETTINGS_KEY},
+            {"$set": {
+                "key": AI_KEYS_SETTINGS_KEY,
+                "value": current,
+                "updated_at": datetime.utcnow().isoformat(),
+            }},
+            upsert=True,
+        )
+    except Exception:
+        pass
+
+    requeued = await requeue_waiting_ai(only_missing_key=False)
+    if requeued > 0:
+        try:
+            import enrich_worker
+            asyncio.create_task(enrich_worker._tick())
+        except Exception:
+            pass
+    out = ai_client.status()
+    out["requeued_waiting_ai"] = requeued
+    return out
 
 
 class AITestRequest(BaseModel):
@@ -155,6 +252,13 @@ async def ai_settings_test(req: AITestRequest) -> dict:
     if req.provider not in ai_client.PROVIDERS:
         raise HTTPException(400, "provedor inválido")
     return await ai_client.test_provider(req.provider)
+
+
+@router.get("/settings/ai/test")
+async def ai_settings_test_get(provider: str) -> dict:
+    if provider not in ai_client.PROVIDERS:
+        raise HTTPException(400, "provedor inválido")
+    return await ai_client.test_provider(provider)
 
 
 # --------------------------------------------------------------- backup ----
@@ -204,4 +308,19 @@ async def admin_restore(file: UploadFile = File(...)) -> dict:
 def setup(app, api_router) -> None:
     api_router.include_router(router)
     app.add_middleware(AuthMiddleware)
+AI_KEY_PREFIXES = {
+    "anthropic": "sk-ant-",
+    "openai": "sk-",
+    "gemini": "AIza",
+    "openrouter": "sk-or-",
+}
 
+
+def _validate_ai_key(provider: str, value: str) -> None:
+    prefix = AI_KEY_PREFIXES.get(provider)
+    if prefix and not value.startswith(prefix):
+        raise HTTPException(
+            400,
+            f"Chave de {provider} inválida (deve começar com '{prefix}'). "
+            "Verifique se o navegador não preencheu uma senha automaticamente.",
+        )

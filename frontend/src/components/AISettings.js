@@ -68,9 +68,17 @@ export default function AISettings() {
         body: JSON.stringify(payload),
       });
       const data = await res.json();
+      if (!res.ok) {
+        toast.error(data?.detail || "Falha ao salvar as chaves");
+        return;
+      }
       setStatus(data);
       setKeys({});
-      toast.success("Chaves de IA salvas");
+      if (data?.requeued_waiting_ai > 0) {
+        toast.success(`Chaves de IA salvas! ${data.requeued_waiting_ai} produto(s) retomado(s) automaticamente.`);
+      } else {
+        toast.success("Chaves de IA salvas");
+      }
     } catch (err) {
       logger.error("save ai:", err);
       toast.error("Falha ao salvar as chaves");
@@ -151,8 +159,15 @@ export default function AISettings() {
               </div>
               <div className="text-[11px] text-muted-foreground">{p.hint}</div>
               <input
-                type="password"
+                type="text"
+                name={`api_token_${p.id}`}
                 autoComplete="off"
+                autoCorrect="off"
+                autoCapitalize="off"
+                spellCheck={false}
+                data-lpignore="true"
+                data-1p-ignore="true"
+                style={{ WebkitTextSecurity: "disc" }}
                 data-testid={`ai-key-${p.id}`}
                 value={keys[p.id] || ""}
                 onChange={(e) => setKeys((k) => ({ ...k, [p.id]: e.target.value }))}

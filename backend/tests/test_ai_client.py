@@ -154,3 +154,90 @@ def test_status_never_leaks_key(monkeypatch):
     assert st["text"]["provider"] == "openai"
     assert st["image"]["provider"] == "openai"
     assert st["tts"] is True
+
+
+def test_invalid_anthropic_key_falls_back_to_openai(monkeypatch, mock_http):
+    routes, calls = mock_http
+    monkeypatch.setenv("ANTHROPIC_API_KEY", "bad-autofill-password")
+    monkeypatch.setenv("OPENAI_API_KEY", "sk-proj-valid-key")
+    routes["https://api.anthropic.com/"] = lambda r: httpx.Response(401, text="invalid x-api-key")
+    routes["https://api.openai.com/v1/chat/completions"] = lambda r: httpx.Response(
+        200, json={"choices": [{"message": {"content": "ok via openai fallback"}}]}
+    )
+    chat = ai_client.LlmChat(system_message="sys").with_model("anthropic", "claude-haiku-4-5")
+    out = run(chat.send_message(ai_client.UserMessage("oi")))
+    assert out == "ok via openai fallback"
+    assert len(calls) == 2
+    assert "anthropic.com" in str(calls[0].url)
+    assert "openai.com" in str(calls[1].url)
+
+
+def test_ai_keys_persist_in_mongodb_and_requeue_waiting_ai(monkeypatch):
+    import admin_service
+    import secrets_store
+    from fastapi import HTTPException
+
+    mem_secrets = {}
+    mem_settings = {}
+    mem_queue = [
+        {"sku": "AL-3158", "status": "waiting_ai", "attempts": 3, "last_error": "Nenhuma chave de IA configurada"},
+        {"sku": "TN29", "status": "done", "attempts": 1, "last_error": None},
+    ]
+
+    class _UpdateResult:
+        def __init__(self, modified_count: int):
+            self.modified_count = modified_count
+
+    class _FakeSettings:
+        async def find_one(self, query):
+            return mem_settings.get(query.get("key"))
+
+        async def update_one(self, query, update, upsert=False):
+            key = query.get("key")
+            doc = dict(mem_settings.get(key) or {"key": key})
+            doc.update(update.get("$set") or {})
+            mem_settings[key] = doc
+            return _UpdateResult(1)
+
+    class _FakeQueue:
+        async def update_many(self, query, update):
+            count = 0
+            for item in mem_queue:
+                if query.get("status") and item.get("status") != query["status"]:
+                    continue
+                item.update(update.get("$set") or {})
+                for k in (update.get("$unset") or {}):
+                    item.pop(k, None)
+                count += 1
+            return _UpdateResult(count)
+
+    class _FakeDB:
+        settings = _FakeSettings()
+        enrich_pending = _FakeQueue()
+
+    monkeypatch.setattr(admin_service, "db", _FakeDB())
+    monkeypatch.setattr(secrets_store, "read", lambda name: mem_secrets.get(name))
+    monkeypatch.setattr(secrets_store, "write", lambda name, data: mem_secrets.__setitem__(name, dict(data)))
+    monkeypatch.setattr(ai_client, "_stored_keys", lambda: dict(mem_secrets.get("ai_keys") or {}))
+
+    # 1. Rejeita senha preenchida pelo Chrome no campo Anthropic
+    with pytest.raises(HTTPException) as exc:
+        run(admin_service.ai_settings_save(admin_service.AIKeysRequest(anthropic="1593senha##$$")))
+    assert exc.value.status_code == 400
+    assert "sk-ant-" in exc.value.detail
+
+    # 2. Salva chave OpenAI válida -> persiste no MongoDB e retoma fila waiting_ai
+    res = run(admin_service.ai_settings_save(admin_service.AIKeysRequest(openai="sk-proj-1234567890abcd")))
+    assert res["providers"]["openai"]["configured"] is True
+    assert res["requeued_waiting_ai"] == 1
+    assert mem_queue[0]["status"] == "pending"
+    assert mem_queue[0]["attempts"] == 0
+    assert mem_queue[1]["status"] == "done"
+    assert mem_settings["ai_keys"]["value"] == {"openai": "sk-proj-1234567890abcd"}
+
+    # 3. Simula deploy na Railway (disco local zerado) -> hidratação do MongoDB recupera a chave!
+    mem_secrets.clear()
+    assert ai_client.get_key("openai") is None
+    restored = run(admin_service.hydrate_ai_keys_from_db())
+    assert restored == {"openai": "sk-proj-1234567890abcd"}
+    assert ai_client.get_key("openai") == "sk-proj-1234567890abcd"

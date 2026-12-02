@@ -214,14 +214,45 @@ class LlmChat:
         provider, model = resolve_text(self.req_provider, self.req_model)
         if not provider:
             raise _no_key_error()
-        fn = {"anthropic": _anthropic_text, "openai": _openai_text,
-              "gemini": _gemini_text, "openrouter": _openrouter_text}[provider]
-        try:
-            text = await fn(model, self.system_message, self._history, message, self.params)
-        except ModelNotFound:
-            if model == DEFAULT_TEXT_MODEL[provider]:
+        fns = {
+            "anthropic": _anthropic_text,
+            "openai": _openai_text,
+            "gemini": _gemini_text,
+            "openrouter": _openrouter_text,
+        }
+        candidates: List[Tuple[str, str]] = [(provider, model or DEFAULT_TEXT_MODEL[provider])]
+        for alt in TEXT_ORDER:
+            if alt != provider and get_key(alt):
+                candidates.append((alt, DEFAULT_TEXT_MODEL[alt]))
+
+        last_err: Optional[Exception] = None
+        text: Optional[str] = None
+        for idx, (cand_p, cand_m) in enumerate(candidates):
+            fn = fns[cand_p]
+            try:
+                text = await fn(cand_m, self.system_message, self._history, message, self.params)
+                break
+            except ModelNotFound as e:
+                if cand_m != DEFAULT_TEXT_MODEL[cand_p]:
+                    try:
+                        text = await fn(DEFAULT_TEXT_MODEL[cand_p], self.system_message, self._history, message, self.params)
+                        break
+                    except AIConfigError as e2:
+                        last_err = e2
+                        if idx + 1 < len(candidates):
+                            continue
+                        raise
+                last_err = e
+                if idx + 1 < len(candidates):
+                    continue
                 raise
-            text = await fn(DEFAULT_TEXT_MODEL[provider], self.system_message, self._history, message, self.params)
+            except AIConfigError as e:
+                last_err = e
+                if idx + 1 < len(candidates):
+                    continue
+                raise
+        if text is None:
+            raise last_err or _no_key_error()
         self._history.append(("user", message.text))
         self._history.append(("assistant", text))
         return text

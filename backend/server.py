@@ -91,6 +91,17 @@ async def _startup() -> None:
         await init_indexes()
     except Exception as e:
         logger.warning(f"index init: {e}")
+    # Restaura chaves de IA salvas no MongoDB para o secrets_store local
+    # antes de subir os workers (evita perda das chaves em deploys na Railway).
+    try:
+        restored_ai = await admin_service.hydrate_ai_keys_from_db()
+        if restored_ai:
+            logger.info("Chaves de IA restauradas do MongoDB: %s", ", ".join(sorted(restored_ai.keys())))
+        requeued_ai = await admin_service.requeue_waiting_ai(only_missing_key=True)
+        if requeued_ai:
+            logger.info("Enrich worker: %d item(ns) aguardando chave de IA reenfileirados.", requeued_ai)
+    except Exception as e:
+        logger.warning(f"ai keys hydrate failed: {e}")
     # Auto-install Chromium if missing (container may be reset between deploys).
     # The browser download is deliberately asynchronous: managed builders can
     # finish the panel image quickly, while the already-running app prepares
