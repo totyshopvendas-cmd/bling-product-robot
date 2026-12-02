@@ -22,6 +22,7 @@ import CreateAd from "@/pages/CreateAd";
 import Schedule from "@/pages/Schedule";
 import Onboarding from "@/pages/Onboarding";
 import EnrichmentProgress from "@/pages/EnrichmentProgress";
+import ImageCleaner from "@/pages/ImageCleaner";
 
 function App() {
   return (
@@ -39,6 +40,7 @@ function App() {
           <Route path="/logs" element={<Logs />} />
           <Route path="/bling" element={<BlingEnrichment />} />
           <Route path="/bling-lote" element={<BlingBulkEnrich />} />
+          <Route path="/limpeza-imagens" element={<ImageCleaner />} />
           <Route path="/estoque-sync" element={<StockSync />} />
           <Route path="/exportar-jonhdrop" element={<JohnDropExport />} />
           <Route path="/categorias-multiloja" element={<CategoryMapping />} />

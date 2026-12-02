@@ -1,0 +1,215 @@
+"""Unit tests for Bling duplicate/triplicate image analyzer and safe file cleaner."""
+import asyncio
+import io
+import os
+import sys
+
+from PIL import Image, ImageDraw
+
+sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
+
+import bling_image_cleaner as bic
+import bling_files_bot as bfb
+
+
+def _make_image_bytes(pattern: str, fmt: str = "PNG", size=(64, 64), quality: int = 90) -> bytes:
+    img = Image.new("RGB", size, (255, 255, 255))
+    draw = ImageDraw.Draw(img)
+    if pattern == "stripes_v":
+        for x in range(0, size[0], 8):
+            draw.rectangle([x, 0, x + 3, size[1]], fill=(20, 40, 200))
+    elif pattern == "stripes_h":
+        for y in range(0, size[1], 8):
+            draw.rectangle([0, y, size[0], y + 3], fill=(200, 30, 30))
+    elif pattern == "diagonal":
+        for i in range(0, size[0], 4):
+            draw.line([(0, i), (i, 0)], fill=(10, 150, 40), width=2)
+    elif pattern == "circle":
+        draw.ellipse([8, 8, size[0] - 8, size[1] - 8], fill=(0, 0, 0), outline=(255, 128, 0))
+    buf = io.BytesIO()
+    if fmt.upper() == "JPEG":
+        img.save(buf, format="JPEG", quality=quality)
+    else:
+        img.save(buf, format="PNG")
+    return buf.getvalue()
+
+
+def test_visual_fingerprint_detects_reencoded_copies_without_false_positives():
+    png_v = _make_image_bytes("stripes_v", fmt="PNG", size=(80, 80))
+    jpg_v = _make_image_bytes("stripes_v", fmt="JPEG", size=(64, 64), quality=70)
+    png_h = _make_image_bytes("stripes_h", fmt="PNG", size=(80, 80))
+    png_c = _make_image_bytes("circle", fmt="PNG", size=(80, 80))
+
+    fp_png_v = bic.compute_image_fingerprint(png_v)
+    fp_jpg_v = bic.compute_image_fingerprint(jpg_v)
+    fp_png_h = bic.compute_image_fingerprint(png_h)
+    fp_png_c = bic.compute_image_fingerprint(png_c)
+
+    assert fp_png_v["sha256"] != fp_jpg_v["sha256"]
+    assert bic.are_visually_duplicate(fp_png_v, fp_jpg_v)
+    assert not bic.are_visually_duplicate(fp_png_v, fp_png_h)
+    assert not bic.are_visually_duplicate(fp_png_v, fp_png_c)
+
+
+def test_analyze_product_detects_triplicated_variation_and_protects_unique_color_photo():
+    """Simulates a variation with triplicated photos (like product 16743995749)
+    plus one unique color photo that MUST remain protected."""
+    bytes_by_id = {
+        # Parent unique photos
+        101: _make_image_bytes("stripes_v"),
+        102: _make_image_bytes("stripes_h"),
+        # Variation 1: triplicated copies of parent photos (different anexo_ids & random filenames!)
+        201: _make_image_bytes("stripes_v", fmt="JPEG", quality=80),
+        202: _make_image_bytes("stripes_h", fmt="JPEG", quality=80),
+        203: _make_image_bytes("stripes_v", fmt="PNG"),
+        204: _make_image_bytes("stripes_h", fmt="PNG"),
+        205: _make_image_bytes("stripes_v", fmt="JPEG", quality=65),
+        206: _make_image_bytes("stripes_h", fmt="JPEG", quality=65),
+        # Unique color-specific photo on variation 1
+        207: _make_image_bytes("circle"),
+    }
+
+    async def fake_fp(img):
+        return bic.compute_image_fingerprint(bytes_by_id[img["anexo_id"]])
+
+    product = {
+        "id": 16743995749,
+        "codigo": "UM-01",
+        "nome": "Umidificador",
+        "formato": "V",
+        "midia": {
+            "imagens": {
+                "internas": [
+                    {"link": "https://orgbling.s3.amazonaws.com/p/orig-1.png?sig=a", "ordem": 0, "anexo": {"id": 101}},
+                    {"link": "https://orgbling.s3.amazonaws.com/p/orig-2.png?sig=b", "ordem": 1, "anexo": {"id": 102}},
+                ]
+            }
+        },
+        "variacoes": [
+            {
+                "id": 16743995750,
+                "codigo": "UM-01-BR",
+                "nome": "Umidificador Branco",
+                "variacao": {"nome": "Cor:Branco", "produtoPai": {"cloneInfo": True}},
+                "midia": {
+                    "imagens": {
+                        "internas": [
+                            {"link": f"https://orgbling.s3.amazonaws.com/c/hash{aid}.png", "ordem": i, "anexo": {"id": aid}}
+                            for i, aid in enumerate([201, 202, 203, 204, 205, 206, 207])
+                        ]
+                    }
+                },
+            }
+        ],
+    }
+
+    res = asyncio.run(bic.analyze_product_images(product, fingerprint_fn=fake_fp, include_redundant_children=True))
+    plan = bic.finalize_scan_plan([res])
+
+    # Parent's 2 unique photos + variation's 1 unique circle photo MUST be protected
+    assert set(plan["protected_anexo_ids"]) == {101, 102, 207}
+    # All 6 redundant/triplicated copies on the variation MUST be flagged
+    dup_ids = {d["anexo_id"] for d in plan["duplicates"]}
+    assert dup_ids == {201, 202, 203, 204, 205, 206}
+
+
+def test_global_safety_shield_never_deletes_shared_anexo_id():
+    """If anexo_id=999 is protected on product A, it must NEVER be deleted even
+    if it appeared as a duplicate reference on product B."""
+    res_a = {
+        "product_id": 1, "sku": "A", "nome": "Prod A", "formato": "S",
+        "variation_count": 0, "total_images": 1, "kept_count": 1, "duplicate_count": 0,
+        "protected": [{"product_id": 1, "anexo_id": 999, "filename": "shared.png"}],
+        "duplicates": [],
+        "galleries": [],
+    }
+    res_b = {
+        "product_id": 2, "sku": "B", "nome": "Prod B", "formato": "S",
+        "variation_count": 0, "total_images": 2, "kept_count": 1, "duplicate_count": 1,
+        "protected": [{"product_id": 2, "anexo_id": 500, "filename": "b.png"}],
+        "duplicates": [
+            {"product_id": 2, "parent_id": 2, "anexo_id": 999, "filename": "shared.png"},
+            {"product_id": 2, "parent_id": 2, "anexo_id": 888, "filename": "dup-only.png"},
+        ],
+        "galleries": [],
+    }
+
+    plan = bic.finalize_scan_plan([res_a, res_b])
+    assert 999 in plan["protected_anexo_ids"]
+    assert [d["anexo_id"] for d in plan["duplicates"]] == [888]
+
+
+def test_surgical_row_selection_respects_anexo_id_and_leaves_one_copy_when_no_id():
+    # Case 1: DOM exposes anexo_id
+    rows_with_ids = [
+        {"row_index": 0, "filename": "foto.png", "anexo_id": 1001},  # protected!
+        {"row_index": 1, "filename": "foto.png", "anexo_id": 2002},  # duplicate
+        {"row_index": 2, "filename": "foto.png", "anexo_id": 2003},  # triplicate
+    ]
+    indices, skipped = bfb.select_rows_for_surgical_delete(
+        rendered_rows=rows_with_ids,
+        filename="foto.png",
+        target_duplicate_ids={2002, 2003},
+        target_duplicate_count=2,
+        protected_anexo_ids={1001},
+        protected_filenames={"foto.png"},
+    )
+    assert indices == [1, 2]
+    assert skipped == 1
+
+    # Case 2: DOM does NOT expose anexo_id, filename is protected -> must keep >= 1 copy!
+    rows_no_ids = [
+        {"row_index": 0, "filename": "foto.png", "anexo_id": None},
+        {"row_index": 1, "filename": "foto.png", "anexo_id": None},
+        {"row_index": 2, "filename": "foto.png", "anexo_id": None},
+    ]
+    indices2, skipped2 = bfb.select_rows_for_surgical_delete(
+        rendered_rows=rows_no_ids,
+        filename="foto.png",
+        target_duplicate_ids=set(),
+        target_duplicate_count=3,  # even if asked for 3, must cap at len - 1 = 2!
+        protected_anexo_ids=set(),
+        protected_filenames={"foto.png"},
+    )
+    assert indices2 == [0, 1]
+    assert skipped2 == 1
+
+
+def test_period_row_selection_protects_active_and_deletes_only_orphans_or_duplicates():
+    rows = [
+        {"row_index": 0, "filename": "active-1.png", "anexo_id": 111},
+        {"row_index": 1, "filename": "dup-copy.png", "anexo_id": 222},
+        {"row_index": 2, "filename": "orphan-old.png", "anexo_id": 333},
+        {"row_index": 3, "filename": "active-by-name.png", "anexo_id": None},
+    ]
+    indices, skipped = bfb.select_rows_for_period_delete(
+        rendered_rows=rows,
+        protected_anexo_ids={111},
+        protected_filenames={"active-1.png", "active-by-name.png"},
+        duplicate_anexo_ids={222},
+    )
+    assert indices == [1, 2]
+    assert skipped == 2
+
+
+def test_period_cleanup_refuses_incomplete_scan(monkeypatch):
+    async def fake_incomplete_scan(_scan_id=None):
+        return {
+            "scan_id": "scan_partial",
+            "scope": "variations",
+            "complete": False,
+            "protected_anexo_ids": [1],
+            "protected_filenames": ["a.png"],
+            "duplicates": [],
+        }
+
+    monkeypatch.setattr(bfb, "get_latest_scan_full", fake_incomplete_scan)
+    res = asyncio.run(bfb.run_period_cleanup(
+        bling_user="user@example.com",
+        bling_pass="secret",
+        start_date="01/06/2025",
+        end_date="31/10/2026",
+        dry_run=True,
+    ))
+    assert res["ok"] is False
+    assert "Catálogo Completo" in res["reason"]

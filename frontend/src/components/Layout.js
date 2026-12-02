@@ -2,7 +2,7 @@ import { useState, useEffect, useCallback } from "react";
 import { Link, useLocation } from "react-router-dom";
 import {
   LayoutDashboard, Sparkles, Tags, Bot, Package, ScrollText, Settings as SettingsIcon,
-  CircleDot, Power, Menu, X, Layers, ListChecks, List, Share2, Megaphone, CalendarClock, Rocket, Activity as ActivityIcon, RefreshCw, Link2, FileSpreadsheet,
+  CircleDot, Power, Menu, X, Layers, ListChecks, List, Share2, Megaphone, CalendarClock, Rocket, Activity as ActivityIcon, RefreshCw, Link2, FileSpreadsheet, ImageOff,
 } from "lucide-react";
 import { logger } from "@/lib/logger";
 
@@ -15,6 +15,7 @@ const NAV = [
   { to: "/revisar-produtos", icon: List, label: "Revisar Produtos" },
   { to: "/bling", icon: Layers, label: "Enriquecimento Bling" },
   { to: "/bling-lote", icon: ListChecks, label: "Enriquecer em Lote" },
+  { to: "/limpeza-imagens", icon: ImageOff, label: "Limpeza de Imagens" },
   { to: "/estoque-sync", icon: RefreshCw, label: "Sync Estoque" },
   { to: "/exportar-jonhdrop", icon: FileSpreadsheet, label: "Exportar Planilha" },
   { to: "/categorias-multiloja", icon: Link2, label: "Categorias Multiloja" },

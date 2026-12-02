@@ -57,6 +57,8 @@ import review_service
 import admin_service
 import category_mapping
 import category_mapping_bot
+import bling_image_cleaner
+import bling_files_bot
 
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s - %(message)s")
@@ -1278,6 +1280,138 @@ async def bling_delete_product(product_id: int) -> dict:
     if resp.status_code >= 400:
         raise HTTPException(resp.status_code, resp.text[:500])
     return {"ok": True, "product_id": product_id}
+
+
+# ---------- Limpeza de imagens duplicadas / triplicadas no Bling ----------
+
+class ImageScanRequest(BaseModel):
+    scope: str = "variations"  # "variations" | "all"
+    sku_filter: str = ""
+    max_products: int = 200
+    include_redundant_children: bool = True
+
+
+class SurgicalCleanupRequest(BaseModel):
+    bling_user: str
+    bling_pass: str
+    scan_id: Optional[str] = None
+    product_ids: Optional[List[int]] = None
+    dry_run: bool = True
+    max_deletes: int = 500
+
+
+class PeriodCleanupRequest(BaseModel):
+    bling_user: str
+    bling_pass: str
+    start_date: str
+    end_date: str
+    scan_id: Optional[str] = None
+    dry_run: bool = True
+    max_pages: int = 20
+    max_deletes: int = 1000
+
+
+@api.post("/bling/image-cleaner/scan")
+async def bling_image_cleaner_scan(req: ImageScanRequest) -> dict:
+    """Inicia análise somente leitura de imagens duplicadas/triplicadas via API v3 do Bling."""
+    state = bling_image_cleaner.get_scan_state()
+    if state.get("running"):
+        return {"ok": False, "running": True, "message": "Análise já em execução"}
+    import asyncio as _aio
+    _aio.create_task(bling_image_cleaner.run_duplicate_scan(
+        scope=req.scope,
+        sku_filter=req.sku_filter,
+        max_products=req.max_products,
+        include_redundant_children=req.include_redundant_children,
+    ))
+    return {"ok": True, "running": True}
+
+
+@api.post("/bling/image-cleaner/scan/stop")
+async def bling_image_cleaner_scan_stop() -> dict:
+    return bling_image_cleaner.request_stop_scan()
+
+
+@api.get("/bling/image-cleaner/status")
+async def bling_image_cleaner_status() -> dict:
+    latest = await bling_image_cleaner.get_latest_scan_summary()
+    return {
+        "scan": bling_image_cleaner.get_scan_state(),
+        "cleanup": bling_files_bot.get_cleanup_state(),
+        "latest_scan": latest,
+    }
+
+
+@api.get("/bling/image-cleaner/results")
+async def bling_image_cleaner_results(
+    scan_id: Optional[str] = None,
+    search: str = "",
+    limit: int = 100,
+    offset: int = 0,
+) -> dict:
+    return await bling_image_cleaner.list_scan_results(
+        scan_id=scan_id, search=search, limit=limit, offset=offset,
+    )
+
+
+@api.post("/bling/image-cleaner/cleanup/surgical")
+async def bling_image_cleaner_cleanup_surgical(req: SurgicalCleanupRequest) -> dict:
+    """Remove no Gerenciador de Arquivos do Bling apenas as duplicatas confirmadas."""
+    if not req.bling_user.strip() or not req.bling_pass.strip():
+        raise HTTPException(400, "Informe usuário e senha web do Bling")
+    if bling_files_bot.get_cleanup_state().get("running"):
+        return {"ok": False, "running": True, "message": "Limpeza já em execução"}
+    scan = await bling_image_cleaner.get_latest_scan_full(req.scan_id)
+    if not scan:
+        raise HTTPException(400, "Execute primeiro a Análise de Duplicatas (Etapa 1)")
+    import asyncio as _aio
+    _aio.create_task(bling_files_bot.run_surgical_cleanup(
+        bling_user=req.bling_user.strip(),
+        bling_pass=req.bling_pass,
+        scan_id=req.scan_id,
+        product_ids=req.product_ids,
+        dry_run=req.dry_run,
+        max_deletes=req.max_deletes,
+    ))
+    return {"ok": True, "running": True, "dry_run": req.dry_run}
+
+
+@api.post("/bling/image-cleaner/cleanup/period")
+async def bling_image_cleaner_cleanup_period(req: PeriodCleanupRequest) -> dict:
+    """Remove arquivos duplicados ou órfãos por período no Gerenciador de Arquivos (exige análise completa)."""
+    if not req.bling_user.strip() or not req.bling_pass.strip():
+        raise HTTPException(400, "Informe usuário e senha web do Bling")
+    if bling_files_bot.get_cleanup_state().get("running"):
+        return {"ok": False, "running": True, "message": "Limpeza já em execução"}
+    try:
+        bling_files_bot._validate_br_date(req.start_date)
+        bling_files_bot._validate_br_date(req.end_date)
+    except ValueError as exc:
+        raise HTTPException(400, str(exc))
+    scan = await bling_image_cleaner.get_latest_scan_full(req.scan_id)
+    if not scan or not scan.get("complete") or scan.get("scope") != "all":
+        raise HTTPException(
+            400,
+            "Escudo Anti-Perda: execute primeiro uma Análise de 'Catálogo Completo' (sem limite) "
+            "antes de usar a limpeza por período.",
+        )
+    import asyncio as _aio
+    _aio.create_task(bling_files_bot.run_period_cleanup(
+        bling_user=req.bling_user.strip(),
+        bling_pass=req.bling_pass,
+        start_date=req.start_date.strip(),
+        end_date=req.end_date.strip(),
+        scan_id=req.scan_id,
+        dry_run=req.dry_run,
+        max_pages=req.max_pages,
+        max_deletes=req.max_deletes,
+    ))
+    return {"ok": True, "running": True, "dry_run": req.dry_run}
+
+
+@api.post("/bling/image-cleaner/cleanup/stop")
+async def bling_image_cleaner_cleanup_stop() -> dict:
+    return bling_files_bot.request_stop_cleanup()
 
 
 # ---------- Dashboard ----------
