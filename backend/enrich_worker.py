@@ -1,10 +1,9 @@
-"""Worker que espera o sync JohnDrop/TrimPro→Bling e dispara enriquecimento.
+"""Worker que espera o sync JohnDrop→Bling e dispara enriquecimento.
 
-JohnDrop stock synchronization runs after successful enrichment and has its own
-retry state, so a supplier/stock failure never repeats the AI enrichment.
+A sincronização de estoque JohnDrop é uma etapa independente após o enriquecimento,
+com retry próprio para não repetir a chamada de IA.
 """
 import asyncio
-import os
 import re
 import time
 from datetime import datetime, timezone
@@ -44,7 +43,7 @@ def _is_totyshop_bling_integration(item: dict) -> bool:
 
 
 def _source_text_for_enrichment(item: dict, product: dict) -> tuple[str, str]:
-    """Choose raw title/description for both robot and manual JohnDrop queues."""
+    """Choose raw title/description for queued products."""
     title = (item.get("raw_title") or product.get("nome") or "").strip()
     description = (
         item.get("raw_description")
@@ -55,12 +54,49 @@ def _source_text_for_enrichment(item: dict, product: dict) -> tuple[str, str]:
     return title, description
 
 
-def _is_johndrop_item(item: dict) -> bool:
-    """Do not run the JohnDrop scraper for products from other suppliers."""
-    if item.get("source") == "manual_johndrop":
+def _nested_text(value) -> str:
+    """Flatten Bling supplier/observation values, which vary by API shape."""
+    if isinstance(value, str):
+        return value
+    if isinstance(value, dict):
+        return " ".join(_nested_text(v) for v in value.values())
+    if isinstance(value, (list, tuple)):
+        return " ".join(_nested_text(v) for v in value)
+    return ""
+
+
+def _is_johndrop_item(item: dict, product: Optional[dict] = None) -> bool:
+    """Recognize JohnDrop from queue metadata or the supplier data Bling returns.
+
+    Bling uses both spellings visible in its UI ("Jonhdrop" in Observações and
+    "JONH VARIEDADES" as supplier). Keep a confirmed classification on the queue
+    item so stock-only retries do not need to rerun enrichment or reclassify it.
+    """
+    if item.get("stock_sync_johndrop") is True:
+        return True
+    source = re.sub(r"[^a-z0-9]+", "", (item.get("source") or "").casefold())
+    if source in {"manualjohndrop", "johndropbot", "johndrop"}:
         return True
     supplier = re.sub(r"[^a-z0-9]+", "", (item.get("supplier_name") or "").casefold())
-    return "johndrop" in supplier or "jonhdrop" in supplier or "jonhvariedades" in supplier
+    if any(token in supplier for token in ("johndrop", "jonhdrop", "jonhvariedades", "johnvariedades")):
+        return True
+    if not product:
+        return False
+
+    observations = " ".join(
+        _nested_text(product.get(key))
+        for key in ("observacoes", "observacao", "observacoesInternas", "observacaoInterna")
+    )
+    observation_key = re.sub(r"[^a-z0-9]+", "", observations.casefold())
+    if "johndrop" in observation_key or "jonhdrop" in observation_key:
+        return True
+
+    supplier_data = " ".join(
+        _nested_text(product.get(key))
+        for key in ("fornecedor", "fornecedores", "supplier", "suppliers")
+    )
+    supplier_key = re.sub(r"[^a-z0-9]+", "", supplier_data.casefold())
+    return any(token in supplier_key for token in ("johndrop", "jonhdrop", "jonhvariedades", "johnvariedades"))
 
 
 async def _apply_johndrop_stock(item: dict, raw_description: str = "") -> dict:
@@ -89,21 +125,30 @@ async def _retry_pending_stock_syncs() -> None:
         )
         if not getattr(claim, "modified_count", 0):
             continue
-        raw = await db.product_raw.find_one({"sku": sku}, {"_id": 0, "raw_description": 1})
-        result = await _apply_johndrop_stock(item, (raw or {}).get("raw_description") or item.get("raw_description") or "")
+        try:
+            raw = await db.product_raw.find_one({"sku": sku}, {"_id": 0, "raw_description": 1})
+            result = await _apply_johndrop_stock(
+                item, (raw or {}).get("raw_description") or item.get("raw_description") or "",
+            )
+        except Exception as exc:
+            result = {"ok": False, "reason": str(exc)[:160]}
         if result.get("ok"):
             await db.enrich_pending.update_one(
-                {"sku": sku},
-                {"$set": {"stock_sync_status": "done", "stock_sync_finished_at": datetime.now(timezone.utc).isoformat(),
-                          "stock_sync_result": result.get("report") or {"stock": result.get("stock")}},
-                 "$unset": {"stock_sync_error": ""}},
+                {"sku": sku, "status": "done"},
+                {"$set": {
+                    "stock_sync_status": "done",
+                    "stock_sync_finished_at": datetime.now(timezone.utc).isoformat(),
+                    "stock_sync_result": result.get("report") or {"stock": result.get("stock")},
+                }, "$unset": {"stock_sync_error": ""}},
             )
         else:
             await db.enrich_pending.update_one(
-                {"sku": sku},
-                {"$set": {"stock_sync_status": "pending", "stock_sync_error": str(result.get("reason") or "falha desconhecida")[:200],
-                          "stock_sync_last_attempt": datetime.now(timezone.utc).isoformat()},
-                 "$inc": {"stock_sync_attempts": 1}},
+                {"sku": sku, "status": "done"},
+                {"$set": {
+                    "stock_sync_status": "pending",
+                    "stock_sync_error": str(result.get("reason") or "falha desconhecida")[:200],
+                    "stock_sync_last_attempt": datetime.now(timezone.utc).isoformat(),
+                }, "$inc": {"stock_sync_attempts": 1}},
             )
 
 
@@ -243,8 +288,6 @@ async def _tick() -> None:
                 cost=item.get("cost"), supplier_name=item.get("supplier_name"),
             )
             if result.get("ok"):
-                # Mark enrichment complete first. Stock sync has its own retry
-                # state and can never cause the LLM/enrichment work to repeat.
                 await db.enrich_pending.update_one(
                     {"sku": sku}, {"$set": {
                         "status": "done", "finished_at": datetime.now(timezone.utc).isoformat(),
@@ -252,14 +295,24 @@ async def _tick() -> None:
                         "result": {"product_id": result.get("product_id"), "variations": result.get("variations_created", 0)},
                     }},
                 )
-                if _is_johndrop_item(item):
+                # The Bling detail page is authoritative: enrichment links the
+                # supplier and writes the JohnDrop integration ID to Observações.
+                enriched_product = await _find_in_bling(sku) or product
+                if _is_johndrop_item(item, enriched_product):
                     await db.enrich_pending.update_one(
-                        {"sku": sku}, {"$set": {"stock_sync_status": "pending", "stock_sync_attempts": 0}},
+                        {"sku": sku}, {"$set": {
+                            "stock_sync_johndrop": True,
+                            "stock_sync_status": "pending",
+                            "stock_sync_attempts": 0,
+                        }},
                     )
                     await _retry_pending_stock_syncs()
                 else:
                     await db.enrich_pending.update_one(
-                        {"sku": sku}, {"$set": {"stock_sync_status": "skipped", "stock_sync_skip_reason": "fornecedor não é JohnDrop"}},
+                        {"sku": sku}, {"$set": {
+                            "stock_sync_status": "skipped",
+                            "stock_sync_skip_reason": "produto não identificado como JohnDrop no Bling",
+                        }},
                     )
             elif result.get("needs_ai_retry"):
                 await db.enrich_pending.update_one(
@@ -329,12 +382,20 @@ async def list_queue(status: Optional[str] = None, limit: int = 100) -> dict:
 
 @router.post("/queue/{sku}/retry")
 async def retry_item(sku: str) -> dict:
-    r = await db.enrich_pending.update_one(
+    item = await db.enrich_pending.find_one({"sku": sku}, {"_id": 0, "status": 1, "stock_sync_status": 1})
+    if not item:
+        return {"ok": False, "reason": "sku não está na fila"}
+    if item.get("status") == "done" and item.get("stock_sync_status") == "pending":
+        await db.enrich_pending.update_one(
+            {"sku": sku, "status": "done"},
+            {"$set": {"stock_sync_status": "pending", "stock_sync_last_attempt": None}},
+        )
+        asyncio.create_task(_retry_pending_stock_syncs())
+        return {"ok": True, "retry": "stock_only"}
+    await db.enrich_pending.update_one(
         {"sku": sku}, {"$set": {"status": "pending", "attempts": 0, "last_error": None}, "$unset": {"completion_issues": ""}},
     )
-    if r.matched_count == 0:
-        return {"ok": False, "reason": "sku não está na fila"}
-    return {"ok": True}
+    return {"ok": True, "retry": "enrichment"}
 
 
 @router.delete("/queue/{sku}")
