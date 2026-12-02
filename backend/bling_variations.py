@@ -11,6 +11,7 @@ Flow per the manual:
 Designed to FAIL SAFELY — main enrichment is never undone if this throws.
 """
 import re
+import unicodedata
 from typing import List, Optional
 
 import bling_service
@@ -49,6 +50,72 @@ def _variation_key(name: str) -> str:
     # contains just ``Branco``.
     label = (name or "").split(":", 1)[-1]
     return re.sub(r"\s+", " ", label).strip().casefold()
+
+
+_IMAGE_COLOR_ALIASES = {
+    "preto": {"preto", "preta", "black"},
+    "branco": {"branco", "branca", "white"},
+    "azul": {"azul", "blue"},
+    "vermelho": {"vermelho", "vermelha", "red"},
+    "verde": {"verde", "green"},
+    "amarelo": {"amarelo", "amarela", "yellow"},
+    "rosa": {"rosa", "pink"},
+    "roxo": {"roxo", "roxa", "purple", "violeta"},
+    "laranja": {"laranja", "orange"},
+    "cinza": {"cinza", "grey", "gray"},
+    "marrom": {"marrom", "brown"},
+    "bege": {"bege", "beige"},
+    "dourado": {"dourado", "dourada", "gold"},
+    "prata": {"prata", "silver"},
+    "lilas": {"lilas", "lila", "lilac"},
+}
+
+
+def _plain_text(value: str) -> str:
+    """Lowercase text without accents, punctuation or separators."""
+    raw = unicodedata.normalize("NFKD", value or "")
+    return "".join(ch for ch in raw if not unicodedata.combining(ch)).casefold()
+
+
+def _image_color_matches(variation_name: str, image_url: str) -> bool:
+    """Return true only when a color is explicit in the image filename/URL.
+
+    This deliberately does not guess from a generic filename such as
+    ``produto-01.jpg``.  Visual ambiguity falls back to the existing inherited
+    parent images so the automation never assigns an obviously wrong color.
+    """
+    variation = _plain_text((variation_name or "").split(":", 1)[-1])
+    filename = _plain_text((image_url or "").split("?", 1)[0].split("#", 1)[0].rsplit("/", 1)[-1])
+    if not variation or not filename:
+        return False
+    variation_tokens = set(re.findall(r"[a-z0-9]+", variation))
+    for canonical, aliases in _IMAGE_COLOR_ALIASES.items():
+        normalized_aliases = {_plain_text(a) for a in aliases}
+        if variation == _plain_text(canonical) or variation in normalized_aliases or any(
+            alias in variation_tokens for alias in normalized_aliases
+        ):
+            return any(re.search(rf"(?<![a-z0-9]){re.escape(_plain_text(alias))}(?![a-z0-9])", filename)
+                       for alias in aliases)
+    return False
+
+
+def _image_plan_for_variations(
+    variation_names: List[str], image_urls: List[str],
+) -> tuple[dict[str, List[str]], List[str]]:
+    """Build {variation name: matching URLs}, with safe fallback warnings."""
+    unique_urls = list(dict.fromkeys(u for u in (image_urls or []) if u))
+    plan: dict[str, List[str]] = {}
+    fallback: List[str] = []
+    for name in variation_names:
+        matched = [u for u in unique_urls if _image_color_matches(name, u)]
+        if matched:
+            plan[name] = matched[:12]
+        else:
+            # Keep the old clone/inherited behavior when the filename gives no
+            # reliable color. The user can then correct the cover manually.
+            plan[name] = unique_urls[:12]
+            fallback.append(name)
+    return plan, fallback
 
 
 def _build_stock_plan(
@@ -317,7 +384,19 @@ async def create_variations(
                     urls_to_copy = internal[:12]
         except Exception:
             pass
-        await _copy_images_to_children(saved_ids, urls_to_copy)
+        image_plan, fallback_names = _image_plan_for_variations(child_names, urls_to_copy)
+        by_child = {
+            name_to_id[_variation_key(name)]: image_plan.get(name, urls_to_copy)
+            for name in child_names
+            if name_to_id.get(_variation_key(name))
+        }
+        if fallback_names:
+            await add_log(
+                "warning",
+                f"Imagem por cor não identificada para: {', '.join(fallback_names[:8])}. "
+                "Mantido fallback das imagens do pai para revisão manual.",
+            )
+        await _copy_images_to_children(saved_ids, urls_to_copy, images_by_child=by_child)
 
     flat = ", ".join(variations[:6]) + ("…" if len(variations) > 6 else "")
     await add_log(
@@ -499,7 +578,10 @@ async def _set_children_stock(child_ids: List[int], qty: int) -> None:
         await add_log("info", f"Estoque definido: {ok}/{len(child_ids)} variações × {qty} unidades")
 
 
-async def _copy_images_to_children(child_ids: List[int], image_urls: List[str]) -> int:
+async def _copy_images_to_children(
+    child_ids: List[int], image_urls: List[str],
+    images_by_child: Optional[dict[int, List[str]]] = None,
+) -> int:
     """Push parent images onto each child variation so the Bling listing shows
     a thumbnail per variation.
 
@@ -510,9 +592,10 @@ async def _copy_images_to_children(child_ids: List[int], image_urls: List[str]) 
     da chamada. Restauramos essa tentativa: se a Bling aceitar, ótimo
     (variação fica com a mesma imagem do pai); se rejeitar, logamos.
 
-    Estratégia: replica TODAS as imagens do pai em CADA variação
-    (não específica por cor). O usuário escolhe depois qual é a "capa"
-    correta de cada cor manualmente no painel Bling.
+    Estratégia: quando o nome do arquivo contém a cor, envia somente as
+    imagens daquela cor para a filha. Sem uma identificação confiável, usa as
+    imagens do pai como fallback, preservando o comportamento anterior para
+    revisão manual.
     """
     # Dedupe URLs pelo nome base do arquivo — evita passar a MESMA imagem
     # do JohnDrop em duas fontes (meucatalogofacil.com vs jonhdrop.com.br/uploads)
@@ -532,6 +615,9 @@ async def _copy_images_to_children(child_ids: List[int], image_urls: List[str]) 
     failures: List[str] = []
     for cid in child_ids:
         try:
+            child_urls = (images_by_child or {}).get(cid, dedup_urls) or dedup_urls
+            child_urls = list(dict.fromkeys(child_urls))[:12]
+            child_payload_imgs = [{"link": u} for u in child_urls]
             # STEP 1: limpa imagens antigas do child (Bling acumula em vez de
             # substituir quando se envia `imagensURL`). Sem esse clear, rodar
             # o enrichment duas vezes duplica as imagens.
@@ -542,7 +628,7 @@ async def _copy_images_to_children(child_ids: List[int], image_urls: List[str]) 
             # STEP 2: aplica as novas
             r = await bling_service.bling_request(
                 "PATCH", f"/produtos/{cid}",
-                json={"midia": {"imagens": {"imagensURL": payload_imgs}}},
+                json={"midia": {"imagens": {"imagensURL": child_payload_imgs}}},
             )
             if r.status_code < 400:
                 ok += 1
