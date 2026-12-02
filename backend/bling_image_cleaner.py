@@ -526,6 +526,15 @@ async def get_latest_scan_full(scan_id: Optional[str] = None) -> Optional[dict]:
     )
 
 
+def _normalize_s3_key(value: Optional[str]) -> str:
+    """Normalize a Bling S3 URL or filename to its unique attachment key stem."""
+    fn = extract_bling_filename(value or "")
+    if not fn:
+        return ""
+    stem = re.sub(r"\.(?:jpe?g|png|webp|gif|bmp)$", "", fn.strip(), flags=re.IGNORECASE)
+    return stem.casefold()
+
+
 async def generate_browser_cleanup_script(
     scan_id: Optional[str] = None,
     product_ids: Optional[List[int]] = None,
@@ -533,9 +542,16 @@ async def generate_browser_cleanup_script(
     batch_size: int = 20,
 ) -> dict:
     """Build a safe JS snippet that runs inside the user's already-logged-in Bling
-    Gerenciador de arquivos tab and deletes ONLY exact duplicate anexo_ids via
+    Gerenciador de arquivos tab and deletes ONLY exact duplicate images via
     Bling's native xajax_deleteAttachments() — zero password, zero 2FA, zero risk
-    to protected photos."""
+    to protected photos.
+
+    Supports two exact matching modes automatically:
+      1. Direct numeric ``anexo_id`` when Bling API v3 returned ``anexo.id``.
+      2. Unique 32-char S3 hash (from ``link``/``linkMiniatura``) matched via
+         ``xajax_listarAnexos()`` when Bling API v3 omitted ``anexo.id`` on
+         variation items — each uploaded copy has its own globally unique S3
+         hash in Bling, strictly disjoint from all protected photos."""
     import json
 
     scan = await get_latest_scan_full(scan_id)
@@ -543,26 +559,44 @@ async def generate_browser_cleanup_script(
         return {"ok": False, "error": "Execute primeiro o Passo 1 (Analisar Imagens Repetidas)."}
 
     protected_ids: Set[int] = set(int(x) for x in (scan.get("protected_anexo_ids") or []) if x is not None)
+    protected_keys: Set[str] = {
+        k for k in (_normalize_s3_key(x) for x in (scan.get("protected_filenames") or [])) if k
+    }
     raw_dups: List[dict] = list(scan.get("duplicates") or [])
     if product_ids:
-        allowed = {int(x) for x in product_ids}
+        allowed_str = {str(x) for x in product_ids}
         raw_dups = [
             d for d in raw_dups
-            if (d.get("parent_id") in allowed or d.get("product_id") in allowed)
+            if (str(d.get("parent_id")) in allowed_str or str(d.get("product_id")) in allowed_str)
         ]
 
-    # Keep ONLY exact numeric anexo_ids that are NOT in protected_ids
+    # Belt-and-suspenders: also protect any kept_filename / kept_anexo_id referenced by duplicates
+    for d in raw_dups:
+        if d.get("kept_anexo_id") is not None:
+            try:
+                protected_ids.add(int(d["kept_anexo_id"]))
+            except (TypeError, ValueError):
+                pass
+        kf = _normalize_s3_key(d.get("kept_filename"))
+        if kf:
+            protected_keys.add(kf)
+
+    # Mode 1: exact numeric anexo_ids that are NOT in protected_ids / protected_keys
     target_ids: List[int] = []
-    seen: Set[int] = set()
+    seen_ids: Set[int] = set()
     skus_touched: List[str] = []
     for d in raw_dups:
         aid = d.get("anexo_id")
         if aid is None:
             continue
-        aid_int = int(aid)
-        if aid_int in protected_ids or aid_int in seen:
+        try:
+            aid_int = int(aid)
+        except (TypeError, ValueError):
             continue
-        seen.add(aid_int)
+        k = _normalize_s3_key(d.get("filename")) or _normalize_s3_key(d.get("thumb"))
+        if aid_int in protected_ids or aid_int in seen_ids or (k and k in protected_keys):
+            continue
+        seen_ids.add(aid_int)
         target_ids.append(aid_int)
         sku = (d.get("sku") or "").strip()
         if sku and sku not in skus_touched:
@@ -570,35 +604,29 @@ async def generate_browser_cleanup_script(
         if max_deletes > 0 and len(target_ids) >= max_deletes:
             break
 
-    if not target_ids:
-        return {
-            "ok": True,
-            "count": 0,
-            "skus_count": 0,
-            "sample_skus": [],
-            "script": "",
-            "message": "Nenhuma imagem repetida para apagar nesta seleção.",
-        }
-
-    ids_json = json.dumps(target_ids)
     bs = max(1, min(int(batch_size or 20), 50))
-    script = f"""(async () => {{
+
+    if target_ids:
+        ids_json = json.dumps(target_ids)
+        script = f"""(async () => {{
   if (!location.href.includes('anexos.gerenciador.php') || typeof window.xajax_deleteAttachments !== 'function') {{
     alert('Abra primeiro https://www.bling.com.br/anexos.gerenciador.php logado na sua conta e cole novamente no Console.');
     return;
   }}
   const IDS = {ids_json};
   const BATCH = {bs};
+  let stop = false;
   let box = document.getElementById('totyshop-cleaner-box');
   if (box) box.remove();
   box = document.createElement('div');
   box.id = 'totyshop-cleaner-box';
-  box.style.cssText = 'position:fixed;bottom:20px;right:20px;z-index:999999;background:#18181b;color:#fff;padding:16px 20px;border-radius:10px;box-shadow:0 10px 30px rgba(0,0,0,.35);font-family:system-ui,sans-serif;font-size:13px;min-width:320px;border:2px solid #EE7B22;';
-  box.innerHTML = '<div style="font-weight:700;color:#fb923c;margin-bottom:6px;">TotyShop · Limpeza de Imagens Repetidas</div><div id="ts-msg">Iniciando...</div>';
+  box.style.cssText = 'position:fixed;bottom:20px;right:20px;z-index:999999;background:#18181b;color:#fff;padding:16px 20px;border-radius:10px;box-shadow:0 10px 30px rgba(0,0,0,.35);font-family:system-ui,sans-serif;font-size:13px;min-width:340px;border:2px solid #EE7B22;';
+  box.innerHTML = '<div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:6px;"><span style="font-weight:700;color:#fb923c;">TotyShop · Limpeza de Imagens Repetidas</span><button id="ts-stop" style="background:#dc2626;color:#fff;border:none;border-radius:4px;padding:2px 8px;cursor:pointer;font-size:11px;">Parar</button></div><div id="ts-msg">Iniciando...</div>';
   document.body.appendChild(box);
+  document.getElementById('ts-stop').onclick = () => {{ stop = true; setMsg('Parando após o lote atual...'); }};
   const setMsg = (m) => {{ const el = document.getElementById('ts-msg'); if (el) el.textContent = m; console.log('[TotyShop Cleaner]', m); }};
   let deleted = 0, errors = 0;
-  for (let i = 0; i < IDS.length; i += BATCH) {{
+  for (let i = 0; i < IDS.length && !stop; i += BATCH) {{
     const chunk = IDS.slice(i, i + BATCH);
     setMsg(`Apagando lote ${{Math.floor(i / BATCH) + 1}}/${{Math.ceil(IDS.length / BATCH)}} (${{deleted}}/${{IDS.length}} removidas)...`);
     await new Promise((resolve) => {{
@@ -614,16 +642,146 @@ async def generate_browser_cleanup_script(
         resolve();
       }}
     }});
-    await new Promise(r => setTimeout(r, 700));
+    await new Promise(r => setTimeout(r, 600));
   }}
-  setMsg(`Concluído! ${{deleted}} imagem(ns) repetida(s) apagada(s)${{errors ? ' · ' + errors + ' já não existiam/aviso' : ''}}. Atualizando lista...`);
+  setMsg(`${{stop ? 'Interrompido' : 'Concluído'}}! ${{deleted}} imagem(ns) repetida(s) apagada(s)${{errors ? ' · ' + errors + ' já não existiam/aviso' : ''}}. Atualizando lista...`);
+  if (typeof window.listar === 'function') window.listar();
+}})();"""
+
+        return {
+            "ok": True,
+            "mode": "anexo_id",
+            "scan_id": scan.get("scan_id"),
+            "count": len(target_ids),
+            "skus_count": len(skus_touched),
+            "sample_skus": skus_touched[:10],
+            "script": script,
+        }
+
+    # Mode 2: Bling API v3 omitted anexo.id — use each duplicate's globally unique 32-char S3 hash
+    target_keys: List[str] = []
+    seen_keys: Set[str] = set()
+    skus_touched = []
+    for d in raw_dups:
+        k = _normalize_s3_key(d.get("filename")) or _normalize_s3_key(d.get("thumb"))
+        if not k or k in protected_keys or k in seen_keys:
+            continue
+        seen_keys.add(k)
+        target_keys.append(k)
+        sku = (d.get("sku") or "").strip()
+        if sku and sku not in skus_touched:
+            skus_touched.append(sku)
+        if max_deletes > 0 and len(target_keys) >= max_deletes:
+            break
+
+    if not target_keys:
+        return {
+            "ok": True,
+            "mode": "none",
+            "count": 0,
+            "skus_count": 0,
+            "sample_skus": [],
+            "script": "",
+            "message": "Nenhuma imagem repetida para apagar nesta seleção.",
+        }
+
+    keys_json = json.dumps(target_keys)
+    script = f"""(async () => {{
+  if (!location.href.includes('anexos.gerenciador.php') || typeof window.xajax_deleteAttachments !== 'function' || typeof window.xajax_listarAnexos !== 'function') {{
+    alert('Abra primeiro https://www.bling.com.br/anexos.gerenciador.php logado na sua conta e cole novamente no Console.');
+    return;
+  }}
+  const TARGET_KEYS = new Set({keys_json});
+  const BATCH = {bs};
+  let stop = false;
+  let box = document.getElementById('totyshop-cleaner-box');
+  if (box) box.remove();
+  box = document.createElement('div');
+  box.id = 'totyshop-cleaner-box';
+  box.style.cssText = 'position:fixed;bottom:20px;right:20px;z-index:999999;background:#18181b;color:#fff;padding:16px 20px;border-radius:10px;box-shadow:0 10px 30px rgba(0,0,0,.35);font-family:system-ui,sans-serif;font-size:13px;min-width:360px;border:2px solid #EE7B22;';
+  box.innerHTML = '<div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:6px;"><span style="font-weight:700;color:#fb923c;">TotyShop · Limpeza de Imagens Repetidas</span><button id="ts-stop" style="background:#dc2626;color:#fff;border:none;border-radius:4px;padding:2px 8px;cursor:pointer;font-size:11px;">Parar</button></div><div id="ts-msg">Iniciando busca das cópias repetidas...</div>';
+  document.body.appendChild(box);
+  document.getElementById('ts-stop').onclick = () => {{ stop = true; setMsg('Parando...'); }};
+  const setMsg = (m) => {{ const el = document.getElementById('ts-msg'); if (el) el.textContent = m; console.log('[TotyShop Cleaner]', m); }};
+  const normKey = (u) => {{
+    if (!u) return '';
+    const clean = String(u).split('?')[0].split('#')[0];
+    const seg = clean.substring(clean.lastIndexOf('/') + 1).trim();
+    return seg.replace(/\\.(?:jpe?g|png|webp|gif|bmp)$/i, '').toLowerCase();
+  }};
+  const baseFiltros = (typeof filter !== 'undefined' && filter && typeof filter.values === 'function')
+    ? Object.assign({{}}, filter.values(), {{ pesquisa: '' }})
+    : {{ periodo: 'ultimos', ordenacao: 'Data', pesquisa: '' }};
+
+  // Fase 1: localizar IDs exatos no Gerenciador sem deslocar a paginação
+  const remaining = new Set(TARGET_KEYS);
+  const matchedIds = [];
+  const seenIds = new Set();
+  let page = 1;
+  let totalPages = 1;
+  while (!stop && remaining.size > 0 && page <= totalPages) {{
+    const res = await new Promise((resolve) => {{
+      try {{
+        window.xajax_listarAnexos(baseFiltros, page, (data) => resolve(data || {{}}));
+      }} catch (e) {{
+        resolve({{}});
+      }}
+    }});
+    const rows = Array.isArray(res) ? res : (Array.isArray(res.data) ? res.data : (Array.isArray(res.anexos) ? res.anexos : []));
+    const totalReg = Number((res.paginacao && res.paginacao.totalRegistros) || res.totalRegistros || 0);
+    const perPage = Number((res.paginacao && res.paginacao.registrosPagina) || rows.length || 100);
+    if (totalReg > 0 && perPage > 0) totalPages = Math.ceil(totalReg / perPage);
+    if (!rows.length) break;
+    for (const r of rows) {{
+      const k = normKey(r.miniatura || r.link || r.url || '');
+      if (k && remaining.has(k)) {{
+        const rid = r.id ?? r.idAnexo;
+        if (rid != null && !seenIds.has(rid)) {{
+          seenIds.add(rid);
+          matchedIds.push(rid);
+          remaining.delete(k);
+        }}
+      }}
+    }}
+    setMsg(`Fase 1/2 · Buscando cópias repetidas: página ${{page}}/${{totalPages}} · ${{matchedIds.length}}/${{TARGET_KEYS.size}} localizadas...`);
+    page += 1;
+    await new Promise(r => setTimeout(r, 150));
+  }}
+
+  if (!matchedIds.length) {{
+    setMsg('Nenhuma das cópias repetidas deste lote foi encontrada no Gerenciador (talvez já tenham sido apagadas).');
+    return;
+  }}
+
+  // Fase 2: apagar somente os IDs exatos localizados em lotes seguros
+  let deleted = 0, errors = 0;
+  for (let i = 0; i < matchedIds.length && !stop; i += BATCH) {{
+    const chunk = matchedIds.slice(i, i + BATCH);
+    setMsg(`Fase 2/2 · Apagando lote ${{Math.floor(i / BATCH) + 1}}/${{Math.ceil(matchedIds.length / BATCH)}} (${{deleted}}/${{matchedIds.length}} removidas)...`);
+    await new Promise((resolve) => {{
+      try {{
+        window.xajax_deleteAttachments(chunk, function(res) {{
+          const errs = (res && Array.isArray(res.errors)) ? res.errors : [];
+          errors += errs.length;
+          deleted += Math.max(0, chunk.length - errs.length);
+          resolve();
+        }});
+      }} catch (e) {{
+        errors += chunk.length;
+        resolve();
+      }}
+    }});
+    await new Promise(r => setTimeout(r, 600));
+  }}
+  setMsg(`${{stop ? 'Interrompido' : 'Concluído'}}! ${{deleted}} imagem(ns) repetida(s) apagada(s)${{errors ? ' · ' + errors + ' avisos' : ''}}. Atualizando lista...`);
   if (typeof window.listar === 'function') window.listar();
 }})();"""
 
     return {
         "ok": True,
+        "mode": "s3_hash",
         "scan_id": scan.get("scan_id"),
-        "count": len(target_ids),
+        "count": len(target_keys),
         "skus_count": len(skus_touched),
         "sample_skus": skus_touched[:10],
         "script": script,

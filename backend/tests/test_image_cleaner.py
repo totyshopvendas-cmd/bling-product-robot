@@ -207,6 +207,56 @@ def test_browser_cleanup_script_includes_only_unprotected_duplicate_ids(monkeypa
     assert "1001" not in res["script"]
 
 
+def test_browser_cleanup_script_falls_back_to_unique_s3_hash_when_anexo_id_missing(monkeypatch):
+    async def fake_scan(_scan_id=None):
+        return {
+            "scan_id": "scan_no_ids",
+            "include_redundant_children": False,
+            "protected_anexo_ids": [],
+            "protected_filenames": [
+                "56d69c9f1dba07ddc8d87fe41a8ba171.jpg",
+                "c31d4a774205d8b1df97d475a1d7c3f2",
+            ],
+            "duplicates": [
+                {
+                    "product_id": 201,
+                    "parent_id": 200,
+                    "sku": "AL-8890-PT",
+                    "anexo_id": None,
+                    "filename": "56d69c9f1dba07ddc8d87fe41a8ba171",  # protected -> MUST skip!
+                    "thumb": "https://orgbling.s3.amazonaws.com/x/t/56d69c9f1dba07ddc8d87fe41a8ba171?sig=1",
+                },
+                {
+                    "product_id": 201,
+                    "parent_id": 200,
+                    "sku": "AL-8890-PT",
+                    "anexo_id": None,
+                    "filename": "00fc619c40f4d0242e257dcfe5dfb03f.png",
+                    "thumb": "https://orgbling.s3.amazonaws.com/x/t/00fc619c40f4d0242e257dcfe5dfb03f?sig=2",
+                },
+                {
+                    "product_id": 202,
+                    "parent_id": 200,
+                    "sku": "AL-8890-AZ",
+                    "anexo_id": None,
+                    "filename": "ef16e0f717ca1a59e167b10cdb9c2cf3",
+                    "thumb": "https://orgbling.s3.amazonaws.com/x/t/ef16e0f717ca1a59e167b10cdb9c2cf3?sig=3",
+                },
+            ],
+        }
+
+    monkeypatch.setattr(bic, "get_latest_scan_full", fake_scan)
+    res = asyncio.run(bic.generate_browser_cleanup_script(product_ids=[200], max_deletes=500))
+    assert res["ok"] is True
+    assert res["mode"] == "s3_hash"
+    assert res["count"] == 2
+    assert "xajax_listarAnexos" in res["script"]
+    assert "xajax_deleteAttachments" in res["script"]
+    assert "00fc619c40f4d0242e257dcfe5dfb03f" in res["script"]
+    assert "ef16e0f717ca1a59e167b10cdb9c2cf3" in res["script"]
+    assert "56d69c9f1dba07ddc8d87fe41a8ba171" not in res["script"]
+
+
 def test_global_safety_shield_never_deletes_shared_anexo_id():
     """If anexo_id=999 is protected on product A, it must NEVER be deleted even
     if it appeared as a duplicate reference on product B."""
