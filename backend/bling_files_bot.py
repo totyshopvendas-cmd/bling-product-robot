@@ -447,6 +447,54 @@ def _validate_br_date(val: str) -> str:
     return s
 
 
+async def test_bling_web_login(bling_user: str, bling_pass: str) -> dict:
+    """Verify Bling web credentials and read current file count in Gerenciador de arquivos (read-only)."""
+    if not (bling_user or "").strip() or not (bling_pass or "").strip():
+        return {"ok": False, "error": "Informe usuário e senha web do Bling."}
+    try:
+        async with async_playwright() as p:
+            browser = await p.chromium.launch(
+                headless=True, args=["--no-sandbox", "--disable-dev-shm-usage"],
+            )
+            try:
+                ctx = await browser.new_context()
+                page = await ctx.new_page()
+                await _bling_login(page, bling_user.strip(), bling_pass)
+                await page.goto(BLING_FILES_URL, wait_until="networkidle", timeout=60000)
+                await page.wait_for_timeout(1500)
+                if "login" in page.url.lower():
+                    return {"ok": False, "error": "Bling redirecionou para login (credenciais inválidas ou 2FA)."}
+                info = await page.evaluate(
+                    """() => {
+                        const txt = document.body ? document.body.innerText : '';
+                        const m = txt.match(/Quantidade de arquivos\\s*([0-9\\.]+)/i);
+                        const count = m ? parseInt(m[1].replace(/\\./g, ''), 10) : null;
+                        const rows = document.querySelectorAll('table tbody tr').length;
+                        return { count: Number.isFinite(count) ? count : null, rows };
+                    }"""
+                )
+                files_count = info.get("count")
+                rows_count = info.get("rows") or 0
+                msg = (
+                    f"Login web Bling OK! {files_count:,} arquivos encontrados no Gerenciador de arquivos.".replace(",", ".")
+                    if files_count is not None
+                    else f"Login web Bling OK! Gerenciador de arquivos aberto ({rows_count} itens na primeira página)."
+                )
+                return {
+                    "ok": True,
+                    "files_count": files_count,
+                    "rows_visible": rows_count,
+                    "message": msg,
+                }
+            finally:
+                try:
+                    await browser.close()
+                except Exception:
+                    pass
+    except Exception as exc:
+        return {"ok": False, "error": str(exc)[:250]}
+
+
 async def run_surgical_cleanup(
     bling_user: str,
     bling_pass: str,

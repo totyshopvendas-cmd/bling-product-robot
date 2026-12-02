@@ -2,7 +2,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { toast } from "sonner";
 import {
   ImageOff, Search, Play, Square, ShieldCheck, Trash2, Calendar,
-  Loader2, CheckCircle2, AlertTriangle, RefreshCw, Eye, Layers,
+  Loader2, CheckCircle2, AlertTriangle, RefreshCw, Eye, Layers, Plug, KeyRound,
 } from "lucide-react";
 import { api } from "@/lib/api";
 import { logger } from "@/lib/logger";
@@ -20,6 +20,7 @@ export default function ImageCleanerPage() {
   const [scanState, setScanState] = useState(null);
   const [cleanupState, setCleanupState] = useState(null);
   const [latestScan, setLatestScan] = useState(null);
+  const [blingApiConnected, setBlingApiConnected] = useState(null);
   const [results, setResults] = useState([]);
   const [resultsMeta, setResultsMeta] = useState(null);
   const [searchResults, setSearchResults] = useState("");
@@ -34,6 +35,8 @@ export default function ImageCleanerPage() {
   const [endDate, setEndDate] = useState("31/10/2026");
   const [maxPages, setMaxPages] = useState(20);
   const [confirmRealDelete, setConfirmRealDelete] = useState(null); // null | "surgical" | "period"
+  const [testingLogin, setTestingLogin] = useState(false);
+  const [loginTestResult, setLoginTestResult] = useState(null); // { ok, message?, error?, files_count? }
 
   const pollRef = useRef(null);
   const lastScanIdRef = useRef(null);
@@ -57,6 +60,9 @@ export default function ImageCleanerPage() {
       setScanState(data?.scan || null);
       setCleanupState(data?.cleanup || null);
       setLatestScan(data?.latest_scan || null);
+      if (typeof data?.bling_api_connected === "boolean") {
+        setBlingApiConnected(data.bling_api_connected);
+      }
 
       const sid = data?.latest_scan?.scan_id;
       if (sid && sid !== lastScanIdRef.current) {
@@ -74,12 +80,17 @@ export default function ImageCleanerPage() {
     return () => clearInterval(pollRef.current);
   }, [loadStatus]);
 
-  const startScan = async () => {
+  const startScan = async (overrideOpts = null) => {
+    const reqScope = overrideOpts?.scope ?? scope;
+    const reqMax = overrideOpts?.max_products ?? Number(maxProducts);
+    const reqSku = overrideOpts?.sku_filter ?? skuFilter.trim();
+    if (overrideOpts?.scope) setScope(overrideOpts.scope);
+    if (overrideOpts?.max_products !== undefined) setMaxProducts(overrideOpts.max_products);
     try {
       const { data } = await api.post("/bling/image-cleaner/scan", {
-        scope,
-        sku_filter: skuFilter.trim(),
-        max_products: scope === "all" ? Number(maxProducts) : Number(maxProducts),
+        scope: reqScope,
+        sku_filter: reqSku,
+        max_products: reqMax,
         include_redundant_children: includeRedundantChildren,
       });
       if (data?.ok) {
@@ -90,6 +101,30 @@ export default function ImageCleanerPage() {
       }
     } catch (err) {
       toast.error(err?.response?.data?.detail || "Falha ao iniciar análise");
+    }
+  };
+
+  const testWebLogin = async () => {
+    if (!blingUser.trim() || !blingPass.trim()) {
+      toast.warning("Preencha usuário e senha web do Bling antes de testar");
+      return;
+    }
+    setTestingLogin(true);
+    setLoginTestResult(null);
+    try {
+      const { data } = await api.post("/bling/image-cleaner/test-login", {
+        bling_user: blingUser.trim(),
+        bling_pass: blingPass,
+      });
+      setLoginTestResult(data);
+      if (data?.ok) toast.success(data.message || "Login web Bling validado!");
+      else toast.error(data?.error || "Falha no login web do Bling");
+    } catch (err) {
+      const msg = err?.response?.data?.detail || "Erro ao testar login web do Bling";
+      setLoginTestResult({ ok: false, error: msg });
+      toast.error(msg);
+    } finally {
+      setTestingLogin(false);
     }
   };
 
@@ -197,6 +232,9 @@ export default function ImageCleanerPage() {
   const scanRunning = Boolean(scanState?.running);
   const cleanupRunning = Boolean(cleanupState?.running);
   const completeCatalogReady = Boolean(latestScan?.complete && latestScan?.scope === "all");
+  const scanTotal = Number(scanState?.candidates_total || 0);
+  const scanDone = Number(scanState?.products_scanned || 0);
+  const scanPct = scanTotal > 0 ? Math.min(100, Math.round((scanDone / scanTotal) * 100)) : 0;
 
   return (
     <div className="space-y-6">
@@ -218,6 +256,50 @@ export default function ImageCleanerPage() {
         </div>
       </div>
 
+      {/* Connection Status Explanation Strip */}
+      <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+        <div className={`rounded-md border p-3.5 flex items-start gap-3 ${
+          blingApiConnected === false
+            ? "bg-rose-50 border-rose-200"
+            : "bg-emerald-50/70 border-emerald-200"
+        }`}>
+          <Plug className={`h-4 w-4 shrink-0 mt-0.5 ${
+            blingApiConnected === false ? "text-rose-600" : "text-emerald-600"
+          }`} />
+          <div className="text-xs">
+            <div className="font-semibold text-zinc-900 flex items-center gap-2">
+              <span>Etapa 1 (Análise): API Bling</span>
+              <span className={`px-2 py-0.5 rounded-full text-[11px] font-semibold ${
+                blingApiConnected === false
+                  ? "bg-rose-100 text-rose-800"
+                  : "bg-emerald-100 text-emerald-800"
+              }`}>
+                {blingApiConnected === null
+                  ? "Verificando..."
+                  : blingApiConnected
+                    ? "Conectada automaticamente"
+                    : "Desconectada"}
+              </span>
+            </div>
+            <p className="text-zinc-600 mt-0.5">
+              Usa a mesma conexão OAuth do robô na Bling para ler produtos e detectar fotos repetidas. Não precisa digitar senha aqui.
+            </p>
+          </div>
+        </div>
+
+        <div className="rounded-md border border-zinc-200 bg-zinc-50/80 p-3.5 flex items-start gap-3">
+          <KeyRound className="h-4 w-4 shrink-0 mt-0.5 text-[#B94F0A]" />
+          <div className="text-xs">
+            <div className="font-semibold text-zinc-900">
+              Etapa 2 (Exclusão): Por que pede login web do Bling?
+            </div>
+            <p className="text-zinc-600 mt-0.5">
+              A API oficial do Bling <strong>não possui comando para apagar arquivos</strong> do armazenamento. Por isso, somente na hora de apagar, o robô entra no <em>Gerenciador de arquivos</em> do Bling.
+            </p>
+          </div>
+        </div>
+      </div>
+
       {/* Step 1: Read-only Analyzer */}
       <div className="bg-white border border-border rounded-md p-5 shadow-sm space-y-4">
         <div className="flex items-center justify-between">
@@ -228,7 +310,9 @@ export default function ImageCleanerPage() {
           {scanRunning && (
             <span className="inline-flex items-center gap-1.5 text-xs font-medium px-2.5 py-1 rounded-full bg-amber-50 text-amber-800 border border-amber-200">
               <Loader2 className="h-3.5 w-3.5 animate-spin" />
-              {scanState?.phase === "listing" ? "Listando produtos..." : `Analisando (${scanState?.products_scanned || 0} produtos)...`}
+              {scanState?.phase === "listing"
+                ? `Listando pág. ${scanState?.pages_listed || 1} (${scanState?.candidates_total || 0} encontrados)...`
+                : `Analisando ${scanDone}/${scanTotal || "?"} (${scanPct}%)...`}
             </span>
           )}
         </div>
@@ -281,7 +365,7 @@ export default function ImageCleanerPage() {
           <div className="flex items-end gap-2">
             {!scanRunning ? (
               <button
-                onClick={startScan}
+                onClick={() => startScan()}
                 className="flex-1 h-9 inline-flex items-center justify-center gap-2 rounded-md bg-[#EE7B22] hover:bg-[#d96c18] text-white text-sm font-medium px-4 transition-colors"
               >
                 <Play className="h-4 w-4" />
@@ -317,6 +401,70 @@ export default function ImageCleanerPage() {
           <div className="text-xs text-rose-700 bg-rose-50 border border-rose-200 rounded p-2.5 flex items-center gap-2">
             <AlertTriangle className="h-4 w-4 shrink-0" />
             <span>Erro na análise: {scanState.error}</span>
+          </div>
+        )}
+
+        {/* Live Progress Bar & Activity Log for Step 1 */}
+        {scanState && scanState.phase !== "idle" && (
+          <div className="border border-zinc-200 rounded-md p-3.5 bg-zinc-50/70 space-y-2.5">
+            <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+              <div className="font-semibold text-zinc-800 flex items-center gap-2">
+                {scanRunning ? (
+                  <Loader2 className="h-3.5 w-3.5 animate-spin text-[#EE7B22]" />
+                ) : scanState.phase === "done" ? (
+                  <CheckCircle2 className="h-3.5 w-3.5 text-emerald-600" />
+                ) : (
+                  <AlertTriangle className="h-3.5 w-3.5 text-amber-600" />
+                )}
+                {scanState.phase === "listing" && (
+                  <span>
+                    Lendo catálogo na API Bling — página <strong>{scanState.pages_listed || 1}</strong> ·{" "}
+                    <strong>{scanTotal}</strong> produto(s) encontrado(s) até agora
+                  </span>
+                )}
+                {scanState.phase === "analyzing" && (
+                  <span>
+                    Analisando imagens: <strong>{scanDone}</strong> de <strong>{scanTotal}</strong> ({scanPct}%)
+                    {scanState.current_sku ? ` · Atual: ${scanState.current_sku}` : ""}
+                  </span>
+                )}
+                {scanState.phase === "done" && (
+                  <span className="text-emerald-800">
+                    Análise concluída! {scanDone} produto(s) verificado(s), {scanState.duplicates_found || 0} duplicata(s) encontrada(s).
+                  </span>
+                )}
+                {scanState.phase === "stopped" && (
+                  <span className="text-amber-800">Análise interrompida pelo usuário ({scanDone} produto(s) verificado(s)).</span>
+                )}
+                {scanState.phase === "error" && (
+                  <span className="text-rose-800">Análise encerrada com erro.</span>
+                )}
+              </div>
+              {scanState.phase === "analyzing" && (
+                <span className="font-mono text-zinc-600">{scanPct}%</span>
+              )}
+            </div>
+
+            {scanRunning && (
+              <div className="w-full h-2 bg-zinc-200 rounded-full overflow-hidden">
+                {scanState.phase === "listing" ? (
+                  <div className="h-full w-1/3 bg-[#EE7B22] rounded-full animate-pulse" />
+                ) : (
+                  <div
+                    className="h-full bg-[#EE7B22] rounded-full transition-all duration-300"
+                    style={{ width: `${Math.max(4, scanPct)}%` }}
+                  />
+                )}
+              </div>
+            )}
+
+            {(scanState.recent_logs || []).length > 0 && (
+              <div className="bg-zinc-900 text-zinc-100 rounded p-2.5 font-mono text-[11px] max-h-36 overflow-y-auto space-y-0.5">
+                {scanState.recent_logs.map((line, idx) => (
+                  <div key={idx}>{line}</div>
+                ))}
+              </div>
+            )}
           </div>
         )}
       </div>
@@ -397,14 +545,15 @@ export default function ImageCleanerPage() {
         </div>
 
         {/* Bling Web Credentials (same pattern as CategoryMapping) */}
-        <div className="grid grid-cols-1 md:grid-cols-3 gap-3 bg-zinc-50 border border-zinc-200 rounded-md p-3">
+        <div className="bg-zinc-50 border border-zinc-200 rounded-md p-3 space-y-3">
+          <div className="grid grid-cols-1 md:grid-cols-4 gap-3">
           <div>
             <label className="block text-xs font-medium text-zinc-600 mb-1">Usuário / E-mail Bling (login web)</label>
             <input
               type="text"
               value={blingUser}
               onChange={(e) => setBlingUser(e.target.value)}
-              disabled={cleanupRunning}
+              disabled={cleanupRunning || testingLogin}
               placeholder="totyshopvendas@gmail.com"
               className="w-full h-9 rounded-md border border-zinc-300 bg-white px-2.5 text-sm"
             />
@@ -415,7 +564,7 @@ export default function ImageCleanerPage() {
               type="password"
               value={blingPass}
               onChange={(e) => setBlingPass(e.target.value)}
-              disabled={cleanupRunning}
+              disabled={cleanupRunning || testingLogin}
               placeholder="••••••••"
               className="w-full h-9 rounded-md border border-zinc-300 bg-white px-2.5 text-sm"
             />
@@ -432,6 +581,37 @@ export default function ImageCleanerPage() {
               className="w-full h-9 rounded-md border border-zinc-300 bg-white px-2.5 text-sm"
             />
           </div>
+          <div className="flex items-end">
+            <button
+              type="button"
+              onClick={testWebLogin}
+              disabled={cleanupRunning || testingLogin || !blingUser.trim() || !blingPass.trim()}
+              className="w-full h-9 inline-flex items-center justify-center gap-1.5 rounded-md border border-zinc-300 bg-white hover:bg-zinc-100 disabled:opacity-50 text-zinc-800 text-xs font-medium px-3"
+            >
+              {testingLogin ? (
+                <Loader2 className="h-3.5 w-3.5 animate-spin" />
+              ) : (
+                <KeyRound className="h-3.5 w-3.5 text-[#EE7B22]" />
+              )}
+              {testingLogin ? "Testando..." : "Testar Login Web"}
+            </button>
+          </div>
+          </div>
+
+          {loginTestResult && (
+            <div className={`text-xs rounded px-3 py-2 flex items-center gap-2 border ${
+              loginTestResult.ok
+                ? "bg-emerald-50 border-emerald-200 text-emerald-800"
+                : "bg-rose-50 border-rose-200 text-rose-800"
+            }`}>
+              {loginTestResult.ok ? (
+                <CheckCircle2 className="h-4 w-4 text-emerald-600 shrink-0" />
+              ) : (
+                <AlertTriangle className="h-4 w-4 text-rose-600 shrink-0" />
+              )}
+              <span>{loginTestResult.ok ? loginTestResult.message : loginTestResult.error}</span>
+            </div>
+          )}
         </div>
 
         {tab === "surgical" ? (
@@ -594,11 +774,22 @@ export default function ImageCleanerPage() {
                     duplicados ou órfãos (sem vínculo com nenhum produto ativo).
                   </>
                 ) : (
-                  <>
-                    <strong>Obrigatório antes da limpeza por período:</strong> execute a Etapa 1 com escopo{" "}
-                    <strong>"Catálogo Completo"</strong> e <strong>"Sem limite"</strong> para mapear 100% das fotos ativas
-                    do Bling. Isso garante que nenhuma foto em uso seja apagada por engano.
-                  </>
+                  <div className="space-y-2">
+                    <div>
+                      <strong>Obrigatório antes da limpeza por período:</strong> execute a Etapa 1 com escopo{" "}
+                      <strong>"Catálogo Completo"</strong> e <strong>"Sem limite"</strong> para mapear 100% das fotos ativas
+                      do Bling. Isso garante que nenhuma foto em uso seja apagada por engano.
+                    </div>
+                    <button
+                      type="button"
+                      disabled={scanRunning}
+                      onClick={() => startScan({ scope: "all", max_products: 0, sku_filter: "" })}
+                      className="h-7 px-3 rounded bg-[#EE7B22] hover:bg-[#d96c18] disabled:opacity-50 text-white text-xs font-medium inline-flex items-center gap-1.5"
+                    >
+                      <Play className="h-3 w-3" />
+                      {scanRunning ? "Análise já em andamento..." : "Rodar Análise de Catálogo Completo agora"}
+                    </button>
+                  </div>
                 )}
               </div>
             </div>

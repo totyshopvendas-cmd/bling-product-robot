@@ -46,6 +46,10 @@ _SCAN_STATE: dict = {
     "phase": "idle",
     "scope": "variations",
     "complete": False,
+    "pages_listed": 0,
+    "candidates_total": 0,
+    "current_sku": "",
+    "current_name": "",
     "products_scanned": 0,
     "variations_scanned": 0,
     "images_analyzed": 0,
@@ -53,7 +57,14 @@ _SCAN_STATE: dict = {
     "protected_count": 0,
     "affected_products": 0,
     "error": None,
+    "recent_logs": [],
 }
+
+
+def _scan_log(msg: str) -> None:
+    logs = list(_SCAN_STATE.get("recent_logs") or [])
+    logs.insert(0, f"[{datetime.now(timezone.utc).strftime('%H:%M:%S')}] {msg}")
+    _SCAN_STATE["recent_logs"] = logs[:35]
 
 
 def extract_bling_filename(url: str) -> str:
@@ -525,6 +536,10 @@ async def run_duplicate_scan(
         "phase": "listing",
         "scope": scope_clean,
         "complete": False,
+        "pages_listed": 0,
+        "candidates_total": 0,
+        "current_sku": "",
+        "current_name": "",
         "products_scanned": 0,
         "variations_scanned": 0,
         "images_analyzed": 0,
@@ -532,7 +547,12 @@ async def run_duplicate_scan(
         "protected_count": 0,
         "affected_products": 0,
         "error": None,
+        "recent_logs": [],
     })
+    _scan_log(
+        f"Iniciando análise ({'Catálogo completo' if scope_clean == 'all' else 'Produtos com variações'}"
+        f"{f', filtro={sku_clean}' if sku_clean else ''}) usando API v3 do Bling..."
+    )
     await _persist_state()
     await add_log(
         "info",
@@ -560,14 +580,23 @@ async def run_duplicate_scan(
                 params: dict = {"pagina": pagina, "limite": page_limit, "criterio": 2}  # 2 = Ativos
                 if sku_clean:
                     params["codigo"] = sku_clean
-                # Bling API v3 tipo=P (produtos)
+                elif scope_clean == "variations":
+                    # Bling API v3 tipo='C' retorna diretamente apenas produtos com variações (muito mais rápido)
+                    params["tipo"] = "C"
+                else:
+                    params["tipo"] = "P"
                 resp = await bling_service.bling_request("GET", "/produtos", params=params)
+                if resp.status_code == 400 and "tipo" in params:
+                    params.pop("tipo", None)
+                    resp = await bling_service.bling_request("GET", "/produtos", params=params)
                 if resp.status_code >= 400:
                     raise RuntimeError(f"Bling /produtos HTTP {resp.status_code}: {resp.text[:200]}")
                 rows = (resp.json() or {}).get("data") or []
                 if not rows:
                     reached_end_of_catalog = True
+                    _scan_log(f"Listagem concluída na página {pagina} ({len(candidate_ids)} produtos encontrados).")
                     break
+                before_count = len(candidate_ids)
                 for row in rows:
                     pid = row.get("id")
                     if not pid:
@@ -582,6 +611,13 @@ async def run_duplicate_scan(
                     candidate_ids.append(int(pid))
                     if max_products > 0 and len(candidate_ids) >= max_products:
                         break
+                _SCAN_STATE["pages_listed"] = pagina
+                _SCAN_STATE["candidates_total"] = len(candidate_ids)
+                _scan_log(
+                    f"Página {pagina} lida ({len(rows)} itens da API, +{len(candidate_ids) - before_count} selecionados; "
+                    f"total acumulado: {len(candidate_ids)})."
+                )
+                await _persist_state()
                 if max_products > 0 and len(candidate_ids) >= max_products:
                     break
                 if len(rows) < page_limit:
@@ -591,7 +627,9 @@ async def run_duplicate_scan(
 
         # Dedupe IDs preserving order
         candidate_ids = list(dict.fromkeys(candidate_ids))
+        _SCAN_STATE["candidates_total"] = len(candidate_ids)
         _SCAN_STATE["phase"] = "analyzing"
+        _scan_log(f"Analisando imagens de {len(candidate_ids)} produto(s)...")
         await _persist_state()
 
         # Step 2: Fetch full product details + analyze images
@@ -616,12 +654,20 @@ async def run_duplicate_scan(
                     )
                     product_results.append(res)
                     _SCAN_STATE["products_scanned"] = idx
+                    _SCAN_STATE["current_sku"] = res["sku"] or str(pid)
+                    _SCAN_STATE["current_name"] = (res["nome"] or "")[:70]
                     _SCAN_STATE["variations_scanned"] += res["variation_count"]
                     _SCAN_STATE["images_analyzed"] += res["total_images"]
                     _SCAN_STATE["duplicates_found"] += res["duplicate_count"]
                     if res["duplicate_count"] > 0:
                         _SCAN_STATE["affected_products"] += 1
-                    if idx % 10 == 0 or idx == len(candidate_ids):
+                        _scan_log(
+                            f"DUPLICATAS em {res['sku'] or pid}: {res['total_images']} → {res['kept_count']} fotos "
+                            f"(-{res['duplicate_count']} repetidas)."
+                        )
+                    elif idx % 15 == 0 or idx == len(candidate_ids):
+                        _scan_log(f"Progresso: {idx}/{len(candidate_ids)} produtos verificados (último: {res['sku'] or pid}).")
+                    if idx % 5 == 0 or idx == len(candidate_ids):
                         await _persist_state()
                 except Exception as exc:
                     logger.warning("LimpezaImagens: falha analisando pid=%s: %s", pid, exc)
@@ -664,11 +710,18 @@ async def run_duplicate_scan(
             "phase": "stopped" if _SCAN_STATE["stop_requested"] else "done",
             "complete": is_complete_catalog,
             "finished_at": finished_at,
+            "current_sku": "",
+            "current_name": "",
             "products_scanned": len(product_results),
             "duplicates_found": plan["total_duplicates"],
             "protected_count": plan["total_protected"],
             "affected_products": len(plan["affected_products"]),
         })
+        _scan_log(
+            f"Concluído! {len(product_results)} produtos analisados, "
+            f"{plan['total_duplicates']} duplicatas em {len(plan['affected_products'])} produtos, "
+            f"{plan['total_protected']} fotos únicas protegidas."
+        )
         await _persist_state()
         await add_log(
             "success",

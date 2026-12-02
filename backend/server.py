@@ -1335,11 +1335,27 @@ async def bling_image_cleaner_scan_stop() -> dict:
 @api.get("/bling/image-cleaner/status")
 async def bling_image_cleaner_status() -> dict:
     latest = await bling_image_cleaner.get_latest_scan_summary()
+    try:
+        bling_st = await bling_service.status()
+    except Exception:
+        bling_st = {"connected": False}
     return {
         "scan": bling_image_cleaner.get_scan_state(),
         "cleanup": bling_files_bot.get_cleanup_state(),
         "latest_scan": latest,
+        "bling_api_connected": bool(bling_st.get("connected")),
     }
+
+
+class BlingWebLoginTestRequest(BaseModel):
+    bling_user: str
+    bling_pass: str
+
+
+@api.post("/bling/image-cleaner/test-login")
+async def bling_image_cleaner_test_login(req: BlingWebLoginTestRequest) -> dict:
+    """Testa login web no Gerenciador de arquivos do Bling em modo somente leitura."""
+    return await bling_files_bot.test_bling_web_login(req.bling_user, req.bling_pass)
 
 
 @api.get("/bling/image-cleaner/results")
