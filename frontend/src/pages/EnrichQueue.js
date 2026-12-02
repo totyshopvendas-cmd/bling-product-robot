@@ -13,6 +13,13 @@ const STATUS_META = {
   giveup:     { label: "Desistiu",             color: "bg-rose-100 text-rose-700",   Icon: AlertTriangle },
 };
 
+const STOCK_META = {
+  pending: { label: "Aguardando retry", color: "text-amber-700" },
+  processing: { label: "Atualizando…", color: "text-blue-700" },
+  done: { label: "Estoque atualizado", color: "text-emerald-700" },
+  skipped: { label: "Não aplicável", color: "text-zinc-500" },
+};
+
 const SOURCE_LABEL = {
   trimpro_bot: "TrimPro",
   johndrop_bot: "JohnDrop",
@@ -50,10 +57,12 @@ export default function EnrichQueuePage() {
     } catch (e) { toast.error("Erro ao disparar"); }
   };
 
-  const retry = async (sku) => {
+  const retry = async (sku, stockOnly = false) => {
     try {
-      await api.post(`/enrich/queue/${sku}/retry`);
-      toast.success(`${sku} re-enfileirado`);
+      const { data: result } = await api.post(`/enrich/queue/${encodeURIComponent(sku)}/retry`);
+      toast.success(result.retry === "stock_only" || stockOnly
+        ? `Retry de estoque iniciado para ${sku}; o enriquecimento não será repetido.`
+        : `${sku} re-enfileirado para enriquecimento`);
       reload();
     } catch (e) { toast.error("Erro ao retentar"); }
   };
@@ -61,7 +70,7 @@ export default function EnrichQueuePage() {
   const remove = async (sku) => {
     if (!window.confirm(`Remover ${sku} da fila?`)) return;
     try {
-      await api.delete(`/enrich/queue/${sku}`);
+      await api.delete(`/enrich/queue/${encodeURIComponent(sku)}`);
       toast.success("Removido");
       reload();
     } catch (e) { toast.error("Erro"); }
@@ -79,7 +88,7 @@ export default function EnrichQueuePage() {
             <Clock className="h-6 w-6" /> Fila de Enriquecimento
           </h1>
           <p className="text-sm text-muted-foreground mt-1">
-            Produtos cadastrados pelos robôs JohnDrop e TrimPro aguardando sincronização para o Bling. Só são concluídos quando imagens, descrições, categoria, fornecedor e variações obrigatórias estiverem prontos. “Aguardando IA” e “Revisar dados” não são produto concluído.
+            Acompanhe o enriquecimento e a atualização de estoque JohnDrop no Bling. Falhas de estoque podem ser retentadas sem repetir o enriquecimento.
           </p>
         </div>
         <div className="flex gap-2">
@@ -92,28 +101,30 @@ export default function EnrichQueuePage() {
         </div>
       </header>
 
-      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-6 gap-3">
+      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-7 gap-3">
         <Card label="Aguardando" value={s.pending || 0} color="amber" Icon={Clock} />
         <Card label="Enriquecendo" value={s.processing || 0} color="blue" Icon={Loader2} spin />
         <Card label="Aguardando IA" value={s.waiting_ai || 0} color="violet" Icon={AlertTriangle} />
         <Card label="Revisar dados" value={s.needs_review || 0} color="orange" Icon={AlertTriangle} />
         <Card label="Concluídos" value={s.done || 0} color="emerald" Icon={CheckCircle2} />
+        <Card label="Estoque pendente" value={s.stock_sync_pending || 0} color="amber" Icon={RotateCw} />
         <Card label="Desistidos" value={s.giveup || 0} color="rose" Icon={AlertTriangle} />
       </div>
 
       {data.items.length === 0 ? (
         <div className="rounded-sm border border-border bg-white p-10 text-center text-muted-foreground" data-testid="empty-queue">
-          Nenhum produto na fila. Cadastre produtos pelos robôs JohnDrop ou TrimPro e eles aparecerão aqui.
+          Nenhum produto na fila. Cadastre produtos pelo robô JohnDrop e eles aparecerão aqui.
         </div>
       ) : (
-        <div className="rounded-sm border border-border bg-white overflow-hidden">
-          <table className="w-full text-sm">
+        <div className="rounded-sm border border-border bg-white overflow-x-auto">
+          <table className="w-full text-sm min-w-[1050px]">
             <thead className="bg-zinc-50 border-b border-border text-xs uppercase tracking-wide text-muted-foreground">
               <tr>
                 <th className="text-left px-4 py-2.5 w-32">SKU</th>
                 <th className="text-left px-4 py-2.5">Título</th>
                 <th className="text-left px-4 py-2.5 w-28">Origem</th>
-                <th className="text-left px-4 py-2.5 w-40">Status</th>
+                <th className="text-left px-4 py-2.5 w-40">Enriquecimento</th>
+                <th className="text-left px-4 py-2.5 w-44">Estoque JohnDrop</th>
                 <th className="text-left px-4 py-2.5 w-20">Tent.</th>
                 <th className="text-left px-4 py-2.5 w-36">Última verif.</th>
                 <th className="text-left px-4 py-2.5 w-24"></th>
@@ -122,6 +133,8 @@ export default function EnrichQueuePage() {
             <tbody>
               {data.items.map((it) => {
                 const meta = STATUS_META[it.status] || STATUS_META.pending;
+                const stockMeta = STOCK_META[it.stock_sync_status];
+                const canRetryStock = it.status === "done" && it.stock_sync_status === "pending";
                 return (
                   <tr key={it.sku} data-testid={`queue-row-${it.sku}`} className="border-b border-border last:border-0 hover:bg-zinc-50">
                     <td className="px-4 py-2 font-mono text-xs">{it.sku}</td>
@@ -139,15 +152,27 @@ export default function EnrichQueuePage() {
                         <div className="text-xs text-zinc-500 mt-0.5">{it.last_status}</div>
                       )}
                     </td>
-                    <td className="px-4 py-2 text-xs">{it.attempts || 0}</td>
+                    <td className="px-4 py-2 text-xs" data-testid={`stock-status-${it.sku}`}>
+                      {stockMeta ? (
+                        <>
+                          <span className={stockMeta.color}>{stockMeta.label}</span>
+                          {it.stock_sync_error && <div className="text-rose-600 mt-0.5 line-clamp-2" title={it.stock_sync_error}>{it.stock_sync_error}</div>}
+                          {it.stock_sync_finished_at && <div className="text-zinc-500 mt-0.5">{new Date(it.stock_sync_finished_at).toLocaleTimeString("pt-BR")}</div>}
+                        </>
+                      ) : it.status === "done" ? <span className="text-zinc-500">Aguardando classificação</span> : <span className="text-zinc-400">—</span>}
+                    </td>
+                    <td className="px-4 py-2 text-xs">{it.stock_sync_attempts || 0}</td>
                     <td className="px-4 py-2 text-xs text-muted-foreground">
                       {it.last_check ? new Date(it.last_check).toLocaleTimeString("pt-BR") : "—"}
                     </td>
                     <td className="px-4 py-2 text-right space-x-1">
-                      {(it.status === "giveup" || it.status === "pending" || it.status === "waiting_ai" || it.status === "needs_review") && (
+                      {canRetryStock ? (
+                        <button onClick={() => retry(it.sku, true)} data-testid={`retry-stock-${it.sku}`} title="Retentar somente estoque; não repete enriquecimento" className="text-xs text-amber-700 hover:text-amber-900 inline-flex items-center gap-1">
+                          <RotateCw className="h-3 w-3" /><span>Retentar estoque</span>
+                        </button>
+                      ) : (it.status === "giveup" || it.status === "pending" || it.status === "waiting_ai" || it.status === "needs_review") && (
                         <button onClick={() => retry(it.sku)} data-testid={`retry-${it.sku}`} title="Retentar enriquecimento" className="text-xs text-blue-600 hover:text-blue-800 inline-flex items-center gap-1">
-                          <RotateCw className="h-3 w-3" />
-                          <span className="sr-only">Retentar</span>
+                          <RotateCw className="h-3 w-3" /><span className="sr-only">Retentar enriquecimento</span>
                         </button>
                       )}
                       <button onClick={() => remove(it.sku)} data-testid={`remove-${it.sku}`} className="text-xs text-rose-600 hover:text-rose-800 inline-flex items-center gap-1">
