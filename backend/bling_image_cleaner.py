@@ -52,6 +52,9 @@ _SCAN_STATE: dict = {
     "current_name": "",
     "products_scanned": 0,
     "variations_scanned": 0,
+    "skus_checked": 0,
+    "skus_with_photos": 0,
+    "skus_without_photos": 0,
     "images_analyzed": 0,
     "duplicates_found": 0,
     "protected_count": 0,
@@ -201,17 +204,19 @@ def _find_matching_fp(target_fp: dict, kept_entries: List[dict], max_hamming: in
 async def analyze_product_images(
     product: dict,
     fingerprint_fn: Callable[[dict], Awaitable[dict]],
-    include_redundant_children: bool = True,
+    include_redundant_children: bool = False,
     max_hamming: int = DEFAULT_MAX_HAMMING,
 ) -> dict:
-    """Analyze a single Bling product and all its variations for duplicate images.
+    """Analyze a single Bling product and all its variations for duplicate images PER SKU.
 
-    Returns a structured dict with:
-      - product_id, sku, nome, formato
-      - total_images, kept_count, duplicate_count
-      - protected: list of kept image descriptors (anexo_id, filename, ...)
-      - duplicates: list of duplicate image descriptors safe to delete
-      - galleries: per-parent and per-variation breakdown for the UI
+    Safety rules enforced unconditionally:
+      1. Comparison is strictly PER SKU by default (include_redundant_children=False):
+         variation photos are NEVER treated as duplicates just because the parent
+         or another variation has the same photo — every SKU keeps its own photos.
+      2. Only images repeated 2x/3x INSIDE THE SAME SKU gallery are flagged as
+         duplicates, always keeping the 1st copy of every distinct image.
+      3. Every SKU (parent + each variation) is audited for photo presence so
+         SKUs with 0 photos in Bling are explicitly reported.
     """
     pid = product.get("id")
     sku = (product.get("codigo") or "").strip()
@@ -247,17 +252,18 @@ async def analyze_product_images(
             parent_kept.append({**img, "fp": fp})
 
     galleries: List[dict] = []
-    if parent_imgs:
-        galleries.append({
-            "entity_id": pid,
-            "sku": sku,
-            "nome": nome,
-            "is_variation": False,
-            "total": len(parent_imgs),
-            "kept": len(parent_kept),
-            "duplicates": len(parent_dups),
-            "sample_thumbs": [x["thumb"] for x in parent_kept[:4]],
-        })
+    galleries: List[dict] = [{
+        "entity_id": pid,
+        "sku": sku or f"#{pid}",
+        "nome": nome,
+        "is_variation": False,
+        "total": len(parent_imgs),
+        "kept": len(parent_kept),
+        "duplicates": len(parent_dups),
+        "has_photos": len(parent_kept) > 0,
+        "missing_photos": len(parent_imgs) == 0,
+        "sample_thumbs": [x["thumb"] for x in parent_kept[:4]],
+    }]
 
     all_protected: List[dict] = [
         {
@@ -282,6 +288,19 @@ async def analyze_product_images(
 
         child_imgs = _extract_internal_images(child)
         if not child_imgs:
+            galleries.append({
+                "entity_id": cid,
+                "sku": c_sku or f"#{cid}",
+                "nome": c_nome or f"{nome} ({var_label})",
+                "variation_label": var_label,
+                "is_variation": True,
+                "total": 0,
+                "kept": 0,
+                "duplicates": 0,
+                "has_photos": False,
+                "missing_photos": True,
+                "sample_thumbs": [],
+            })
             continue
 
         child_kept: List[dict] = []
@@ -350,23 +369,40 @@ async def analyze_product_images(
         all_duplicates.extend(child_dups)
         galleries.append({
             "entity_id": cid,
-            "sku": c_sku,
+            "sku": c_sku or f"#{cid}",
             "nome": c_nome or f"{nome} ({var_label})",
             "variation_label": var_label,
             "is_variation": True,
             "total": len(child_imgs),
             "kept": len(child_kept),
             "duplicates": len(child_dups),
+            "has_photos": len(child_kept) > 0,
+            "missing_photos": len(child_imgs) == 0,
             "sample_thumbs": [x["thumb"] for x in (child_kept or parent_kept)[:4]],
         })
 
     total_images = len(parent_imgs) + sum(len(_extract_internal_images(c)) for c in children)
+    skus_without_photos = [
+        {
+            "entity_id": g["entity_id"],
+            "sku": g["sku"],
+            "nome": g["nome"],
+            "is_variation": g["is_variation"],
+            "variation_label": g.get("variation_label", ""),
+        }
+        for g in galleries
+        if g.get("missing_photos")
+    ]
     return {
         "product_id": pid,
         "sku": sku,
         "nome": nome,
         "formato": formato,
         "variation_count": len(children),
+        "skus_checked": len(galleries),
+        "skus_with_photos": sum(1 for g in galleries if g.get("has_photos")),
+        "skus_without_photos_count": len(skus_without_photos),
+        "skus_without_photos": skus_without_photos,
         "total_images": total_images,
         "kept_count": total_images - len(all_duplicates),
         "duplicate_count": len(all_duplicates),
@@ -421,6 +457,10 @@ def finalize_scan_plan(product_results: List[dict]) -> dict:
             "nome": res["nome"],
             "formato": res["formato"],
             "variation_count": res["variation_count"],
+            "skus_checked": res.get("skus_checked", 1 + (res.get("variation_count") or 0)),
+            "skus_with_photos": res.get("skus_with_photos", 0),
+            "skus_without_photos_count": res.get("skus_without_photos_count", 0),
+            "skus_without_photos": res.get("skus_without_photos") or [],
             "total_images": res["total_images"],
             "duplicate_count": len(prod_safe_dups),
             "kept_count": res["total_images"] - len(prod_safe_dups),
@@ -431,12 +471,18 @@ def finalize_scan_plan(product_results: List[dict]) -> dict:
 
     affected = [p for p in cleaned_products if p["duplicate_count"] > 0]
     affected.sort(key=lambda x: x["duplicate_count"], reverse=True)
+    missing_photo_products = [p for p in cleaned_products if p["skus_without_photos_count"] > 0]
+    missing_photo_products.sort(key=lambda x: x["skus_without_photos_count"], reverse=True)
 
     return {
         "protected_anexo_ids": sorted(protected_anexo_ids),
         "protected_filenames": sorted(protected_filenames),
         "duplicates": safe_duplicates,
         "affected_products": affected,
+        "missing_photo_products": missing_photo_products,
+        "skus_checked": sum(p["skus_checked"] for p in cleaned_products),
+        "skus_with_photos": sum(p["skus_with_photos"] for p in cleaned_products),
+        "skus_without_photos": sum(p["skus_without_photos_count"] for p in cleaned_products),
         "total_images": sum(p["total_images"] for p in cleaned_products),
         "total_duplicates": len(safe_duplicates),
         "total_protected": len(protected_anexo_ids) or len(protected_filenames),
@@ -482,13 +528,17 @@ async def get_latest_scan_full(scan_id: Optional[str] = None) -> Optional[dict]:
 async def list_scan_results(
     scan_id: Optional[str] = None,
     search: str = "",
+    only_missing_photos: bool = False,
     limit: int = 100,
     offset: int = 0,
 ) -> dict:
     doc = await get_latest_scan_full(scan_id)
     if not doc:
         return {"scan_id": None, "total": 0, "items": [], "summary": None}
-    items = doc.get("affected_products") or []
+    if only_missing_photos:
+        items = doc.get("missing_photo_products") or []
+    else:
+        items = doc.get("affected_products") or []
     q = (search or "").strip().casefold()
     if q:
         items = [
@@ -508,6 +558,9 @@ async def list_scan_results(
         "total_duplicates": doc.get("total_duplicates", 0),
         "total_protected": doc.get("total_protected", 0),
         "products_scanned": doc.get("products_scanned", 0),
+        "skus_checked": doc.get("skus_checked", 0),
+        "skus_with_photos": doc.get("skus_with_photos", 0),
+        "skus_without_photos": doc.get("skus_without_photos", 0),
         "items": sliced,
     }
 
@@ -516,7 +569,7 @@ async def run_duplicate_scan(
     scope: str = "variations",
     sku_filter: str = "",
     max_products: int = 200,
-    include_redundant_children: bool = True,
+    include_redundant_children: bool = False,
 ) -> dict:
     """Scan Bling products via API v3 (read-only) and persist deduplication plan."""
     if _SCAN_STATE["running"]:
@@ -542,6 +595,9 @@ async def run_duplicate_scan(
         "current_name": "",
         "products_scanned": 0,
         "variations_scanned": 0,
+        "skus_checked": 0,
+        "skus_with_photos": 0,
+        "skus_without_photos": 0,
         "images_analyzed": 0,
         "duplicates_found": 0,
         "protected_count": 0,
@@ -657,6 +713,9 @@ async def run_duplicate_scan(
                     _SCAN_STATE["current_sku"] = res["sku"] or str(pid)
                     _SCAN_STATE["current_name"] = (res["nome"] or "")[:70]
                     _SCAN_STATE["variations_scanned"] += res["variation_count"]
+                    _SCAN_STATE["skus_checked"] += res["skus_checked"]
+                    _SCAN_STATE["skus_with_photos"] += res["skus_with_photos"]
+                    _SCAN_STATE["skus_without_photos"] += res["skus_without_photos_count"]
                     _SCAN_STATE["images_analyzed"] += res["total_images"]
                     _SCAN_STATE["duplicates_found"] += res["duplicate_count"]
                     if res["duplicate_count"] > 0:
@@ -664,6 +723,10 @@ async def run_duplicate_scan(
                         _scan_log(
                             f"DUPLICATAS em {res['sku'] or pid}: {res['total_images']} → {res['kept_count']} fotos "
                             f"(-{res['duplicate_count']} repetidas)."
+                        )
+                    elif res["skus_without_photos_count"] > 0:
+                        _scan_log(
+                            f"SEM FOTO em {res['sku'] or pid}: {res['skus_without_photos_count']}/{res['skus_checked']} SKU(s) sem imagem no Bling."
                         )
                     elif idx % 15 == 0 or idx == len(candidate_ids):
                         _scan_log(f"Progresso: {idx}/{len(candidate_ids)} produtos verificados (último: {res['sku'] or pid}).")
@@ -685,20 +748,25 @@ async def run_duplicate_scan(
 
         scan_doc = {
             "scan_id": scan_id,
-            "scope": scope_clean,
-            "sku_filter": sku_clean,
-            "include_redundant_children": include_redundant_children,
-            "complete": is_complete_catalog,
-            "stopped_early": bool(_SCAN_STATE["stop_requested"]),
             "started_at": started_at,
             "finished_at": finished_at,
+            "scope": scope_clean,
+            "sku_filter": sku_clean,
+            "max_products": max_products,
+            "include_redundant_children": include_redundant_children,
+            "complete": is_complete_catalog,
             "products_scanned": len(product_results),
             "variations_scanned": _SCAN_STATE["variations_scanned"],
+            "skus_checked": plan["skus_checked"],
+            "skus_with_photos": plan["skus_with_photos"],
+            "skus_without_photos": plan["skus_without_photos"],
             "total_images": plan["total_images"],
             "total_duplicates": plan["total_duplicates"],
             "total_protected": plan["total_protected"],
             "affected_products_count": len(plan["affected_products"]),
             "affected_products": plan["affected_products"],
+            "missing_photo_products_count": len(plan["missing_photo_products"]),
+            "missing_photo_products": plan["missing_photo_products"],
             "duplicates": plan["duplicates"],
             "protected_anexo_ids": plan["protected_anexo_ids"],
             "protected_filenames": plan["protected_filenames"],
@@ -713,14 +781,17 @@ async def run_duplicate_scan(
             "current_sku": "",
             "current_name": "",
             "products_scanned": len(product_results),
+            "skus_checked": plan["skus_checked"],
+            "skus_with_photos": plan["skus_with_photos"],
+            "skus_without_photos": plan["skus_without_photos"],
             "duplicates_found": plan["total_duplicates"],
             "protected_count": plan["total_protected"],
             "affected_products": len(plan["affected_products"]),
         })
         _scan_log(
-            f"Concluído! {len(product_results)} produtos analisados, "
+            f"Concluído! {len(product_results)} produtos ({plan['skus_checked']} SKUs) analisados: "
             f"{plan['total_duplicates']} duplicatas em {len(plan['affected_products'])} produtos, "
-            f"{plan['total_protected']} fotos únicas protegidas."
+            f"{plan['skus_with_photos']} SKUs com foto, {plan['skus_without_photos']} SKU(s) sem foto no Bling."
         )
         await _persist_state()
         await add_log(

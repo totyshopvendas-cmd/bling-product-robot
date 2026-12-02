@@ -14,7 +14,7 @@ export default function ImageCleanerPage() {
   const [scope, setScope] = useState("variations");
   const [skuFilter, setSkuFilter] = useState("");
   const [maxProducts, setMaxProducts] = useState(200);
-  const [includeRedundantChildren, setIncludeRedundantChildren] = useState(true);
+  const [resultsView, setResultsView] = useState("duplicates"); // "duplicates" | "missing"
 
   // Live state
   const [scanState, setScanState] = useState(null);
@@ -41,9 +41,9 @@ export default function ImageCleanerPage() {
   const pollRef = useRef(null);
   const lastScanIdRef = useRef(null);
 
-  const loadResults = useCallback(async (scanId, q = "") => {
+  const loadResults = useCallback(async (scanId, q = "", viewMode = resultsView) => {
     try {
-      const params = { limit: 150 };
+      const params = { limit: 150, only_missing_photos: viewMode === "missing" };
       if (scanId) params.scan_id = scanId;
       if (q) params.search = q;
       const { data } = await api.get("/bling/image-cleaner/results", { params });
@@ -52,7 +52,7 @@ export default function ImageCleanerPage() {
     } catch (err) {
       logger.error("image-cleaner results:", err);
     }
-  }, []);
+  }, [resultsView]);
 
   const loadStatus = useCallback(async () => {
     try {
@@ -91,7 +91,7 @@ export default function ImageCleanerPage() {
         scope: reqScope,
         sku_filter: reqSku,
         max_products: reqMax,
-        include_redundant_children: includeRedundantChildren,
+        include_redundant_children: false,
       });
       if (data?.ok) {
         toast.success("Análise somente leitura iniciada via API do Bling");
@@ -383,19 +383,15 @@ export default function ImageCleanerPage() {
           </div>
         </div>
 
-        <label className="inline-flex items-center gap-2 text-xs text-zinc-700 select-none cursor-pointer">
-          <input
-            type="checkbox"
-            checked={includeRedundantChildren}
-            onChange={(e) => setIncludeRedundantChildren(e.target.checked)}
-            disabled={scanRunning}
-            className="rounded border-zinc-300"
-          />
+        <div className="text-xs text-emerald-800 bg-emerald-50/70 border border-emerald-200 rounded-md px-3 py-2 flex items-start gap-2">
+          <ShieldCheck className="h-4 w-4 text-emerald-600 shrink-0 mt-0.5" />
           <span>
-            Marcar também cópias redundantes nas variações que sejam visualmente idênticas às fotos já salvas no produto pai
-            (mantém fotos exclusivas de cor e todas as fotos do pai intactas)
+            <strong>Proteção por SKU ativa:</strong> imagens das variações <strong>nunca</strong> são consideradas duplicadas
+            só por coincidirem com o produto pai ou com outra variação. Só é marcada como duplicata/triplicata quando a{" "}
+            <strong>mesma foto aparece repetida 2x ou 3x dentro do mesmo SKU</strong> — e o robô também verifica se{" "}
+            <strong>cada SKU (pai e variações) tem foto cadastrada</strong>.
           </span>
-        </label>
+        </div>
 
         {scanState?.error && (
           <div className="text-xs text-rose-700 bg-rose-50 border border-rose-200 rounded p-2.5 flex items-center gap-2">
@@ -471,14 +467,37 @@ export default function ImageCleanerPage() {
 
       {/* KPI Summary */}
       {(latestScan || scanState?.products_scanned > 0) && (
-        <div className="grid grid-cols-2 md:grid-cols-4 gap-4">
+        <div className="grid grid-cols-2 md:grid-cols-5 gap-4">
           <div className="bg-white border border-border rounded-md p-4">
             <div className="text-xs text-zinc-500 uppercase font-medium">Produtos Analisados</div>
             <div className="text-2xl font-bold text-zinc-900 mt-1">
               {scanRunning ? scanState?.products_scanned : (latestScan?.products_scanned ?? 0)}
             </div>
             <div className="text-xs text-zinc-500 mt-0.5">
-              {scanRunning ? scanState?.variations_scanned : (latestScan?.variations_scanned ?? 0)} variações verificadas
+              {scanRunning ? (scanState?.skus_checked ?? 0) : (latestScan?.skus_checked ?? 0)} SKUs (pai + variações)
+            </div>
+          </div>
+
+          <div className={`bg-white border rounded-md p-4 ${
+            (scanRunning ? (scanState?.skus_without_photos ?? 0) : (latestScan?.skus_without_photos ?? 0)) > 0
+              ? "border-amber-300"
+              : "border-emerald-200"
+          }`}>
+            <div className="text-xs text-zinc-500 uppercase font-medium">Cobertura por SKU</div>
+            <div className="text-2xl font-bold text-emerald-700 mt-1">
+              {scanRunning ? (scanState?.skus_with_photos ?? 0) : (latestScan?.skus_with_photos ?? 0)}
+              <span className="text-sm font-normal text-zinc-500">
+                /{scanRunning ? (scanState?.skus_checked ?? 0) : (latestScan?.skus_checked ?? 0)}
+              </span>
+            </div>
+            <div className={`text-xs mt-0.5 font-medium ${
+              (scanRunning ? (scanState?.skus_without_photos ?? 0) : (latestScan?.skus_without_photos ?? 0)) > 0
+                ? "text-amber-700"
+                : "text-emerald-700"
+            }`}>
+              {(scanRunning ? (scanState?.skus_without_photos ?? 0) : (latestScan?.skus_without_photos ?? 0)) > 0
+                ? `${scanRunning ? scanState?.skus_without_photos : latestScan?.skus_without_photos} SKU(s) sem foto no Bling`
+                : "Todos os SKUs têm foto"}
             </div>
           </div>
 
@@ -654,7 +673,33 @@ export default function ImageCleanerPage() {
 
             {/* Affected Products Table */}
             <div className="space-y-2">
-              <div className="flex items-center justify-between gap-2">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div className="inline-flex rounded-md border border-zinc-200 p-0.5 bg-zinc-50">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setResultsView("duplicates");
+                      loadResults(latestScan?.scan_id, searchResults, "duplicates");
+                    }}
+                    className={`px-2.5 py-1 text-xs font-medium rounded-sm ${
+                      resultsView === "duplicates" ? "bg-white text-[#B94F0A] shadow-sm" : "text-zinc-600"
+                    }`}
+                  >
+                    Com Duplicatas ({latestScan?.affected_products_count ?? 0})
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setResultsView("missing");
+                      loadResults(latestScan?.scan_id, searchResults, "missing");
+                    }}
+                    className={`px-2.5 py-1 text-xs font-medium rounded-sm ${
+                      resultsView === "missing" ? "bg-white text-amber-700 shadow-sm" : "text-zinc-600"
+                    }`}
+                  >
+                    SKUs sem Foto ({latestScan?.missing_photo_products_count ?? 0})
+                  </button>
+                </div>
                 <div className="relative flex-1 max-w-sm">
                   <Search className="h-4 w-4 text-zinc-400 absolute left-2.5 top-2.5" />
                   <input
@@ -662,14 +707,14 @@ export default function ImageCleanerPage() {
                     value={searchResults}
                     onChange={(e) => {
                       setSearchResults(e.target.value);
-                      loadResults(latestScan?.scan_id, e.target.value);
+                      loadResults(latestScan?.scan_id, e.target.value, resultsView);
                     }}
                     placeholder="Filtrar por SKU, nome ou ID..."
                     className="w-full h-9 pl-8 pr-3 rounded-md border border-zinc-300 text-sm"
                   />
                 </div>
                 <button
-                  onClick={() => loadResults(latestScan?.scan_id, searchResults)}
+                  onClick={() => loadResults(latestScan?.scan_id, searchResults, resultsView)}
                   className="h-9 px-3 rounded-md border border-zinc-300 text-xs font-medium text-zinc-700 hover:bg-zinc-50 inline-flex items-center gap-1.5"
                 >
                   <RefreshCw className="h-3.5 w-3.5" />
@@ -700,7 +745,9 @@ export default function ImageCleanerPage() {
                       <tr>
                         <td colSpan={6} className="p-6 text-center text-zinc-500 text-xs">
                           {latestScan
-                            ? "Nenhuma imagem duplicada encontrada no escopo analisado."
+                            ? (resultsView === "missing"
+                              ? "Ótimo! Todos os SKUs (pai e variações) analisados possuem foto cadastrada no Bling."
+                              : "Nenhuma imagem duplicada/triplicada encontrada dentro do mesmo SKU no escopo analisado.")
                             : "Clique em 'Analisar Agora' na Etapa 1 para mapear imagens duplicadas/triplicadas."}
                         </td>
                       </tr>
@@ -733,10 +780,17 @@ export default function ImageCleanerPage() {
                           </td>
                           <td className="p-2.5 align-top">
                             <div className="space-y-1">
-                              {(item.galleries || []).filter((g) => g.duplicates > 0).slice(0, 4).map((g) => (
+                              {(item.galleries || [])
+                                .filter((g) => (resultsView === "missing" ? g.missing_photos : g.duplicates > 0))
+                                .slice(0, 6)
+                                .map((g) => (
                                 <div key={g.entity_id} className="text-xs text-zinc-600 flex items-center gap-2">
                                   <span className="font-mono text-[11px] text-zinc-800">{g.sku || g.variation_label || "Pai"}</span>
-                                  <span>({g.total} → {g.kept} fotos, -{g.duplicates})</span>
+                                  {g.missing_photos ? (
+                                    <span className="text-amber-700 font-medium">SEM FOTO (0 fotos no Bling)</span>
+                                  ) : (
+                                    <span>({g.total} → {g.kept} fotos mantidas, -{g.duplicates} repetidas)</span>
+                                  )}
                                 </div>
                               ))}
                             </div>

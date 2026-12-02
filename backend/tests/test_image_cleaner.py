@@ -103,6 +103,17 @@ def test_analyze_product_detects_triplicated_variation_and_protects_unique_color
         ],
     }
 
+    # Default behavior (per-SKU): variation keeps 1st copy of each distinct photo (201, 202, 207)
+    # even though 201/202 match parent photos — ONLY intra-SKU duplicates (203, 204, 205, 206) are flagged!
+    res_default = asyncio.run(bic.analyze_product_images(product, fingerprint_fn=fake_fp))
+    plan_default = bic.finalize_scan_plan([res_default])
+    assert set(plan_default["protected_anexo_ids"]) == {101, 102, 201, 202, 207}
+    assert {d["anexo_id"] for d in plan_default["duplicates"]} == {203, 204, 205, 206}
+    assert plan_default["skus_checked"] == 2
+    assert plan_default["skus_with_photos"] == 2
+    assert plan_default["skus_without_photos"] == 0
+
+    # Opt-in include_redundant_children=True still works if explicitly requested
     res = asyncio.run(bic.analyze_product_images(product, fingerprint_fn=fake_fp, include_redundant_children=True))
     plan = bic.finalize_scan_plan([res])
 
@@ -111,6 +122,67 @@ def test_analyze_product_detects_triplicated_variation_and_protects_unique_color
     # All 6 redundant/triplicated copies on the variation MUST be flagged
     dup_ids = {d["anexo_id"] for d in plan["duplicates"]}
     assert dup_ids == {201, 202, 203, 204, 205, 206}
+
+
+def test_per_sku_check_protects_variation_sharing_parent_photos_and_flags_missing_photo_sku():
+    """Variation with 1 copy of parent photos has 0 duplicates; variation with 0 photos is flagged in skus_without_photos."""
+    bytes_by_id = {
+        101: _make_image_bytes("stripes_v"),
+        102: _make_image_bytes("stripes_h"),
+        301: _make_image_bytes("stripes_v", fmt="JPEG", quality=85),
+        302: _make_image_bytes("stripes_h", fmt="JPEG", quality=85),
+    }
+
+    async def fake_fp(img):
+        return bic.compute_image_fingerprint(bytes_by_id[img["anexo_id"]])
+
+    product = {
+        "id": 9001,
+        "codigo": "CAM-01",
+        "nome": "Camisa",
+        "formato": "V",
+        "midia": {
+            "imagens": {
+                "internas": [
+                    {"link": "https://orgbling.s3.amazonaws.com/p/a.png", "ordem": 0, "anexo": {"id": 101}},
+                    {"link": "https://orgbling.s3.amazonaws.com/p/b.png", "ordem": 1, "anexo": {"id": 102}},
+                ]
+            }
+        },
+        "variacoes": [
+            {
+                "id": 9002,
+                "codigo": "CAM-01-AZUL",
+                "nome": "Camisa Azul",
+                "variacao": {"nome": "Cor:Azul"},
+                "midia": {
+                    "imagens": {
+                        "internas": [
+                            {"link": "https://orgbling.s3.amazonaws.com/c/a.jpg", "ordem": 0, "anexo": {"id": 301}},
+                            {"link": "https://orgbling.s3.amazonaws.com/c/b.jpg", "ordem": 1, "anexo": {"id": 302}},
+                        ]
+                    }
+                },
+            },
+            {
+                "id": 9003,
+                "codigo": "CAM-01-PRETO",
+                "nome": "Camisa Preto",
+                "variacao": {"nome": "Cor:Preto"},
+                "midia": {"imagens": {"internas": []}},
+            },
+        ],
+    }
+
+    res = asyncio.run(bic.analyze_product_images(product, fingerprint_fn=fake_fp))
+    plan = bic.finalize_scan_plan([res])
+    assert plan["total_duplicates"] == 0
+    assert set(plan["protected_anexo_ids"]) == {101, 102, 301, 302}
+    assert plan["skus_checked"] == 3
+    assert plan["skus_with_photos"] == 2
+    assert plan["skus_without_photos"] == 1
+    assert len(plan["missing_photo_products"]) == 1
+    assert plan["missing_photo_products"][0]["skus_without_photos"][0]["sku"] == "CAM-01-PRETO"
 
 
 def test_global_safety_shield_never_deletes_shared_anexo_id():

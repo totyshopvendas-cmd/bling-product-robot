@@ -1288,7 +1288,7 @@ class ImageScanRequest(BaseModel):
     scope: str = "variations"  # "variations" | "all"
     sku_filter: str = ""
     max_products: int = 200
-    include_redundant_children: bool = True
+    include_redundant_children: bool = False
 
 
 class SurgicalCleanupRequest(BaseModel):
@@ -1362,11 +1362,12 @@ async def bling_image_cleaner_test_login(req: BlingWebLoginTestRequest) -> dict:
 async def bling_image_cleaner_results(
     scan_id: Optional[str] = None,
     search: str = "",
+    only_missing_photos: bool = False,
     limit: int = 100,
     offset: int = 0,
 ) -> dict:
     return await bling_image_cleaner.list_scan_results(
-        scan_id=scan_id, search=search, limit=limit, offset=offset,
+        scan_id=scan_id, search=search, only_missing_photos=only_missing_photos, limit=limit, offset=offset,
     )
 
 
