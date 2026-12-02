@@ -1,19 +1,16 @@
-"""Worker que espera o sync JohnDrop/TrimPro→Bling e dispara enriquecimento.
+"""Worker que detecta quando produtos da JohnDrop chegaram completos no Bling
+e dispara o enriquecimento.
 
 Fluxo:
-  1. Cada robô confirmado salva SKU + descrição original em ``enrich_pending``.
-  2. Produtos JohnDrop criados manualmente em TotyShop-Bling também podem entrar
-     na mesma fila pelo monitor periódico.
-  3. O worker espera produto, imagens e descrição no Bling e então aplica o
-     enriquecimento compartilhado: descrição curta + 6/8 bullets + metadados.
-  4. Se a IA não estiver disponível, o item fica ``waiting_ai`` (visível e
-     retentável), nunca ``done`` com a descrição crua do fornecedor.
-  5. Após 80 esperas de sincronização (~2h), itens ainda pendentes viram giveup.
+  1. Robô JohnDrop cadastra produto → salva SKU em `enrich_pending` (status=pending)
+  2. Worker roda a cada 90s, busca pendentes
+  3. Para cada pendente: procura no Bling. Se encontra e produto tem imagens
+     (sync da JohnDrop concluiu), dispara enriquecimento e marca status=done
+  4. Se não encontrou ou está sem imagens, marca attempts+=1 e tenta na próxima rodada
+  5. Após 30 tentativas (~45min), marca como giveup
 """
 import asyncio
 import os
-import re
-import time
 from datetime import datetime, timezone
 from typing import Optional
 
@@ -28,143 +25,13 @@ from robot_service import add_log
 router = APIRouter(prefix="/enrich", tags=["enrich-pending-worker"])
 
 POLL_INTERVAL_S = 90  # check pending queue every 90s
-# A consulta leve à página "Meus Produtos" pega cadastros feitos manualmente
-# na JohnDrop. Só considera a integração TotyShop-Bling e roda no máximo a cada
-# cinco minutos, para não sobrecarregar a conta JohnDrop.
-MANUAL_DISCOVERY_INTERVAL_S = 300
-MANUAL_DISCOVERY_MAX_QUEUE = 10
 MAX_ATTEMPTS = 80  # ~2h total wait (suficiente para JohnDrop concluir o sync)
 MIN_IMAGES_REQUIRED = 1  # SOMENTE quando Bling tem ao menos 1 imagem
                           # (imagens chegam como "bagagem" do produto vindo da JohnDrop;
                           # sem imagens, o produto ainda está no ar — não enriquecemos)
 
 
-_WORKER_STATE = {
-    "running": False,
-    "last_tick": None,
-    "last_manual_discovery": None,
-    "last_manual_discovery_count": 0,
-    "task": None,
-}
-_NEXT_MANUAL_DISCOVERY_AT = 0.0
-
-
-def _is_totyshop_bling_integration(item: dict) -> bool:
-    """True only for a JohnDrop product linked to TotyShop-Bling.
-
-    The filter is deliberately strict: it prevents the automatic monitor from
-    touching products that came to Bling from another supplier or integration.
-    """
-    text = f"{item.get('canal') or ''} {item.get('integracao') or ''}"
-    compact = re.sub(r"[^a-z0-9]+", "", text.casefold())
-    return "totyshopbling" in compact
-
-
-def _source_text_for_enrichment(item: dict, product: dict) -> tuple[str, str]:
-    """Choose raw title/description for both robot and manual JohnDrop queues."""
-    title = (item.get("raw_title") or product.get("nome") or "").strip()
-    description = (
-        item.get("raw_description")
-        or product.get("descricao")
-        or product.get("descricaoCurta")
-        or ""
-    ).strip()
-    return title, description
-
-
-async def _discover_manual_johndrop_products() -> int:
-    """Queue untracked products manually created in JohnDrop for TotyShop-Bling.
-
-    The JohnDrop bot already queues products it creates itself. This monitor
-    covers the other path: the user creates a product directly in JohnDrop,
-    selects TotyShop-Bling, and waits for its native sync to Bling.
-    """
-    try:
-        import johndrop_bot
-        import johndrop_export
-        from playwright.async_api import async_playwright
-    except Exception as exc:
-        await add_log("warning", f"Monitor manual JohnDrop indisponível: {exc}")
-        return 0
-
-    creds = await johndrop_bot.get_johndrop_credentials()
-    if not creds or not creds.get("username") or not creds.get("password"):
-        return 0
-
-    rows: list[dict] = []
-    try:
-        async with async_playwright() as playwright:
-            browser = await playwright.chromium.launch(
-                headless=True,
-                args=["--no-sandbox", "--disable-dev-shm-usage"],
-                env=johndrop_bot.pw_env(),
-            )
-            try:
-                context = await browser.new_context()
-                page = await context.new_page()
-                # johndrop_export uses positional username/password, while its
-                # later navigation helper accepts the credentials mapping.
-                await johndrop_export._login(page, creds["username"], creds["password"])
-                await johndrop_export._goto(page, johndrop_export.PRODUCTS_URL, creds)
-                # Read only the newest page. JohnDrop lists the recent products
-                # first, and this keeps the monitor fast and non-invasive.
-                try:
-                    await page.evaluate(johndrop_export._SET_PAGE_SIZE_JS, "100")
-                    await page.wait_for_load_state("networkidle", timeout=15000)
-                except Exception:
-                    pass
-                await page.wait_for_selector("table tbody tr", timeout=15000)
-                table = await page.evaluate(johndrop_export._READ_TABLE_JS)
-                rows = johndrop_export.parse_list_rows(
-                    table.get("headers") or [], table.get("rows") or [],
-                )
-            finally:
-                await browser.close()
-    except Exception as exc:
-        await add_log("info", f"Monitor manual JohnDrop: não foi possível ler a lista ({str(exc)[:160]})")
-        return 0
-
-    queued = 0
-    for item in rows:
-        if queued >= MANUAL_DISCOVERY_MAX_QUEUE or not _is_totyshop_bling_integration(item):
-            continue
-        sku = (item.get("sku") or "").strip()
-        if not sku:
-            continue
-
-        # Do not duplicate work done by the robot, an earlier monitor pass, or
-        # an enrichment already concluded manually/em lote.
-        tracked = await db.enrich_pending.find_one({"sku": sku}, {"_id": 1})
-        completed = await db.bling_enrichment_logs.find_one(
-            {"sku": sku, "status": "success"}, {"_id": 1},
-        )
-        if tracked or completed:
-            continue
-
-        await db.enrich_pending.update_one(
-            {"sku": sku},
-            {"$set": {
-                "sku": sku,
-                "raw_title": (item.get("nome") or "").strip(),
-                # The original description is read from Bling once the native
-                # JohnDrop sync completes; it is unavailable in the list view.
-                "raw_description": "",
-                "johndrop_id": item.get("jonhdrop_id") or None,
-                "cost": None,
-                "images": [],
-                "source": "manual_johndrop",
-                "status": "pending",
-                "queued_at": datetime.now(timezone.utc).isoformat(),
-                "attempts": 0,
-            }},
-            upsert=True,
-        )
-        queued += 1
-        await add_log(
-            "info",
-            f"Produto manual JohnDrop detectado: {sku}. Aguardando sync→Bling para enriquecer.",
-        )
-    return queued
+_WORKER_STATE = {"running": False, "last_tick": None, "task": None}
 
 
 async def _find_in_bling(sku: str) -> Optional[dict]:
@@ -207,19 +74,6 @@ async def _is_ready_for_enrichment(product: dict) -> tuple[bool, str]:
 
 async def _tick() -> None:
     """One pass through the pending queue."""
-    global _NEXT_MANUAL_DISCOVERY_AT
-    now_monotonic = time.monotonic()
-    if now_monotonic >= _NEXT_MANUAL_DISCOVERY_AT:
-        # Set the next slot before the browser work so a slow/failing JohnDrop
-        # page never makes the 90-second worker repeatedly open new browsers.
-        _NEXT_MANUAL_DISCOVERY_AT = now_monotonic + MANUAL_DISCOVERY_INTERVAL_S
-        try:
-            detected = await _discover_manual_johndrop_products()
-            _WORKER_STATE["last_manual_discovery"] = datetime.now(timezone.utc).isoformat()
-            _WORKER_STATE["last_manual_discovery_count"] = detected
-        except Exception as exc:
-            await add_log("warning", f"Monitor manual JohnDrop falhou: {str(exc)[:160]}")
-
     pending = await db.enrich_pending.find(
         {"status": "pending"}, {"_id": 0},
     ).sort("queued_at", 1).to_list(50)
@@ -248,23 +102,8 @@ async def _tick() -> None:
             )
             continue
 
-        # Manual JohnDrop registrations have no local raw record yet. The
-        # native sync normally carries the original description into Bling; the
-        # same fallback also protects TrimPro if its supplier page loaded text
-        # after the robot first read the form.
-        raw_title, raw_description = _source_text_for_enrichment(item, product)
-        if not raw_description.strip():
-            await db.enrich_pending.update_one(
-                {"sku": sku},
-                {"$set": {"last_check": datetime.now(timezone.utc).isoformat(),
-                          "last_status": "waiting_description",
-                          "product_id": product.get("id")},
-                 "$inc": {"attempts": 1}},
-            )
-            continue
-
-        # Imagens e fonte textual chegaram: only now start the shared full
-        # JohnDrop/TrimPro enrichment contract.
+        # Imagens chegaram (a "bagagem" pousou)! Mark as processing
+        # and trigger full enrichment.
         await db.enrich_pending.update_one(
             {"sku": sku},
             {"$set": {"status": "processing",
@@ -276,11 +115,9 @@ async def _tick() -> None:
         try:
             result = await bling_enrichment.enrich_product_by_sku(
                 sku,
-                raw_title,
-                raw_description,
-                # `supplier_code` is used by providers such as TrimPro;
-                # legacy JohnDrop jobs keep their existing `johndrop_id` key.
-                johndrop_id=item.get("supplier_code") or item.get("johndrop_id"),
+                item.get("raw_title") or "",
+                item.get("raw_description") or "",
+                johndrop_id=item.get("johndrop_id"),
                 cost=item.get("cost"),
                 supplier_name=item.get("supplier_name"),
             )
@@ -290,41 +127,10 @@ async def _tick() -> None:
                     {"$set": {
                         "status": "done",
                         "finished_at": datetime.now(timezone.utc).isoformat(),
-                        "description_status": "complete",
-                        "description_bullets": result.get("description_bullets", 0),
                         "result": {
                             "product_id": result.get("product_id"),
                             "variations": result.get("variations_created", 0),
                         },
-                    }},
-                )
-            elif result.get("needs_ai_retry"):
-                # Do not retry a missing/blocked AI key every 90 seconds. The
-                # UI makes this explicit and gives the user one safe Retry
-                # action after fixing their IA configuration or balance.
-                await db.enrich_pending.update_one(
-                    {"sku": sku},
-                    {"$set": {
-                        "status": "waiting_ai",
-                        "product_id": result.get("product_id") or product.get("id"),
-                        "last_status": "waiting_ai",
-                        "last_error": str(result.get("reason", "descrição aguardando IA")),
-                        "last_check": datetime.now(timezone.utc).isoformat(),
-                        "needs_llm_retry": True,
-                    }},
-                )
-            elif result.get("needs_review"):
-                # The descriptive text is ready but a required original field
-                # (category, supplier or an explicit variation) still needs
-                # attention. Keep the item visible instead of cycling forever.
-                await db.enrich_pending.update_one(
-                    {"sku": sku},
-                    {"$set": {
-                        "status": "needs_review",
-                        "product_id": result.get("product_id") or product.get("id"),
-                        "last_status": "needs_review",
-                        "last_error": str(result.get("reason", "revisão necessária")),
-                        "last_check": datetime.now(timezone.utc).isoformat(),
                     }},
                 )
             else:
@@ -382,8 +188,6 @@ async def list_queue(status: Optional[str] = None, limit: int = 100) -> dict:
     summary = {
         "pending": await db.enrich_pending.count_documents({"status": "pending"}),
         "processing": await db.enrich_pending.count_documents({"status": "processing"}),
-        "waiting_ai": await db.enrich_pending.count_documents({"status": "waiting_ai"}),
-        "needs_review": await db.enrich_pending.count_documents({"status": "needs_review"}),
         "done": await db.enrich_pending.count_documents({"status": "done"}),
         "giveup": await db.enrich_pending.count_documents({"status": "giveup"}),
     }
@@ -394,8 +198,6 @@ async def list_queue(status: Optional[str] = None, limit: int = 100) -> dict:
             "running": bool(_WORKER_STATE.get("running")),
             "last_tick": _WORKER_STATE.get("last_tick"),
             "poll_interval_s": POLL_INTERVAL_S,
-            "last_manual_discovery": _WORKER_STATE.get("last_manual_discovery"),
-            "last_manual_discovery_count": _WORKER_STATE.get("last_manual_discovery_count", 0),
         },
     }
 
@@ -404,8 +206,7 @@ async def list_queue(status: Optional[str] = None, limit: int = 100) -> dict:
 async def retry_item(sku: str) -> dict:
     r = await db.enrich_pending.update_one(
         {"sku": sku},
-        {"$set": {"status": "pending", "attempts": 0, "last_error": None},
-         "$unset": {"completion_issues": ""}},
+        {"$set": {"status": "pending", "attempts": 0, "last_error": None}},
     )
     if r.matched_count == 0:
         return {"ok": False, "reason": "sku não está na fila"}

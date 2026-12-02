@@ -3,18 +3,18 @@ import html as html_module
 import json
 import os
 import secrets
-from typing import List, Optional
+from typing import Optional
 import logging
 from pathlib import Path
 from datetime import datetime, timezone, timedelta
 
 from fastapi import FastAPI, APIRouter, UploadFile, File, HTTPException, Body, Query, Request
-from fastapi.responses import FileResponse, RedirectResponse, HTMLResponse, JSONResponse
+from fastapi.responses import FileResponse, RedirectResponse, HTMLResponse
 from fastapi.staticfiles import StaticFiles
 from starlette.middleware.cors import CORSMiddleware
 from starlette.middleware.base import BaseHTTPMiddleware
 from dotenv import load_dotenv
-from pydantic import BaseModel, Field
+from pydantic import BaseModel
 from urllib.parse import urlencode
 
 ROOT_DIR = Path(__file__).parent
@@ -29,14 +29,13 @@ load_dotenv(ROOT_DIR / ".env", override=False)
 from db import db, init_indexes
 from models import (
     TitleCleanRequest, TitleCleanResponse, PriceLookupResponse,
-    JohnDropCreds, TrimProCreds, RobotJobConfig, RobotStatusResponse, DashboardStats,
+    JohnDropCreds, RobotJobConfig, RobotStatusResponse, DashboardStats,
 )
 from title_cleaner import clean_title
 import pricing_service
 import bling_service
 import robot_service
 import johndrop_bot
-import trimpro_bot
 import shopee_bot
 from llm_cleaner import llm_clean_title
 import bling_enrichment
@@ -54,7 +53,7 @@ from diag_service import router as diag_router
 import stock_sync
 import stock_sync_bot
 import johndrop_export
-import review_service
+import dropper_bot
 import admin_service
 import category_mapping
 import category_mapping_bot
@@ -91,20 +90,22 @@ async def _startup() -> None:
     except Exception as e:
         logger.warning(f"index init: {e}")
     # Auto-install Chromium if missing (container may be reset between deploys).
-    # The browser download is deliberately asynchronous: managed builders can
-    # finish the panel image quickly, while the already-running app prepares
-    # Chromium without blocking its health check.
-    async def _prepare_chromium_bg() -> None:
-        try:
-            if not johndrop_bot._find_chromium_binary():
-                logger.warning("Chromium ausente — preparando em segundo plano...")
-                ready = await johndrop_bot._ensure_chromium_installed()
-                logger.info("Chromium %s", "pronto" if ready else "não pôde ser preparado")
-            else:
-                logger.info("Chromium pronto: %s", johndrop_bot._find_chromium_binary())
-        except Exception as e:
-            logger.warning("chromium auto-install skipped: %s", e)
-
+    # Uses dynamic version detection — works with any playwright version.
+    try:
+        import subprocess
+        import sys
+        if not johndrop_bot._find_chromium_binary():
+            logger.warning("Chromium ausente — instalando em background...")
+            subprocess.Popen(
+                [sys.executable, "-m", "playwright", "install", "chromium"],
+                env=johndrop_bot.pw_env(),
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL,
+            )
+        else:
+            logger.info(f"Chromium pronto: {johndrop_bot._find_chromium_binary()}")
+    except Exception as e:
+        logger.warning(f"chromium auto-install skipped: {e}")
     # Boot the social ad scheduler (peak-hour publisher)
     try:
         start_scheduler()
@@ -133,7 +134,6 @@ async def _startup() -> None:
             logger.warning("tabela de preços no startup: %s", e)
 
     import asyncio as _aio
-    _aio.create_task(_prepare_chromium_bg())
     _aio.create_task(_load_prices_bg())
     _aio.create_task(_stock_schedule_loop())
 
@@ -141,21 +141,6 @@ async def _startup() -> None:
 @api.get("/")
 async def root() -> dict:
     return {"app": "TotyShop Automation", "version": "0.1"}
-
-
-@app.get("/healthz", include_in_schema=False)
-async def healthz() -> JSONResponse:
-    """Liveness probe for the reverse proxy and container platform.
-
-    It intentionally does not query MongoDB or Chromium: a platform should
-    only restart this process when FastAPI itself is not responding. The
-    authenticated ``/api/system/ready`` endpoint remains the detailed
-    operational readiness check for the panel.
-    """
-    return JSONResponse(
-        {"status": "ok", "service": "totyshop", "time": datetime.now(timezone.utc).isoformat()},
-        headers={"Cache-Control": "no-store"},
-    )
 
 
 @api.get("/system/chromium-status")
@@ -169,7 +154,6 @@ async def system_chromium_status() -> dict:
 async def system_ready() -> dict:
     """What the robot actually needs before it can cadastre."""
     jd = await johndrop_bot.get_johndrop_credentials()
-    trimpro = await trimpro_bot.get_trimpro_credentials()
     bling = await bling_service.status()
     try:
         pricing_rows = await db.pricing.count_documents({})
@@ -177,23 +161,18 @@ async def system_ready() -> dict:
         pricing_rows = 0
     cr = johndrop_bot.chromium_status()
     johndrop_ok = bool(jd and jd.get("username"))
-    trimpro_ok = bool(trimpro and trimpro.get("username"))
     bling_ok = bool(bling.get("connected"))
     chromium_ok = bool(cr.get("installed"))
     table_ok = pricing_rows > 0
     return {
         "johndrop": johndrop_ok,
         "johndrop_username": (jd or {}).get("username") or "",
-        "trimpro": trimpro_ok,
-        "trimpro_username": (trimpro or {}).get("username") or "",
         "bling": bling_ok,
         "pricing_rows": pricing_rows,
         "chromium": chromium_ok,
         "chromium_path": cr.get("path") or "",
         "can_test": johndrop_ok,
         "can_cadastre": johndrop_ok and table_ok and chromium_ok,
-        "can_trimpro_test": trimpro_ok,
-        "can_trimpro_cadastre": trimpro_ok and table_ok and chromium_ok,
         "can_enrich": bling_ok,
         "can_stock": johndrop_ok and bling_ok and chromium_ok,
     }
@@ -478,58 +457,21 @@ async def get_johndrop_creds_status() -> dict:
     return {"configured": True, "username": creds.get("username")}
 
 
-@api.post("/settings/trimpro")
-async def set_trimpro_creds(creds: TrimProCreds) -> dict:
-    await trimpro_bot.save_trimpro_credentials(creds.username, creds.password)
+@api.post("/settings/dropper")
+async def set_dropper_creds(creds: JohnDropCreds) -> dict:
+    await dropper_bot.save_dropper_credentials(creds.username, creds.password)
     return {"ok": True}
 
 
-@api.get("/settings/trimpro")
-async def get_trimpro_creds_status() -> dict:
-    creds = await trimpro_bot.get_trimpro_credentials()
+@api.get("/settings/dropper")
+async def get_dropper_creds_status() -> dict:
+    creds = await dropper_bot.get_dropper_credentials()
     if not creds:
         return {"configured": False}
     return {"configured": True, "username": creds.get("username")}
 
 
-# ---------- Brand settings (item 4) ----------
-class BrandSettings(BaseModel):
-    mode: str  # "fabricante" | "loja"
-    store_name: str  # nome da loja (o "____" preenchido pelo usuário)
-
-
-@api.get("/settings/brand")
-async def get_brand_settings() -> dict:
-    doc = await db.settings.find_one({"key": "brand_settings"}, {"_id": 0})
-    val = (doc or {}).get("value") or {}
-    return {
-        "mode": val.get("mode", "fabricante"),
-        "store_name": val.get("store_name", ""),
-    }
-
-
-@api.post("/settings/brand")
-async def save_brand_settings(req: BrandSettings) -> dict:
-    if req.mode not in ("fabricante", "loja"):
-        raise HTTPException(400, "modo inválido (use 'fabricante' ou 'loja')")
-    await db.settings.update_one(
-        {"key": "brand_settings"},
-        {"$set": {"key": "brand_settings", "value": {
-            "mode": req.mode,
-            "store_name": req.store_name.strip(),
-        }}},
-        upsert=True,
-    )
-    return await get_brand_settings()
-
-
-
-# ---------- JohnDrop Robot ----------
-class CatalogReviewRequest(BaseModel):
-    """Read-only supplier catalog lookup; it never submits a product."""
-    identifier: str = Field(min_length=1, max_length=160)
-
-
+# ---------- Robot ----------
 @api.post("/robot/start", response_model=RobotStatusResponse)
 async def robot_start(cfg: RobotJobConfig = Body(default_factory=RobotJobConfig)) -> RobotStatusResponse:
     if robot_service.robot.state == "running":
@@ -561,81 +503,16 @@ async def robot_status() -> RobotStatusResponse:
 
 @api.get("/robot/logs")
 async def robot_logs(limit: int = 100, bot: Optional[str] = None) -> list:
-    # No filter keeps the legacy API behavior. The JohnDrop UI now explicitly
-    # requests its own stream so the independent TrimPro messages do not mix in.
-    return await robot_service.get_logs(limit, bot=bot)
+    logs = await robot_service.get_logs(limit)
+    if bot:
+        logs = [log for log in logs if (log.get("bot") or "johndrop") == bot]
+    return logs
 
 
 @api.post("/robot/logs/clear")
 async def robot_logs_clear() -> dict:
-    # Preserve the legacy endpoint behavior for external callers.
     await robot_service.clear_logs()
     return {"ok": True}
-
-
-@api.post("/robot/integration-diagnostic")
-async def johndrop_integration_diagnostic() -> dict:
-    """Read one JohnDrop form's integration controls without a cadastro."""
-    return await johndrop_bot.diagnose_integration_controls()
-
-
-@api.post("/robot/submission-review/check")
-async def johndrop_submission_review_check(req: CatalogReviewRequest) -> dict:
-    """Read only JohnDrop's pending catalog to inspect a past silent click."""
-    return await johndrop_bot.inspect_catalog_review(req.identifier)
-
-
-# ---------- TrimPro Robot ----------
-@api.post("/trimpro/start", response_model=RobotStatusResponse)
-async def trimpro_start(cfg: RobotJobConfig = Body(default_factory=RobotJobConfig)) -> RobotStatusResponse:
-    if trimpro_bot.trimpro_robot.state == "running":
-        raise HTTPException(400, "Robô TrimPro já está em execução")
-    creds = await trimpro_bot.get_trimpro_credentials()
-    if not creds or not creds.get("username"):
-        raise HTTPException(400, "Salve o e-mail e a senha da TrimPro em Configurações")
-    if not cfg.dry_run:
-        cr = trimpro_bot.chromium_status()
-        if not cr.get("installed"):
-            raise HTTPException(400, "Chromium não está pronto. Clique em Instalar Chromium nesta tela.")
-        n = await db.pricing.count_documents({})
-        if n == 0:
-            raise HTTPException(400, "Importe a tabela de preços (Excel na pasta data ou pelo botão na Tabela de Preços)")
-    await trimpro_bot.start_bot(max_products=cfg.max_products, dry_run=cfg.dry_run)
-    return RobotStatusResponse(**trimpro_bot.trimpro_robot.to_dict())
-
-
-@api.post("/trimpro/stop")
-async def trimpro_stop() -> dict:
-    await trimpro_bot.stop_bot()
-    return {"ok": True}
-
-
-@api.get("/trimpro/status", response_model=RobotStatusResponse)
-async def trimpro_status() -> RobotStatusResponse:
-    return RobotStatusResponse(**trimpro_bot.trimpro_robot.to_dict())
-
-
-@api.get("/trimpro/logs")
-async def trimpro_logs(limit: int = 100) -> list:
-    return await robot_service.get_logs(limit, bot="trimpro")
-
-
-@api.post("/trimpro/logs/clear")
-async def trimpro_logs_clear() -> dict:
-    await robot_service.clear_logs(bot="trimpro")
-    return {"ok": True}
-
-
-@api.post("/trimpro/integration-diagnostic")
-async def trimpro_integration_diagnostic() -> dict:
-    """Read one TrimPro form's integration controls without a cadastro."""
-    return await trimpro_bot.diagnose_integration_controls()
-
-
-@api.post("/trimpro/submission-review/check")
-async def trimpro_submission_review_check(req: CatalogReviewRequest) -> dict:
-    """Read only TrimPro's pending catalog to inspect a past silent click."""
-    return await trimpro_bot.inspect_catalog_review(req.identifier)
 
 
 # ---------- Shopee Robot ----------
@@ -650,6 +527,42 @@ async def shopee_start(cfg: RobotJobConfig = Body(default_factory=RobotJobConfig
         raise HTTPException(400, "Robô Shopee já está em execução")
     await shopee_bot.start_bot(max_products=cfg.max_products, dry_run=cfg.dry_run)
     return RobotStatusResponse(**shopee_bot.shopee_robot.to_dict())
+
+
+# ---------- Dropper Robot ----------
+@api.post("/dropper/start", response_model=RobotStatusResponse)
+async def dropper_start(cfg: RobotJobConfig = Body(default_factory=RobotJobConfig)) -> RobotStatusResponse:
+    if dropper_bot.dropper_robot.state == "running":
+        raise HTTPException(400, "Robô Dropper já está em execução")
+    creds = await dropper_bot.get_dropper_credentials()
+    if not creds or not creds.get("username"):
+        raise HTTPException(400, "Salve o e-mail e a senha do Dropper em Configurações")
+    if not cfg.dry_run:
+        cr = dropper_bot.chromium_status()
+        if not cr.get("installed"):
+            raise HTTPException(400, "Chromium não está pronto. Instale o Chromium antes do modo real.")
+        n = await db.pricing.count_documents({})
+        if n == 0:
+            raise HTTPException(400, "Importe a tabela de preços antes do modo real")
+    await dropper_bot.start_bot(max_products=cfg.max_products, dry_run=cfg.dry_run)
+    return RobotStatusResponse(**dropper_bot.dropper_robot.to_dict())
+
+
+@api.post("/dropper/stop")
+async def dropper_stop() -> dict:
+    await dropper_bot.stop_bot()
+    return {"ok": True}
+
+
+@api.get("/dropper/status", response_model=RobotStatusResponse)
+async def dropper_status() -> RobotStatusResponse:
+    return RobotStatusResponse(**dropper_bot.dropper_robot.to_dict())
+
+
+@api.get("/dropper/logs")
+async def dropper_logs(limit: int = 100) -> list:
+    logs = await robot_service.get_logs(limit)
+    return [log for log in logs if log.get("bot") == "dropper"]
 
 
 @api.post("/shopee/stop")
@@ -840,10 +753,12 @@ async def bling_retry_llm_failed() -> dict:
     if not ids:
         return {"ok": True, "message": "Nenhum SKU pendente de retry LLM", "count": 0}
     job = await bulk_enrichment.start(ids)
-    # Do not clear the marker before the asynchronous job really succeeds.
-    # ``enrich_product_by_sku`` clears it only after both description fields
-    # meet the JohnDrop/TrimPro completion contract; a failed retry remains
-    # visible in the queue instead of silently looking finished.
+    # Limpa a flag depois (o job fica em background — flag será revalidada
+    # naturalmente ao próximo enrichment se falhar de novo)
+    await _db.enrich_pending.update_many(
+        {"needs_llm_retry": True},
+        {"$unset": {"needs_llm_retry": "", "llm_last_error": ""}},
+    )
     return {"ok": True, "count": len(ids), "job_id": job.get("job_id")}
 
 
@@ -1276,84 +1191,6 @@ async def bling_bulk_job_stop() -> dict:
     return await bulk_enrichment.stop()
 
 
-# ---------- Revisão em lote de produtos (itens 6 e 7) ----------
-
-class ReviewEstimateRequest(BaseModel):
-    max_items: Optional[int] = None
-
-
-@api.post("/review/estimate")
-async def review_estimate(payload: ReviewEstimateRequest = None) -> dict:
-    """Estimativa de custo de IA ANTES de iniciar a revisão (item 7)."""
-    req = payload or ReviewEstimateRequest()
-    return await review_service.estimate_cost(req.max_items)
-
-
-class ReviewStartRequest(BaseModel):
-    product_ids: Optional[List[int]] = None
-    max_items: int = 200
-
-
-@api.post("/review/start")
-async def review_start(payload: ReviewStartRequest) -> dict:
-    if payload.product_ids:
-        return await review_service.start(payload.product_ids)
-    # Varre produtos não enriquecidos (mesmo critério do Enriquecer em Lote)
-    scanned = await bulk_enrichment.collect_not_enriched_ids(max_items=payload.max_items)
-    if not scanned:
-        raise HTTPException(400, "Nenhum produto para revisar")
-    return await review_service.start(scanned)
-
-
-@api.get("/review/status")
-async def review_status() -> dict:
-    return review_service.status()
-
-
-@api.post("/review/pause")
-async def review_pause() -> dict:
-    return await review_service.pause()
-
-
-@api.post("/review/resume")
-async def review_resume() -> dict:
-    return await review_service.resume()
-
-
-@api.post("/review/stop")
-async def review_stop() -> dict:
-    return await review_service.stop()
-
-
-@api.post("/review/mark-delete")
-async def review_mark_delete(payload: dict) -> dict:
-    """Marca um produto para exclusão (item 6 — só exclui após aprovação)."""
-    return await review_service.mark_for_delete(
-        int(payload.get("product_id", 0)), payload.get("sku", ""),
-        payload.get("name", ""), payload.get("reason", "estrutura de variação incorreta"),
-    )
-
-
-@api.post("/review/approve-deletes")
-async def review_approve_deletes() -> dict:
-    """Usuário aprova as exclusões pendentes (item 6)."""
-    return await review_service.approve_deletions()
-
-
-@api.post("/review/clear-delete-list")
-async def review_clear_delete_list() -> dict:
-    return await review_service.clear_delete_list()
-
-
-@api.delete("/bling/products/{product_id}")
-async def bling_delete_product(product_id: int) -> dict:
-    """Exclui um produto no Bling (item 6 — só após aprovação na revisão)."""
-    resp = await bling_service.bling_request("DELETE", f"/produtos/{product_id}")
-    if resp.status_code >= 400:
-        raise HTTPException(resp.status_code, resp.text[:500])
-    return {"ok": True, "product_id": product_id}
-
-
 # ---------- Dashboard ----------
 @api.get("/dashboard/stats", response_model=DashboardStats)
 async def dashboard_stats() -> DashboardStats:
@@ -1361,11 +1198,9 @@ async def dashboard_stats() -> DashboardStats:
     bling = await bling_service.status()
     jd = await johndrop_bot.get_johndrop_credentials()
     shopee_creds = await shopee_bot.get_shopee_credentials_status()
-    # Dashboard metrics continue to represent JohnDrop; TrimPro owns a
-    # separate execution screen and log stream.
-    processed = await robot_service.count_logs_today(bot="johndrop")
-    success = await robot_service.count_logs_today("success", bot="johndrop")
-    failed = await robot_service.count_logs_today("error", bot="johndrop")
+    processed = await robot_service.count_logs_today()
+    success = await robot_service.count_logs_today("success")
+    failed = await robot_service.count_logs_today("error")
     return DashboardStats(
         pricing_rows=pricing_count,
         bling_connected=bling.get("connected", False),
@@ -1392,33 +1227,23 @@ api.include_router(diag_router)
 admin_service.setup(app, api)
 app.include_router(api)
 
-def _csv_env(name: str) -> list[str]:
-    return [item.strip() for item in os.environ.get(name, "").split(",") if item.strip()]
-
-
-_ALLOW_IFRAME_EMBED = os.environ.get("ALLOW_IFRAME_EMBED", "").strip().lower() in {"1", "true", "yes"}
-_CORS_ORIGINS = _csv_env("CORS_ORIGINS")
-
-
-class _SecurityHeaders(BaseHTTPMiddleware):
+class _AllowIframe(BaseHTTPMiddleware):
     async def dispatch(self, request, call_next):
         response = await call_next(request)
-        # CSP is the supported way to control embedding. Local/Arena preview
-        # can opt in explicitly; the internet-facing default prevents
-        # clickjacking of the robot-control panel.
-        response.headers["Content-Security-Policy"] = (
-            "frame-ancestors *" if _ALLOW_IFRAME_EMBED else "frame-ancestors 'self'"
-        )
+        # Do not send X-Frame-Options: ALLOWALL — it is invalid and some
+        # browsers treat it as DENY. CSP frame-ancestors is the allowlist.
+        response.headers["Content-Security-Policy"] = "frame-ancestors *"
         if "x-frame-options" in response.headers:
             del response.headers["x-frame-options"]
+        response.headers["Access-Control-Allow-Origin"] = "*"
         return response
 
 
-app.add_middleware(_SecurityHeaders)
+app.add_middleware(_AllowIframe)
 app.add_middleware(
     CORSMiddleware,
     allow_credentials=False,
-    allow_origins=_CORS_ORIGINS,
+    allow_origins=["*"],
     allow_methods=["*"],
     allow_headers=["*"],
 )

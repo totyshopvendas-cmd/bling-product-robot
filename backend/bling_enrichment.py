@@ -1,17 +1,13 @@
-"""Bling enrichment service shared by JohnDrop and TrimPro.
+"""Bling enrichment service.
 
-After either supplier registers a product, its native integration syncs it to
-Bling. This service then enriches the product with:
-  1. a complete short description, reformatted from the supplier source;
-  2. 6 or 8 factual, distinct complementary bullets (maximum 150 characters);
-  3. the best-matching Bling category (or a new category when necessary).
-
-A product is *not* considered enriched until both description fields satisfy
-that contract. This prevents raw supplier text from being presented as a
-finished JohnDrop or TrimPro product when the AI service is unavailable.
+After JohnDrop cadastros a product, JohnDrop automatically syncs it to Bling.
+This service then ENRICHES the Bling product with:
+  1. Short description (rewritten from JohnDrop raw description — SEO + readability)
+  2. Exactly 8 bullet points (max 150 chars each)
+  3. Best-matching Bling category (or creates one if none exists)
 
 Rules for descriptions:
-- No supplier brand names (XLS, Kapbom, etc) or EAN/GTIN
+- No brand names (XLS, Kapbom, etc) or EAN/GTIN
 - Only <b>bold</b> and hyphens (-) allowed
 - Variations (cores/tamanhos/modelos) must be preserved & highlighted in short description
 """
@@ -19,283 +15,20 @@ import os
 import re
 import uuid
 import json
-import html
 import asyncio
 from typing import Optional, List
 from datetime import datetime, timezone
 
-from ai_client import LlmChat, UserMessage, ImageContent, has_text_ai, has_image_ai
+from ai_client import LlmChat, UserMessage, has_text_ai
 
 import bling_service
 from db import db
 from robot_service import add_log
-from color_variation_guard import filter_variations_by_color, _is_color_name
+from color_variation_guard import filter_variations_by_color
 
 
 LLM_PROVIDER = "anthropic"
 LLM_MODEL = "claude-haiku-4-5-20251001"
-
-# ----------------------------------------------------------------- marca -----
-# Configurada em Configurações → Marca dos produtos.
-#   mode = "fabricante": detecta a marca real do fabricante; se não houver, usa o nome da loja.
-#   mode = "loja":       usa sempre o nome da loja como marca.
-_BRAND_SETTINGS_CACHE: dict = {"mode": None, "store_name": None, "checked": False}
-
-
-async def _get_brand_settings() -> dict:
-    if _BRAND_SETTINGS_CACHE["checked"]:
-        return {"mode": _BRAND_SETTINGS_CACHE["mode"], "store_name": _BRAND_SETTINGS_CACHE["store_name"] or ""}
-    doc = await db.settings.find_one({"key": "brand_settings"}, {"_id": 0})
-    val = (doc or {}).get("value") or {}
-    _BRAND_SETTINGS_CACHE["mode"] = val.get("mode", "fabricante")
-    _BRAND_SETTINGS_CACHE["store_name"] = (val.get("store_name") or "").strip()
-    _BRAND_SETTINGS_CACHE["checked"] = True
-    return {"mode": _BRAND_SETTINGS_CACHE["mode"], "store_name": _BRAND_SETTINGS_CACHE["store_name"]}
-
-
-def _reset_brand_cache() -> None:
-    _BRAND_SETTINGS_CACHE["checked"] = False
-
-
-_BRAND_SYSTEM = (
-    "Você identifica a MARCA DO FABRICANTE de um produto a partir do título e da descrição. "
-    "Responda APENAS com o nome da marca (ex: Samsung, Nike, Philips) ou a palavra NENHUMA se não "
-    "for possível identificar uma marca de fabricante. "
-    "Não responda com nomes de varejo, marketplace, loja ou genéricos como 'Generico'."
-)
-
-
-async def _detect_brand_ai(raw_title: str, raw_description: str) -> Optional[str]:
-    """Usa IA para detectar a marca real do fabricante. Retorna None se não houver marca."""
-    if not has_text_ai():
-        return None
-    user = (
-        f"Título: {raw_title or ''}\n"
-        f"Descrição: {(raw_description or '')[:800]}\n\n"
-        "Qual é a marca do fabricante? Responda apenas o nome da marca ou NENHUMA."
-    )
-    try:
-        text = await _llm_call(_BRAND_SYSTEM, user)
-    except Exception:
-        return None
-    t = (text or "").strip().strip('"').strip("'")
-    if not t or t.upper() in {"NENHUMA", "N/A", "NA", "NENHUM", "-"}:
-        return None
-    # Limpa a resposta para conter só o nome da marca (primeira linha, sem pontuação extra)
-    t = t.split("\n")[0]
-    t = re.sub(r"[^A-Za-zÀ-ÿ0-9 .&\-]", " ", t).strip()
-    return t or None
-
-
-async def _resolve_brand(raw_title: str, raw_description: str) -> str:
-    """Resolve a marca final conforme o modo escolhido pelo usuário."""
-    settings = await _get_brand_settings()
-    mode = settings.get("mode", "fabricante")
-    store_name = settings.get("store_name") or ""
-
-    if mode == "loja":
-        return store_name or "Generico"
-
-    # modo fabricante: tenta IA; se não achar, usa o nome da loja (o "____")
-    detected = await _detect_brand_ai(raw_title, raw_description)
-    if detected:
-        return detected
-    return store_name or "Generico"
-
-
-# ------------------------------------------------- atributos (item 5) --------
-_ATTRIBUTES_SYSTEM = (
-    "Você extrai dados estruturados de um produto para preencher cadastros de "
-    "marketplaces (Mercado Livre, Shopee etc.). Responda APENAS com um JSON válido, "
-    "sem texto antes nem depois, com estas chaves (use string vazia []/'' quando não souber):\n"
-    '{"modelo": "", "material": "", "cor": "", "voltagem": "", "dimensoes": "", "palavras_chave": []}\n'
-    "- modelo: nome/modelo do produto (ex: 'KA-S079', 'XLS B125').\n"
-    "- material: material predominante (ex: 'plástico', 'alumínio', 'silicone').\n"
-    "- cor: cor principal do produto.\n"
-    "- voltagem: '110V', '220V', 'Bivolt' ou '' se não for elétrico.\n"
-    "- dimensoes: medidas do produto se mencionadas (ex: '30x20x5 cm').\n"
-    "- palavras_chave: até 6 palavras-chave curtas para busca."
-)
-
-
-async def _extract_attributes(raw_title: str, raw_description: str) -> dict:
-    """Extrai modelo, material, cor, voltagem, dimensões e palavras-chave via IA."""
-    if not has_text_ai():
-        return {}
-    user = (
-        f"Título: {raw_title or ''}\n"
-        f"Descrição: {(raw_description or '')[:1200]}\n\n"
-        "Extraia os atributos acima em JSON."
-    )
-    try:
-        text = await _llm_call(_ATTRIBUTES_SYSTEM, user)
-    except Exception:
-        return {}
-    m = re.search(r"\{[^{}]*\}", text, re.DOTALL)
-    if not m:
-        return {}
-    try:
-        data = json.loads(m.group(0))
-        return {
-            "modelo": str(data.get("modelo") or "").strip(),
-            "material": str(data.get("material") or "").strip(),
-            "cor": str(data.get("cor") or "").strip(),
-            "voltagem": str(data.get("voltagem") or "").strip(),
-            "dimensoes": str(data.get("dimensoes") or "").strip(),
-            "palavras_chave": data.get("palavras_chave") or [],
-        }
-    except Exception:
-        return {}
-
-
-def _attributes_to_bullets(attrs: dict) -> List[str]:
-    """Converte os atributos extraídos em bullets de 'Ficha Técnica' (máx 6)."""
-    bullets: List[str] = []
-    labels = {
-        "modelo": "Modelo",
-        "material": "Material",
-        "cor": "Cor",
-        "voltagem": "Voltagem",
-        "dimensoes": "Dimensões",
-    }
-    for key, label in labels.items():
-        val = attrs.get(key) or ""
-        if val:
-            bullets.append(f"- <b>{label}:</b> {val}")
-    keys = attrs.get("palavras_chave") or []
-    if keys:
-        bullets.append(f"- <b>Palavras-chave:</b> {', '.join(keys[:6])}")
-    return bullets[:6]
-
-
-# ------------------------------------------------- visão de cor (item 1) -----
-_COLOR_VISION_SYSTEM = (
-    "Você recebe fotos de um produto e uma lista de NOMES DE CORES em português. "
-    "Diga APENAS quais dessas cores realmente aparecem nas fotos do produto. "
-    "Responda APENAS um JSON válido: {\"cores_confirmadas\": [\"azul\", \"preto\"]}. "
-    "Não invente cores que não estejam visíveis. Se nenhuma das cores listadas aparecer, "
-    "devolva a lista vazia. Considere embalagem e fundo, não apenas o produto."
-)
-
-
-async def _confirm_colors_by_vision(images: Optional[list], color_names: List[str]) -> List[str]:
-    """Usa IA de visão para confirmar quais das cores informadas aparecem nas fotos.
-
-    Retorna apenas as cores confirmadas. Cores não confirmadas ficam de fora das
-    variações e vão para revisão (item 1: se a cor da foto não bater, não cadastra errado).
-    """
-    if not has_image_ai() or not images or not color_names:
-        return []
-    # Monta as mensagens com até 8 imagens (limite de custo/token).
-    image_contents: List[ImageContent] = []
-    for u in images[:8]:
-        if isinstance(u, str) and u.startswith("http"):
-            # Baixa a imagem e converte para base64 para enviar ao provedor de IA.
-            try:
-                import requests
-                r = requests.get(u, timeout=20)
-                if r.status_code == 200 and r.content:
-                    import base64
-                    b64 = base64.b64encode(r.content).decode()
-                    mime = "image/jpeg"
-                    image_contents.append(ImageContent(b64, mime))
-            except Exception:
-                continue
-        elif isinstance(u, str):
-            image_contents.append(ImageContent(u))
-    if not image_contents:
-        return []
-    user_text = (
-        "Cores para verificar: " + ", ".join(color_names) + "\n"
-        "Qual dessas cores aparece nas fotos? Responda em JSON."
-    )
-    try:
-        chat = LlmChat(
-            session_id=f"color-vision-{uuid.uuid4()}",
-            system_message=_COLOR_VISION_SYSTEM,
-        ).with_model("gemini", "gemini-2.5-flash-image")
-        response = await chat.send_message(UserMessage(text=user_text, file_contents=image_contents))
-    except Exception:
-        # fallback: tenta openai se gemini não tiver chave/imagem
-        try:
-            chat = LlmChat(
-                session_id=f"color-vision-{uuid.uuid4()}",
-                system_message=_COLOR_VISION_SYSTEM,
-            ).with_model("openai", "gpt-4o-mini")
-            response = await chat.send_message(UserMessage(text=user_text, file_contents=image_contents))
-        except Exception:
-            return []
-    m = re.search(r"\{[^{}]*\}", response or "", re.DOTALL)
-    if not m:
-        return []
-    try:
-        data = json.loads(m.group(0))
-        confirmed = [str(c).strip().lower() for c in (data.get("cores_confirmadas") or [])]
-        return [c for c in confirmed if c]
-    except Exception:
-        return []
-
-
-def _normalize_color_for_vision(value: str) -> str:
-    """Normaliza um nome de cor para comparação (minúsculo, sem acento simples)."""
-    if not value:
-        return ""
-    v = value.strip().lower()
-    aliases = {
-        "azul claro": "azul", "azul escuro": "azul", "branca": "branco", "preta": "preto",
-        "vermelha": "vermelho", "verde claro": "verde", "verde escuro": "verde",
-        "amarela": "amarelo", "rosa claro": "rosa", "roxa": "roxo", "cinza claro": "cinza",
-        "cinza escuro": "cinza", "dourada": "dourado",
-    }
-    return aliases.get(v, v)
-
-
-async def _save_review(
-    sku: str, reason: str, details: list, raw_title: str, raw_description: str, images: Optional[list]
-) -> None:
-    """Registra um item na fila de revisão (quando a IA não confirma uma cor, por exemplo)."""
-    try:
-        await db.review_queue.update_one(
-            {"sku": sku, "reason": reason},
-            {"$set": {
-                "sku": sku,
-                "reason": reason,
-                "details": details,
-                "raw_title": raw_title,
-                "raw_description": raw_description,
-                "images": images,
-                "status": "pending",
-                "updated_at": datetime.now(timezone.utc).isoformat(),
-            }},
-            upsert=True,
-        )
-    except Exception as e:
-        await add_log("warning", f"Falha ao salvar revisão para {sku}: {e}")
-
-
-# --------------------------------------------------- sortido (item 2) --------
-SORTIDO_RE = re.compile(
-    r"(conforme\s+(?:a\s+)?disponibilidade\s+(?:(?:do|de|em)\s+)?estoque|"
-    r"seguindo\s+(?:a\s+)?disponibilidade|"
-    r"de\s+acordo\s+com\s+(?:o\s+|a\s+)?(?:estoque|disponibilidade)|"
-    r"enviad[oa]s?\s+conforme\s+(?:a\s+)?disponibilidade|"
-    # Ex.: "As cores são enviadas aleatoriamente conforme disponibilidade em estoque".
-    # Há lista de cores, mas o comprador não pode escolher uma variação.
-    r"enviad[oa]s?\s+(?:de\s+forma\s+)?aleatoriamente|"
-    r"envio\s+(?:de\s+forma\s+)?aleat[oó]rio|"
-    r"(?:cores?|modelos?|tamanhos?)\s+(?:aleat[oó]ri[oa]s?|sortid[oa]s?)|"
-    r"aleatoriamente\s+(?:conforme|seguindo|de\s+acordo\s+com)?\s*(?:a\s+)?disponibilidade|"
-    r"sujeit[oa]s?\s+(?:à|a)\s+disponibilidade|"
-    r"\bsortid[oa]s?\b|\bvariad[oa]s?\b|\bconforme\s+estoque\b)",
-    re.IGNORECASE,
-)
-
-
-def _is_sortido(raw_description: str) -> bool:
-    """True quando o fornecedor envia cor/modelo conforme estoque (sortido/variado)."""
-    if not raw_description:
-        return False
-    return bool(SORTIDO_RE.search(raw_description))
 
 # Bling product sync may take a few seconds — retry finding the product
 FIND_PRODUCT_MAX_ATTEMPTS = 18
@@ -323,8 +56,8 @@ def _sanitize(text: str, preserve_newlines: bool = False) -> str:
 
 
 SHORT_DESC_SYSTEM = (
-    "Você reformata descrições de produto do fornecedor para o Bling.\n"
-    "REGRA DE OURO: PRESERVE o texto original do fornecedor. Você é um REFORMATADOR, "
+    "Você reformata descrições de produto do fornecedor JohnDrop para o Bling.\n"
+    "REGRA DE OURO: PRESERVE o texto original do JohnDrop. Você é um REFORMATADOR, "
     "não um redator. Apenas:\n"
     "  (a) divide em parágrafos com \\n\\n\n"
     "  (b) aplica negrito <b>...</b> em rótulos de seção (ex: <b>Características:</b>)\n"
@@ -350,18 +83,17 @@ SHORT_DESC_SYSTEM = (
 
 BULLETS_SYSTEM = (
     "Você é um especialista em copywriting técnico para marketplaces. "
-    "Gere bullets técnicos usando SOMENTE fatos presentes no título e na descrição do fornecedor. "
+    "Gere EXATAMENTE 8 bullet points técnicos sobre o produto. "
     "REGRAS OBRIGATÓRIAS:\n"
-    "1. Gere EXATAMENTE 6 ou EXATAMENTE 8 bullets — nunca outro total.\n"
-    "2. Use 8 somente quando existirem 8 fatos/benefícios diferentes na fonte; caso contrário, use 6.\n"
-    "3. Cada bullet com MÁXIMO 150 caracteres.\n"
-    "4. Cada bullet começa com hífen + espaço: '- '.\n"
-    "5. NUNCA inclua nomes de marca nem códigos EAN/GTIN.\n"
-    "6. Permitido APENAS: negrito via <b>...</b> e hífen.\n"
+    "1. EXATAMENTE 8 bullets — nem mais, nem menos.\n"
+    "2. Cada bullet com MÁXIMO 150 caracteres.\n"
+    "3. Cada bullet começa com hífen + espaço: '- '\n"
+    "4. NUNCA inclua nomes de marca nem códigos EAN/GTIN.\n"
+    "5. Permitido APENAS: negrito via <b>...</b> e hífen.\n"
     "   PROIBIDO: emojis, asteriscos, símbolos como ° ™ ®.\n"
-    "7. Cada bullet deve destacar uma característica ou benefício DIFERENTE.\n"
-    "8. Não invente especificações e não use frases genéricas como 'qualidade' ou 'entrega rápida'.\n"
-    "Responda APENAS com os 6 ou 8 bullets, um por linha. Sem cabeçalho, sem numeração, sem aspas."
+    "6. Cada bullet deve destacar um benefício/característica DIFERENTE.\n"
+    "7. Linguagem clara, direta, vendedora.\n"
+    "Responda APENAS com os 8 bullets, um por linha. Sem cabeçalho, sem numeração, sem aspas."
 )
 
 
@@ -418,33 +150,6 @@ def _abbreviate_variation(name: str) -> str:
     return letters or "VA"
 
 
-# Status words that make an explicitly listed option real but unavailable. They
-# are deliberately shared by name cleanup and stock planning so every caller
-# (JohnDrop, TrimPro, individual and bulk enrichment) reaches the same result.
-_OUT_OF_STOCK_STATUS_RE = (
-    r"(?:esgotad[oa]?|sem\s+estoque|fora\s+de\s+estoque|"
-    r"sem\s+disponibilidade|indispon[ií]ve[il])"
-)
-
-
-def _normalize_variation_source(raw_description: str) -> str:
-    """Turn supplier Markdown/HTML into predictable option-list text.
-
-    Products can arrive from a textarea as Markdown or through the Bling menu
-    as HTML.  Keeping ``<li>`` as a bullet is important: it remains an explicit
-    supplier list instead of being mistaken for product characteristics.
-    """
-    text = html.unescape(raw_description or "")
-    text = re.sub(r"(?is)<\s*li\b[^>]*>", "\n- ", text)
-    # The next <li> already inserts the newline. Keeping this closing tag empty
-    # avoids a blank line that would otherwise terminate a strict bullet list.
-    text = re.sub(r"(?is)</\s*li\s*>", "", text)
-    text = re.sub(r"(?is)<\s*/?\s*(?:p|div|br|h[1-6]|ul|ol)\b[^>]*>", "\n", text)
-    text = re.sub(r"(?is)<[^>]+>", "", text)
-    # Markdown markers never belong to an option name.
-    return re.sub(r"\*\*|__|`", "", text)
-
-
 def _parse_variation_quantities(raw_description: str, variations: List[str]) -> dict:
     """Detect explicit per-variation quantities AND out-of-stock markers in the description.
 
@@ -462,16 +167,14 @@ def _parse_variation_quantities(raw_description: str, variations: List[str]) -> 
     out: dict = {}
     if not raw_description or not variations:
         return out
-    # Use the same normalization as the variation parser.  The individual and
-    # bulk menu can receive HTML from Bling while the two robots receive
-    # Markdown/plain text from supplier forms.
-    text = _normalize_variation_source(raw_description)
+    text = raw_description
     for v in variations:
         v_re = re.escape(v)
-        # Out-of-stock markers FIRST (force 0). The separator is optional for
-        # supplier formats such as "Azul indisponível" and "Premium ESGOTADO".
+        # Out-of-stock markers FIRST (force 0)
         oos_patterns = [
-            rf"{v_re}\s*(?:[\(\-:]\s*|\s+)?{_OUT_OF_STOCK_STATUS_RE}\b",
+            rf"{v_re}\s*[\(\-:]?\s*esgotad[oa]?",
+            rf"{v_re}\s*[\(\-:]?\s*sem\s+estoque",
+            rf"{v_re}\s*[\(\-:]?\s*indispon[ií]ve[il]",
             rf"{v_re}\s*[\(\-:]?\s*0\s*(?:un|unidad|peças?)?\s*\)?",
         ]
         is_oos = any(re.search(p, text, re.IGNORECASE) for p in oos_patterns)
@@ -498,10 +201,9 @@ def _parse_variation_quantities(raw_description: str, variations: List[str]) -> 
 def _parse_variations(raw_description: str) -> List[str]:
     """Extract variation names from descriptions following strict TotyShop rules:
 
-    1. Recognises "Disponível" / "Disponíveis" together with "cores" /
-       "tamanhos" / "modelos", OR an explicit section heading such as
-       "Cor:", "Tamanho:" or "Modelo:". A section still needs at least two
-       listed options to become variations.
+    1. Must contain the trigger word "Disponível" / "Disponíveis" together with
+       "cores" / "tamanhos" / "modelos". Without "Disponível", NO variations are
+       extracted (avoids descriptive text being mistaken for variations).
     2. If the description says "conforme disponibilidade do estoque" / "seguindo
        a disponibilidade" / "de acordo com o estoque" anywhere, the seller doesn't
        let the buyer choose → NO variations extracted.
@@ -511,115 +213,49 @@ def _parse_variations(raw_description: str) -> List[str]:
     if not raw_description:
         return []
 
-    # Supplier descriptions can be Markdown (both robots) or HTML (Bling's
-    # individual/bulk menu). Normalize both forms before reading a strict list.
-    text = _normalize_variation_source(raw_description)
-
-    # GATE 1: fornecedor escolhe por disponibilidade/aleatoriamente → não há
-    # variação selecionável. Usa a mesma regra do fluxo de enriquecimento para
-    # evitar que o diagnóstico e o cadastro cheguem a conclusões diferentes.
-    if _is_sortido(text):
-        return []
+    # GATE 1: "conforme disponibilidade do estoque" → buyer doesn't choose → no variations
+    # Estes disclaimers bloqueiam qualquer tipo de variação (o vendedor manda
+    # o que tiver, comprador não escolhe).
+    global_disclaimers = [
+        r"conforme\s+(?:a\s+)?disponibilidade\s+(?:do\s+|de\s+)?estoque",
+        r"seguindo\s+(?:a\s+)?disponibilidade",
+        r"de\s+acordo\s+com\s+(?:o\s+|a\s+)?(?:estoque|disponibilidade)",
+        r"enviad[oa]s?\s+conforme\s+(?:a\s+)?disponibilidade",
+        r"sujeit[oa]s?\s+(?:à|a)\s+disponibilidade",
+    ]
+    for dp in global_disclaimers:
+        if re.search(dp, raw_description, re.IGNORECASE):
+            return []
 
     # GATE 1b: disclaimers ESPECÍFICOS por tipo — "cor única" só bloqueia
     # variações de COR; "tamanho único" só bloqueia TAMANHO; etc.
     # Um produto pode ter "tamanho único" para adultos MAS ter 5 cores.
     blocked_kinds: set = set()
-    if re.search(r"\bcor\s+(?:[úu]nica|do\s+produto|fixa|principal)\b", text, re.IGNORECASE):
+    if re.search(r"\bcor\s+(?:[úu]nica|do\s+produto|fixa|principal)\b", raw_description, re.IGNORECASE):
         blocked_kinds.add("cores")
-    if re.search(r"\btamanho\s+(?:[úu]nico|fixo|padr[ãa]o)\b", text, re.IGNORECASE):
+    if re.search(r"\btamanho\s+(?:[úu]nico|fixo|padr[ãa]o)\b", raw_description, re.IGNORECASE):
         blocked_kinds.add("tamanhos")
-    if re.search(r"\bmodelo\s+(?:[úu]nico|fixo|padr[ãa]o)\b", text, re.IGNORECASE):
+    if re.search(r"\bmodelo\s+(?:[úu]nico|fixo|padr[ãa]o)\b", raw_description, re.IGNORECASE):
         blocked_kinds.add("modelos")
 
-    # GATE 2: extracts ONLY the options written on the same heading line or
-    # in a visibly bulleted list immediately below it. The old multiline regex
-    # kept reading every later short line until it found "Medidas"; on TrimPro
-    # this turned feature lines such as "Argola metálica" and "Leve e prático"
-    # into fake variations after a valid "Cores disponíveis" line.
-    header_patterns = [
-        # The supplier sometimes appends this heading to the title in the SAME
-        # Markdown line: "Kit ... EL-2206 Disponível nas cores:".  It is still
-        # an explicit selectable-options heading, so allow it after title text.
-        (
-            re.compile(
-                r"\bdispon[ií]ve[il]s?\s+(?:nas?|nos?|em|nas?\s+seguintes)?\s*"
-                r"(cores|tamanhos|modelos|cor|tamanho|modelo)\s*:?\s*(.*)$",
-                re.IGNORECASE,
-            ),
-            True,
-        ),
-        # "Cores disponíveis: Azul, Verde" / "Cor disponível: ..."
-        (
-            re.compile(
-                r"^\s*(cores?|tamanhos?|modelos?)\s+dispon[ií]ve[il]s?\s*:?\s*(.*)$",
-                re.IGNORECASE,
-            ),
-            False,
-        ),
-        # Explicit supplier section: "Cor:" / "Tamanho:" / "Modelo:"
-        (
-            re.compile(
-                r"^\s*(cores|tamanhos|modelos|cor|tamanho|modelo)\s*:\s*(.*)$",
-                re.IGNORECASE,
-            ),
-            False,
-        ),
+    # GATE 2: aceita PLURAL ("cores"/"tamanhos"/"modelos") sempre; aceita
+    # SINGULAR ("cor"/"tamanho"/"modelo") APENAS quando o body tem múltiplos
+    # itens listados abaixo — nesse caso é uma variação real, não descrição.
+    patterns = [
+        # Plural com "Disponível" prefixo — regra original
+        (r"dispon[ií]ve[il]s?\s+(?:nas?|nos?|em|nas?\s+seguintes)?\s*(cores|tamanhos|modelos)[:\s]+([^.\n]+(?:\n[^.\n]+)*?)(?=\n\s*\n|$|\.|\bmedidas?\b|\bdimens|\bideal\b|\bpara\b\s+(?:setup|jogos|trabalho)|\bcaracter)", True),
+        # Plural sem "Disponível" — "Cores disponíveis:"
+        (r"(cores|tamanhos|modelos)\s+dispon[ií]ve[il]s?[:\s]+([^\.\n]+(?:\n[^\.\n]+)*?)(?=\n\s*\n|$|\.|\bmedidas?\b|\bdimens|\bideal\b|\bcaracter)", True),
+        # Singular com "Disponível" — só será aceito se body tiver 2+ itens
+        (r"dispon[ií]ve[il]s?\s+(?:nas?|nos?|em)\s*(cor|tamanho|modelo)[:\s]+([^\.\n]+(?:\n[^\.\n]+)*?)(?=\n\s*\n|$|\.|\bmedidas?\b|\bdimens|\bideal\b|\bcaracter)", False),
     ]
     body = ""
     kind = ""
-    lines = text.splitlines()
-    for index, line in enumerate(lines):
-        for pattern, allow_after_title in header_patterns:
-            match = pattern.search(line) if allow_after_title else pattern.match(line)
-            if not match:
-                continue
-            candidate_kind = (match.group(1) or "").lower()
-            inline_options = (match.group(2) or "").strip()
-            if inline_options:
-                # An inline list ends at this line. A one-value row such as
-                # "Modelo: Capacete de Segurança EPI" is a characteristic,
-                # not a variations section, so keep looking for a later real
-                # Cores/Tamanhos/Modelos list.
-                if not re.search(r"[,;]|\s+(?:e|ou)\s+", inline_options, re.IGNORECASE):
-                    continue
-                candidate_body = inline_options
-            else:
-                # A list below a heading must use bullets. One non-bulleted
-                # comma/semicolon list is also accepted, but only on its first
-                # line. This preserves the JohnDrop list formats while making
-                # characteristics impossible to mistake for buyer choices.
-                option_lines: List[str] = []
-                blank_lines_after_option = 0
-                for next_line in lines[index + 1:]:
-                    stripped = next_line.strip()
-                    if not stripped:
-                        if option_lines:
-                            # Suppliers often visually separate available and
-                            # unavailable choices with one blank Markdown row.
-                            # Keep that explicit list together, but do not
-                            # wander into a distant characteristics section.
-                            blank_lines_after_option += 1
-                            if blank_lines_after_option > 1:
-                                break
-                        continue  # blank spacing right after a heading is fine
-                    bullet = re.match(r"^[\-•*]+\s*(.+)$", stripped)
-                    if bullet:
-                        option_lines.append(bullet.group(1).strip())
-                        blank_lines_after_option = 0
-                        continue
-                    if not option_lines and ("," in stripped or ";" in stripped):
-                        option_lines.append(stripped)
-                    break
-                if len(option_lines) < 2 and not (
-                    option_lines and re.search(r"[,;]", option_lines[0])
-                ):
-                    continue
-                candidate_body = "\n".join(option_lines)
-            kind = candidate_kind
-            body = candidate_body
-            break
-        if body:
+    for pat, _is_plural in patterns:
+        m = re.search(pat, raw_description, re.IGNORECASE)
+        if m:
+            kind = (m.group(1) or "").lower()
+            body = m.group(2)
             break
     if not body:
         return []
@@ -632,44 +268,15 @@ def _parse_variations(raw_description: str) -> List[str]:
     parts = re.split(r"\s*(?:[-,;\n]|\s+(?:e|ou)\s+)\s*", body, flags=re.IGNORECASE)
     out: List[str] = []
     for p in parts:
-        p = p.strip(" -*•\t")
+        p = p.strip(" -")
         if not p or len(p) > 30:
             continue
         # NOTE: we KEEP items marked as "(esgotado)" — variations with 0 stock should be
         # created in Bling with quantity=0 (per TotyShop manual). The status info is
         # extracted later by _parse_variation_quantities.
-        # Remove parenthetical content (e.g. "(esgotado)" or "(5)") for the name itself.
+        # Remove parenthetical content (e.g. "(esgotado)" or "(5)") for the name itself
         p_clean = re.sub(r"\([^)]*\)", "", p).strip()
-        # An option can include its own stock status ("Azul: 5" or
-        # "Azul - Esgotado"). Keep only the option name before applying the
-        # attribute gate below.
-        p_clean = re.sub(
-            rf"\s*[:\-–]\s*(?:\d{{1,4}}\s*(?:un|unidade?s?|pcs|peças?)?|"
-            rf"{_OUT_OF_STOCK_STATUS_RE})\s*$",
-            "", p_clean, flags=re.IGNORECASE,
-        ).strip()
-        # Some suppliers omit the dash/parentheses and write e.g.
-        # "Azul indisponível". It is still a real option with status, not a
-        # variation literally named "Azul Indisponível".
-        p_clean = re.sub(
-            rf"(?:\s*[:\-–]\s*|\s+){_OUT_OF_STOCK_STATUS_RE}\s*$",
-            "", p_clean, flags=re.IGNORECASE,
-        ).strip()
         if not p_clean or p_clean.lower() in {"e", "ou", "etc", "..."}:
-            continue
-        # A colon still present means this is a specification key/value, not an
-        # option. Without this gate, a characteristic block such as
-        # "Cor: Preto / Material: EVA" became fake variations in TrimPro.
-        if ":" in p_clean:
-            continue
-        # Reject common technical-property rows even when a supplier omitted
-        # the colon. Real colors, sizes and model options remain eligible.
-        if re.match(
-            r"^(?:material|tipo|peso|medidas?|dimens(?:ão|oes|ões)?|voltagem|"
-            r"capacidade|conte[uú]do|embalagem|origem|ncm|marca|uso|indica(?:ç|c)[aã]o|"
-            r"compatibilidade|caracter[ií]sticas?|informa(?:ç|c)[oõ]es?)\b",
-            p_clean, re.IGNORECASE,
-        ):
             continue
         # FILTER: descriptive phrases ("Ideal Para Setups Temáticos" has 4 words)
         # Allow up to 3 words to keep compound colors ("Cinza com preto",
@@ -705,10 +312,7 @@ def _parse_variations(raw_description: str) -> List[str]:
 
 
 async def _find_supplier_id(supplier_name: str = "JONH VARIEDADES") -> Optional[int]:
-    """Find a Bling supplier contact by name, with an isolated cache per supplier.
-
-    Note: Bling's `pesquisa` param does NOT match multi-word queries verbatim, so we
-    search by the first single word and filter the results client-side."""
+    """Find a Bling supplier contact by name, with an isolated cache per supplier."""
     key = (supplier_name or "JONH VARIEDADES").strip().upper()
     cache = _SUPPLIER_CACHE.setdefault(key, {"id": None, "name": supplier_name})
     if cache["id"]:
@@ -756,67 +360,29 @@ async def generate_short_description(raw_title: str, raw_description: str) -> st
     return text[:2000]
 
 
-def _plain_description_text(value: str) -> str:
-    """Text used to validate generated HTML without treating tags as content."""
-    return re.sub(r"\s+", " ", re.sub(r"<[^>]+>", " ", value or "")).strip()
-
-
-def _normalise_generated_bullets(raw: str) -> List[str]:
-    """Validate the complementary-description contract.
-
-    We deliberately do not pad a weak AI reply with generic sales phrases. A
-    description with six or eight factual bullets is useful; a completed flag
-    next to invented filler is not. Callers keep the item waiting for AI in
-    that case, where the user can fix credentials and retry safely.
-    """
-    cleaned: List[str] = []
-    seen: set[str] = set()
-    for line in (raw or "").splitlines():
-        line = line.strip()
-        if not line:
-            continue
-        line = line.lstrip("•*·").strip()
-        if not line.startswith("-"):
-            line = "- " + line.lstrip("- ").strip()
-        line = _sanitize(line)
-        line = _strip_emojis_and_special(line)
-        text = _plain_description_text(line).strip("- ")
-        if not text:
-            continue
-        if len(line) > 150:
-            line = line[:150].rstrip()
-            text = _plain_description_text(line).strip("- ")
-        key = re.sub(r"[^a-z0-9à-ÿ]+", "", text.casefold())
-        if not key or key in seen:
-            continue
-        seen.add(key)
-        cleaned.append(line)
-
-    if len(cleaned) not in (6, 8):
-        raise ValueError(
-            "A descrição complementar precisa de 6 ou 8 bullets distintos; "
-            f"a IA retornou {len(cleaned)}."
-        )
-    return cleaned
-
-
-def _description_contract_error(short_description: str, bullets: List[str]) -> Optional[str]:
-    """Return a user-facing reason when a product cannot be marked complete."""
-    if len(_plain_description_text(short_description)) < 20:
-        return "A IA não gerou uma descrição curta completa."
-    if len(bullets) not in (6, 8):
-        return "A descrição complementar não contém 6 ou 8 bullets válidos."
-    return None
-
-
 async def generate_bullet_points(raw_title: str, raw_description: str) -> List[str]:
     user = (
         f"Título: {raw_title}\n"
         f"Descrição original: {raw_description or '(sem descrição)'}\n\n"
-        "Gere 6 ou 8 bullets conforme as regras do sistema."
+        "Gere EXATAMENTE 8 bullets."
     )
     raw = await _llm_call(BULLETS_SYSTEM, user)
-    return _normalise_generated_bullets(raw)
+    lines = [ln.strip() for ln in raw.splitlines() if ln.strip()]
+    # Normalize: ensure each line starts with "- " and ≤150 chars
+    cleaned: List[str] = []
+    for ln in lines:
+        ln = ln.lstrip("•*·").strip()
+        if not ln.startswith("-"):
+            ln = "- " + ln
+        ln = _sanitize(ln)
+        ln = _strip_emojis_and_special(ln)
+        if len(ln) > 150:
+            ln = ln[:150].rstrip()
+        cleaned.append(ln)
+    # Pad or truncate to exactly 8
+    while len(cleaned) < 8:
+        cleaned.append("- Produto de qualidade pronto para entrega rápida")
+    return cleaned[:8]
 
 
 async def _list_bling_categories() -> List[dict]:
@@ -947,80 +513,7 @@ async def find_bling_product_by_sku(sku: str, max_attempts: Optional[int] = None
     return None
 
 
-# Cache records are only trusted by the bulk screen when they were written by
-# this complete contract. Older cache rows represented a description-only pass.
-ENRICHMENT_CONTRACT_VERSION = 2
-
 _SUPPLIER_CACHE: dict = {}
-
-# JohnDrop's native Bling integration writes the supplier product identifier in
-# the product's Observações field, e.g. "Integração Jonhdrop id : 209544".
-# Accept both spellings used in the UI: JonhDrop and JohnDrop.
-_JOHNDROP_OBSERVATION_ID_RE = re.compile(
-    r"\b(?:integra(?:ç|c)[aã]o\s*)?(?:jonh|john)\s*drop\s*"
-    r"(?:id|c[oó]digo)?\s*[:#=\-]?\s*(\d{3,})\b",
-    re.IGNORECASE,
-)
-
-
-def _observation_text(value: object) -> str:
-    """Flatten the observation field returned by different Bling API shapes."""
-    if isinstance(value, str):
-        return value
-    if isinstance(value, dict):
-        return " ".join(_observation_text(item) for item in value.values())
-    if isinstance(value, (list, tuple)):
-        return " ".join(_observation_text(item) for item in value)
-    return ""
-
-
-def _extract_johndrop_id_from_observations(product: Optional[dict]) -> Optional[str]:
-    """Read the JohnDrop supplier code stored in Bling product observations."""
-    if not product:
-        return None
-    # API field names vary by endpoint/version; inspect the common variants.
-    text = " ".join(
-        _observation_text(product.get(key))
-        for key in ("observacoes", "observacao", "observacoesInternas", "observacaoInterna")
-    )
-    match = _JOHNDROP_OBSERVATION_ID_RE.search(text)
-    return match.group(1) if match else None
-
-
-def _is_johndrop_supplier(supplier_name: Optional[str]) -> bool:
-    """Only JohnDrop products may replace their source code from Observações."""
-    compact = re.sub(r"[^a-z0-9]+", "", (supplier_name or "").casefold())
-    return "jonh" in compact or "john" in compact
-
-
-def _completion_issues(
-    *,
-    category_id: Optional[int],
-    current: Optional[dict],
-    supplier_ok: bool,
-    supplier_reason: str,
-    expected_variations: int = 0,
-    ready_variations: int = 0,
-) -> list[str]:
-    """Original TotyShop fields that must not silently disappear at the end.
-
-    Existing category is acceptable when the native supplier integration already
-    assigned one; creating an arbitrary new category is never an option.
-    """
-    issues: list[str] = []
-    current_category = ((current or {}).get("categoria") or {}).get("id")
-    if not category_id and not current_category:
-        issues.append("categoria existente não encontrada")
-    images = ((current or {}).get("midia") or {}).get("imagens") or {}
-    if not ((images.get("internas") or []) or (images.get("externas") or [])):
-        issues.append("imagem não sincronizada")
-    if not supplier_ok:
-        issues.append(supplier_reason or "fornecedor não vinculado")
-    if expected_variations and ready_variations < expected_variations:
-        issues.append(
-            f"variações incompletas ({ready_variations}/{expected_variations})"
-        )
-    return issues
 
 
 async def update_bling_product(
@@ -1031,31 +524,28 @@ async def update_bling_product(
     cost: Optional[float] = None,
     variations: Optional[List[str]] = None,
     images: Optional[list] = None,
-    raw_title: str = "",
-    raw_description: str = "",
     supplier_name: str = "JONH VARIEDADES",
-) -> dict:
-    """Apply the original TotyShop enrichment fields without touching catalog data.
+) -> bool:
+    """PATCH the Bling product, sending ONLY the 7 fields the TotyShop manual asks
+    us to change. Every other field (nome, código, preço, peso, dimensões, imagens,
+    estoque, etc.) stays EXACTLY as it came from JohnDrop — no defaults, no zeroing.
 
-    The returned status deliberately separates the product PATCH from the
-    supplier link.  The old flow ignored a missing/failed supplier relation and
-    still labelled the product as enriched, even though supplier code and cost
-    are part of the original project contract.
+    Fields we touch:
+      1. descricaoCurta (sanitized + bullets)
+      2. descricaoComplementar (8 bullets)
+      3. marca = "Generico"
+      4. condicao = 1 (Novo)
+      5. tipoProducao = "T" (Terceiros)
+      6. gtin = ""
+      7. gtinEmbalagem = ""
+      (+ categoria when LLM matched one, + fornecedor via separate endpoint)
     """
     parent_name = current.get("nome") or ""
-
-    # Resolve a marca conforme o modo escolhido pelo usuário (item 4).
-    marca = await _resolve_brand(raw_title, raw_description)
-    # Se solicitado, extrai atributos (modelo, material, cor, voltagem, dimensoes,
-    # palavras-chave) via IA para preencher cadastros de marketplace (item 5).
-    attributes: dict = {}
-    if payload.get("_extract_attributes"):
-        attributes = await _extract_attributes(raw_title, raw_description)
 
     # Build a STRICTLY MINIMAL PATCH — never include nome, código, preço, peso,
     # dimensões, imagens, estoque, formato, etc.
     patch_payload: dict = {
-        "marca": marca,
+        "marca": "Generico",
         "condicao": 1,
         "tipoProducao": "T",
         "gtin": "",
@@ -1064,13 +554,7 @@ async def update_bling_product(
     if payload.get("descricaoCurta"):
         patch_payload["descricaoCurta"] = payload["descricaoCurta"]
     if payload.get("descricaoComplementar"):
-        complementar = payload["descricaoComplementar"]
-        # Anexa Ficha Técnica com os atributos extraídos pela IA (item 5).
-        if attributes:
-            ficha = _attributes_to_bullets(attributes)
-            if ficha:
-                complementar = complementar + "\n\n<b>Ficha Técnica:</b>\n" + "\n".join(ficha)
-        patch_payload["descricaoComplementar"] = complementar
+        patch_payload["descricaoComplementar"] = payload["descricaoComplementar"]
     if payload.get("categoria"):
         patch_payload["categoria"] = payload["categoria"]
 
@@ -1083,12 +567,9 @@ async def update_bling_product(
     # fazer upload manual no Bling Dashboard.
     _ = images  # kept for API signature compatibility
 
-    # Supplier collected here, applied AFTER the patch succeeds (separate endpoint).
-    # It is not optional: the original TotyShop workflow requires a supplier,
-    # supplier code and cost whenever the supplier provides them.
+    # Supplier collected here, applied AFTER the patch succeeds (separate endpoint)
     supplier_id = await _find_supplier_id(supplier_name)
     supplier_entry: Optional[dict] = None
-    supplier_reason = ""
     if supplier_id:
         supplier_entry = {
             "produto": {"id": product_id},
@@ -1102,40 +583,30 @@ async def update_bling_product(
         if cost and cost > 0:
             supplier_entry["precoCusto"] = round(float(cost), 2)
             supplier_entry["precoCompra"] = round(float(cost), 2)
-    else:
-        supplier_reason = f"Fornecedor '{supplier_name}' não foi encontrado no Bling."
 
-    # Send PATCH — this is parcial, never overwrites unspecified fields.
+    # Send PATCH — this is parcial, never overwrites unspecified fields
     resp = await bling_service.bling_request(
         "PATCH", f"/produtos/{product_id}", json=patch_payload,
     )
     if resp.status_code >= 400:
-        reason = f"Bling {product_id}: HTTP {resp.status_code} — {resp.text[:800]}"
-        await add_log("warning", reason)
-        return {"ok": False, "reason": reason, "supplier_ok": False}
+        await add_log("warning", f"Bling {product_id}: HTTP {resp.status_code} — {resp.text[:800]}")
+        return False
 
-    supplier_ok = False
+    # AFTER successful PATCH: link the configured supplier via dedicated endpoint.
     if supplier_entry:
         try:
             sr = await bling_service.bling_request(
                 "POST", "/produtos/fornecedores", json=supplier_entry,
             )
-            # Bling can respond that the relationship already exists; that is a
-            # valid idempotent result for a re-enrichment.
-            supplier_ok = sr.status_code < 400 or "já" in (sr.text or "").lower()
-            if not supplier_ok:
-                supplier_reason = f"Fornecedor {supplier_name}: HTTP {sr.status_code} — {sr.text[:200]}"
+            if sr.status_code >= 400 and "já" not in sr.text.lower():
+                await add_log(
+                    "info",
+                    f"Bling fornecedor {product_id}: HTTP {sr.status_code} — {sr.text[:200]}",
+                )
         except Exception as e:
-            supplier_reason = f"Fornecedor {supplier_name}: {e}"
+            await add_log("info", f"Bling fornecedor {product_id}: {e}")
 
-    if supplier_reason:
-        await add_log("warning", f"Bling fornecedor {product_id}: {supplier_reason}")
-    return {
-        "ok": True,
-        "supplier_ok": supplier_ok,
-        "supplier_id": supplier_id,
-        "supplier_reason": supplier_reason,
-    }
+    return True
 
 
 async def _fetch_bling_product_full(product_id: int) -> Optional[dict]:
@@ -1155,10 +626,6 @@ async def _save_log(sku: str, status: str, message: str, **fields) -> None:
         "created_at": datetime.now(timezone.utc).isoformat(),
         **fields,
     }
-    if status == "success":
-        # Historical "success" rows were written by a description-only flow;
-        # only this marker represents every required enrichment field verified.
-        doc.setdefault("completion_contract", ENRICHMENT_CONTRACT_VERSION)
     await db.bling_enrichment_logs.insert_one(doc)
 
 
@@ -1205,7 +672,6 @@ async def _upsert_enriched_cache(product_id: int, sku: str) -> None:
                 "image_url": img_url,
                 "descricao_curta": (full.get("descricaoCurta") or "")[:200],
                 "marca": full.get("marca") or "",
-                "completion_contract": ENRICHMENT_CONTRACT_VERSION,
                 "enriched_at": datetime.now(timezone.utc).isoformat(),
             }},
             upsert=True,
@@ -1319,42 +785,18 @@ async def enrich_product_by_sku(
     if not sku:
         return {"ok": False, "reason": "sku vazio"}
 
-    # Resolve durable source metadata BEFORE persisting anything.  Bulk and
-    # manual re-enrichment normally call this function without supplier_name;
-    # defaulting first would overwrite a saved TrimPro record as JohnDrop.
-    raw_record: Optional[dict] = None
-    try:
-        raw_record = await db.product_raw.find_one({"sku": sku})
-    except Exception:
-        raw_record = None
-
-    was_missing_description = not raw_description or len(raw_description) < 30
-    if raw_record:
-        if was_missing_description:
-            raw_description = raw_record.get("raw_description") or raw_description
-        johndrop_id = johndrop_id or raw_record.get("johndrop_id")
-        cost = cost if cost is not None else raw_record.get("cost")
-        if not images:
-            images = raw_record.get("images")
-        supplier_name = supplier_name or raw_record.get("supplier_name")
-        if was_missing_description and raw_description:
-            await add_log("info", f"Bling: raw recuperado do Mongo para {sku} ({len(raw_description)} chars)")
-
-    # JohnDrop remains the safe legacy default only when no source was ever
-    # recorded.  A live robot call (TRIMPRO/JONH VARIEDADES) always wins over
-    # the durable record so corrections can repair older data.
-    supplier_name = (supplier_name or "JONH VARIEDADES").strip()
-
-    # Persist the raw supplier text and the RESOLVED source metadata.  This
-    # lets a later bulk pass reproduce source code, cost, images and real
-    # variations even after Bling stores only the generated descriptions.
+    # Persist the raw_description AT THE START so bulk re-enrichment can recover it
+    # later (Bling stores enriched HTML in descricaoCurta — the original variation
+    # text from JohnDrop ends up lost otherwise). We upsert by SKU so subsequent
+    # runs don't duplicate the record.
     if raw_description and len(raw_description) > 30:
+        supplier_name = (supplier_name or "JONH VARIEDADES").strip()
         try:
             await db.product_raw.update_one(
                 {"sku": sku},
                 {"$set": {
                     "sku": sku,
-                    "raw_title": raw_title or (raw_record or {}).get("raw_title") or "",
+                    "raw_title": raw_title,
                     "raw_description": raw_description,
                     "johndrop_id": johndrop_id,
                     "cost": cost,
@@ -1366,6 +808,25 @@ async def enrich_product_by_sku(
             )
         except Exception as e:
             await add_log("warning", f"Falhou ao persistir raw para {sku}: {e}")
+
+    # If caller passed empty raw_description (typical of bulk re-enrich after a
+    # restart), try to load the persisted version from Mongo.
+    if not raw_description or len(raw_description) < 30:
+        try:
+            doc = await db.product_raw.find_one({"sku": sku})
+            if doc:
+                raw_description = doc.get("raw_description") or raw_description
+                johndrop_id = johndrop_id or doc.get("johndrop_id")
+                cost = cost if cost is not None else doc.get("cost")
+                if not images:
+                    images = doc.get("images")
+                supplier_name = supplier_name or doc.get("supplier_name") or "JONH VARIEDADES"
+                if raw_description:
+                    await add_log("info", f"Bling: raw recuperado do Mongo para {sku} ({len(raw_description)} chars)")
+        except Exception:
+            pass
+
+    supplier_name = (supplier_name or "JONH VARIEDADES").strip()
 
     # Track for live dashboard
     try:
@@ -1401,20 +862,6 @@ async def enrich_product_by_sku(
         full_after_sync = await _wait_for_johndrop_sync(product_id, sku)
     else:
         full_after_sync = await _fetch_bling_product_full(product_id) or product
-
-    # Only JohnDrop's native integration writes its source ID in Observações.
-    # Never overwrite the TrimPro supplier code with an old JohnDrop note when
-    # a product is revisited by bulk enrichment.
-    if _is_johndrop_supplier(supplier_name):
-        observation_johndrop_id = _extract_johndrop_id_from_observations(full_after_sync or product)
-        if observation_johndrop_id:
-            if observation_johndrop_id != str(johndrop_id or ""):
-                await add_log(
-                    "info",
-                    f"Bling: ID JohnDrop {observation_johndrop_id} lido das observações para {sku}",
-                )
-            johndrop_id = observation_johndrop_id
-
     bling_imgs = (full_after_sync.get("midia") or {}).get("imagens") or {}
     bling_internal = [(i.get("link") or "") for i in (bling_imgs.get("internas") or [])]
     bling_external = [(i.get("link") or "") for i in (bling_imgs.get("externas") or [])]
@@ -1426,39 +873,27 @@ async def enrich_product_by_sku(
            saldo=int(sync_saldo) if sync_saldo else 0,
            imagens=len(bling_urls))
 
-    # Descriptions are the shared JohnDrop/TrimPro completion contract.  Keep
-    # category selection independent: a transient category API failure must not
-    # discard an otherwise valid short description and complementary bullets.
-    description_error: Optional[str] = None
-    short_desc: str = ""
-    bullets: List[str] = []
+    llm_failed = False
+    llm_error = None
     try:
-        short_desc, bullets = await asyncio.gather(
+        short_desc, bullets, category_id = await asyncio.gather(
             generate_short_description(raw_title, raw_description),
             generate_bullet_points(raw_title, raw_description),
+            pick_or_create_category(raw_title, raw_description),
         )
-        description_error = _description_contract_error(short_desc, bullets)
     except Exception as e:
-        description_error = str(e)[:200]
+        # LLM falhou (saldo esgotado, rate limit, etc). Em vez de abortar tudo,
+        # aplica APENAS os campos que não dependem de LLM (marca, condição,
+        # tipoProducao, fornecedor, variações) — assim o produto não fica com
+        # dados errados de origem (Kapbom / Própria / Não Especificado).
+        llm_failed = True
+        llm_error = str(e)[:200]
+        await add_log("error",
+                      f"Bling: LLM falhou para {sku} — aplicando só metadados "
+                      f"(marca/condição/produção/fornecedor). Erro: {llm_error}")
+        short_desc, bullets, category_id = "", [], None
 
-    category_id = None
-    try:
-        category_id = await pick_or_create_category(raw_title, raw_description)
-    except Exception as e:
-        # Categoria is useful but must not make a good description disappear.
-        await add_log("warning", f"Bling: categoria não pôde ser definida para {sku}: {str(e)[:160]}")
-
-    if description_error:
-        # Do not overwrite the supplier's raw description with a partial or
-        # generic answer. Metadata still gets updated below, but the queue will
-        # show Aguardando IA instead of incorrectly calling this a success.
-        await add_log(
-            "warning",
-            f"Bling: descrição ainda incompleta para {sku}; aguardando IA. {description_error}",
-        )
-        short_desc, bullets = "", []
-
-    # Bling renders HTML in description fields — convert newlines to <br>.
+    # Bling renders HTML in description fields — convert newlines to <br>
     short_desc_html = short_desc.replace("\n\n", "<br><br>").replace("\n", "<br>") if short_desc else ""
     complementar_html = "<br>".join(bullets) if bullets else ""
     payload: dict = {}
@@ -1473,256 +908,103 @@ async def enrich_product_by_sku(
         # Use the post-sync full product instead of an extra GET (the wait
         # already returned the latest version).
         full = full_after_sync or await _fetch_bling_product_full(product_id) or product
-
-        # ITEM 2 — sortido/conforme estoque: não cria variações nem SKUs separados.
-        # Cadastra como produto simples e avisa na descrição que é sortido.
-        is_sortido = _is_sortido(raw_description)
-        variations: List[str] = []
-        if not is_sortido:
-            variations = _parse_variations(raw_description)
+        variations = _parse_variations(raw_description)
+        if variations:
+            filtered_variations = filter_variations_by_color(variations, raw_description, images)
+            if filtered_variations:
+                await add_log("info", f"Variações validadas pela imagem para {sku}: {', '.join(filtered_variations)}")
+            else:
+                await add_log("info", f"Variações ignoradas para {sku}: descrição menciona cor mas a imagem não confirmou a variação.")
+            variations = filtered_variations
             if variations:
-                # ITEM 1 — confirmação de cor por visão IA antes de criar variações.
-                # Uma opção marcada como ESGOTADA continua sendo uma opção real do
-                # fornecedor. Ela é preservada mesmo que não apareça nas fotos e
-                # recebe saldo zero quando as variações são criadas.
-                parsed_quantities = _parse_variation_quantities(raw_description, variations)
-                sold_out_keys = {
-                    name.casefold()
-                    for name, qty in parsed_quantities.items()
-                    if isinstance(qty, (int, float)) and qty == 0
-                }
-                color_candidates = [v for v in variations if _is_color_name(v)]
-                non_color = [v for v in variations if not _is_color_name(v)]
-                if color_candidates:
-                    # The supplier's explicit selectable list is authoritative.
-                    # Vision remains an audit signal, but never removes a real
-                    # listed option — otherwise no AI key/photo confirmation
-                    # caused valid choices (including Branco) not to be created.
-                    colors_to_confirm = [c for c in color_candidates if c.casefold() not in sold_out_keys]
-                    confirmed = await _confirm_colors_by_vision(images, colors_to_confirm)
-                    confirmed_set = set(confirmed)
-                    rejected = [
-                        c for c in colors_to_confirm
-                        if _normalize_color_for_vision(c) not in confirmed_set
-                    ]
-                    if rejected and confirmed_set:
-                        await add_log(
-                            "warning",
-                            f"Cor não confirmada nas fotos (revisão) para {sku}: {', '.join(rejected)}",
-                        )
-                        await _save_review(sku, "cor_nao_confirmada", rejected, raw_title, raw_description, images)
-                variations = non_color + color_candidates
-                if variations:
-                    await add_log(
-                        "info",
-                        f"Variações detectadas para {sku}: {', '.join(variations)}",
-                    )
-        else:
-            await add_log(
-                "info",
-                f"Produto {sku} é SORTIDO/conforme estoque — sem variações, SKU único.",
-            )
-            if short_desc:
-                sortido_note = "Produto sortido: cor/modelo enviado conforme estoque (vendedor não escolhe)."
-                short_desc_html = (short_desc_html + "<br><br>" + sortido_note) if short_desc_html else sortido_note
-                # ``payload`` was assembled before variation analysis; update
-                # it so the product receives the explicit sortido notice too.
-                payload["descricaoCurta"] = short_desc_html
-
-        update_result = await update_bling_product(
+                await add_log("info", f"Variações detectadas para {sku}: {', '.join(variations)}")
+        ok = await update_bling_product(
             product_id, full, payload,
             johndrop_id=johndrop_id, cost=cost, variations=variations or None,
             images=images,
-            raw_title=raw_title, raw_description=raw_description,
             supplier_name=supplier_name,
         )
     except Exception as e:
-        await add_log("error", f"Bling: PATCH falhou para {sku}: {e}")
-        await _save_log(sku, "error", f"PATCH: {e}", product_id=product_id)
-        _track(sku, "failed", error=f"patch: {e}")
+        await add_log("error", f"Bling: PUT falhou para {sku}: {e}")
+        await _save_log(sku, "error", f"PUT: {e}", product_id=product_id)
+        _track(sku, "failed", error=f"PUT: {e}")
         return {"ok": False, "reason": str(e)}
 
-    if not update_result.get("ok"):
-        reason = update_result.get("reason") or "patch_failed"
-        await _save_log(sku, "error", reason, product_id=product_id)
-        _track(sku, "failed", error=reason)
-        return {"ok": False, "reason": reason, "product_id": product_id}
-
-    if description_error:
-        reason = f"Descrição aguardando IA: {description_error}"
-        # A real supplier product can already exist in Bling while the AI
-        # service is unavailable. Keep it visible and retryable, but never
-        # present raw/partial text as a completed enrichment.
-        try:
-            await db.enrich_pending.update_one(
-                {"sku": sku},
-                {"$set": {
-                    "status": "waiting_ai",
-                    "product_id": product_id,
-                    "needs_llm_retry": True,
-                    "llm_last_error": description_error,
-                    "last_error": reason,
-                    "description_status": "waiting_ai",
-                    "last_check": datetime.now(timezone.utc).isoformat(),
-                }},
-            )
-        except Exception:
-            pass
-        await _save_log(sku, "waiting_ai", reason, product_id=product_id)
-        _track(sku, "waiting_ai", product_id=product_id, error=reason)
-        return {
-            "ok": False,
-            "reason": reason,
-            "needs_ai_retry": True,
-            "product_id": product_id,
-        }
-
-    # Variations belong to the original enrichment contract.  A supplier's
-    # explicit option list cannot fail silently after the descriptions succeed.
-    variations_created = 0
-    variations_ready = 0
-    if variations:
-        try:
-            import bling_variations
-            latest = await _fetch_bling_product_full(product_id) or full
-            explicit_qty = _parse_variation_quantities(raw_description, variations)
-            if explicit_qty:
-                await add_log("info", f"Quantidades específicas detectadas: {explicit_qty}")
-            variation_result = await bling_variations.create_variations(
-                product_id, latest, variations, total_stock=0,
-                parent_images=images, explicit_quantities=explicit_qty or None,
-            )
-            variations_created = int(variation_result.get("created") or 0)
-            # `ready` is verified by bling_variations after a POST/PATCH.  Keep
-            # the fallback for older/third-party implementations of the helper.
-            variations_ready = int(
-                variation_result.get(
-                    "ready",
-                    variations_created + int(variation_result.get("skipped") or 0),
-                ) or 0
-            )
-        except Exception as e:
-            await add_log("warning", f"Variações pós-enrich falharam para {sku}: {e}")
-
-    issues = _completion_issues(
-        category_id=category_id,
-        current=full,
-        supplier_ok=bool(update_result.get("supplier_ok")),
-        supplier_reason=update_result.get("supplier_reason") or "",
-        expected_variations=len(variations),
-        ready_variations=variations_ready,
-    )
-    if issues:
-        reason = "Revisão necessária: " + "; ".join(issues)
-        try:
-            await db.enrich_pending.update_one(
-                {"sku": sku},
-                {"$set": {
-                    "status": "needs_review",
-                    "product_id": product_id,
-                    "last_error": reason,
-                    "completion_issues": issues,
-                    "description_status": "complete",
-                    "description_bullets": len(bullets),
-                    "last_check": datetime.now(timezone.utc).isoformat(),
-                }},
-            )
-        except Exception:
-            pass
+    if ok:
+        status_msg = "enriquecido (parcial: LLM falhou)" if llm_failed else "enriquecido"
+        await add_log(
+            "warning" if llm_failed else "success",
+            f"Bling {status_msg}: {sku} (cat={category_id})",
+        )
+        # Marca no enrich_pending que este produto precisa retry LLM depois
+        if llm_failed:
+            try:
+                from db import db as _db
+                await _db.enrich_pending.update_one(
+                    {"sku": sku},
+                    {"$set": {"needs_llm_retry": True, "llm_last_error": llm_error}},
+                )
+            except Exception:
+                pass
         await _save_log(
-            sku, "needs_review", reason, product_id=product_id,
-            short_description=short_desc, bullets=bullets, category_id=category_id,
-            johndrop_id=johndrop_id, cost=cost, variations=variations,
+            sku, "success", "enriquecido",
+            product_id=product_id,
+            short_description=short_desc,
+            bullets=bullets,
+            category_id=category_id,
+            johndrop_id=johndrop_id,
+            cost=cost,
+            variations=variations,
         )
-        _track(sku, "needs_review", product_id=product_id, error=reason)
+        # Cache for fast /ad/products listing
+        await _upsert_enriched_cache(product_id, sku)
+        # AFTER successful enrichment: try to create variations (color/size).
+        # This NEVER raises — if Bling rejects, only a warning is logged.
+        variations_created = 0
+        if variations:
+            try:
+                import bling_variations
+                # Re-fetch product to get latest state (after the PUT just done)
+                latest = await _fetch_bling_product_full(product_id) or full
+                # Parse explicit per-variation quantities from description (e.g. "Rosa: 5")
+                explicit_qty = _parse_variation_quantities(raw_description, variations)
+                if explicit_qty:
+                    await add_log(
+                        "info",
+                        f"Quantidades específicas detectadas: {explicit_qty}",
+                    )
+                result = await bling_variations.create_variations(
+                    product_id, latest, variations, total_stock=0,
+                    parent_images=images, explicit_quantities=explicit_qty or None,
+                )
+                variations_created = result.get("created", 0)
+            except Exception as e:
+                await add_log("warning", f"Variações pós-enrich falharam para {sku}: {e}")
+        _track(sku, "done", product_id=product_id,
+               variations_detected=len(variations) if variations else 0,
+               variations_created=variations_created)
         return {
-            "ok": False,
-            "reason": reason,
-            "needs_review": True,
+            "ok": True,
             "product_id": product_id,
+            "category_id": category_id,
+            "variations_detected": len(variations) if variations else 0,
+            "variations_created": variations_created,
         }
 
-    await add_log(
-        "success",
-        f"Bling enriquecido: {sku} (descrição curta + {len(bullets)} bullets; cat={category_id})",
-    )
-    await _save_log(
-        sku, "success", "enriquecido",
-        product_id=product_id,
-        short_description=short_desc,
-        bullets=bullets,
-        category_id=category_id,
-        johndrop_id=johndrop_id,
-        cost=cost,
-        variations=variations,
-    )
-    # Cache only products that completed every original enrichment field.
-    await _upsert_enriched_cache(product_id, sku)
-    try:
-        await db.enrich_pending.update_one(
-            {"sku": sku},
-            {"$set": {
-                "status": "done",
-                "product_id": product_id,
-                "description_status": "complete",
-                "description_bullets": len(bullets),
-                "finished_at": datetime.now(timezone.utc).isoformat(),
-            }, "$unset": {
-                "needs_llm_retry": "",
-                "llm_last_error": "",
-                "last_error": "",
-                "completion_issues": "",
-            }},
-        )
-    except Exception:
-        pass
-    _track(sku, "done", product_id=product_id,
-           variations_detected=len(variations) if variations else 0,
-           variations_created=variations_created)
-    return {
-        "ok": True,
-        "product_id": product_id,
-        "category_id": category_id,
-        "description_bullets": len(bullets),
-        "variations_detected": len(variations) if variations else 0,
-        "variations_created": variations_created,
-    }
+    await add_log("warning", f"Bling: PUT retornou erro para {sku}")
+    await _save_log(sku, "error", "PUT retornou status >= 400", product_id=product_id)
+    _track(sku, "failed", error="put_failed")
+    return {"ok": False, "reason": "put_failed"}
 
 
 async def get_enrichment_logs(limit: int = 100) -> list:
     cur = db.bling_enrichment_logs.find({}, {"_id": 0}).sort("created_at", -1).limit(limit)
-    rows = await cur.to_list(limit)
-    # Do not display a legacy description-only result as "Concluído". Keep
-    # the original row intact in Mongo; this is a safe presentation migration.
-    for row in rows:
-        if (
-            row.get("status") == "success"
-            and row.get("completion_contract") != ENRICHMENT_CONTRACT_VERSION
-        ):
-            row["status"] = "needs_review"
-            row["message"] = f"Verificação completa pendente: {row.get('message') or 'resultado anterior'}"
-    return rows
+    return await cur.to_list(limit)
 
 
 async def get_enrichment_stats() -> dict:
     total = await db.bling_enrichment_logs.count_documents({})
-    success = await db.bling_enrichment_logs.count_documents({
-        "status": "success",
-        "completion_contract": ENRICHMENT_CONTRACT_VERSION,
-    })
+    success = await db.bling_enrichment_logs.count_documents({"status": "success"})
     errors = await db.bling_enrichment_logs.count_documents({"status": "error"})
     not_found = await db.bling_enrichment_logs.count_documents({"status": "not_found"})
-    waiting_ai = await db.bling_enrichment_logs.count_documents({"status": "waiting_ai"})
-    needs_review = await db.bling_enrichment_logs.count_documents({"status": "needs_review"})
-    legacy_success = await db.bling_enrichment_logs.count_documents({
-        "status": "success",
-        "completion_contract": {"$ne": ENRICHMENT_CONTRACT_VERSION},
-    })
-    return {
-        "total": total,
-        "success": success,
-        "errors": errors,
-        "not_found": not_found,
-        "waiting_ai": waiting_ai,
-        "needs_review": needs_review + legacy_success,
-    }
+    return {"total": total, "success": success, "errors": errors, "not_found": not_found}

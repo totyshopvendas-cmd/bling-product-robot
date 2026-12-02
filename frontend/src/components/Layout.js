@@ -2,8 +2,9 @@ import { useState, useEffect, useCallback } from "react";
 import { Link, useLocation } from "react-router-dom";
 import {
   LayoutDashboard, Sparkles, Tags, Bot, Package, ScrollText, Settings as SettingsIcon,
-  CircleDot, Power, Menu, X, Layers, ListChecks, List, Share2, Megaphone, CalendarClock, Rocket, Activity as ActivityIcon, RefreshCw, Link2, FileSpreadsheet,
+  CircleDot, Power, Menu, X, Layers, ListChecks, Share2, Megaphone, CalendarClock, Rocket, Activity as ActivityIcon, RefreshCw, Link2, FileSpreadsheet,
 } from "lucide-react";
+import { endpoints } from "@/lib/api";
 import { logger } from "@/lib/logger";
 
 const NAV = [
@@ -11,9 +12,8 @@ const NAV = [
   { to: "/limpeza", icon: Sparkles, label: "Limpeza de Título" },
   { to: "/precos", icon: Tags, label: "Tabela de Preços" },
   { to: "/robo", icon: Bot, label: "Robô JohnDrop" },
-  { to: "/robo-trimpro", icon: Bot, label: "Robô TrimPro" },
+  { to: "/dropper", icon: Package, label: "Robô Dropper" },
   { to: "/shopee", icon: Bot, label: "Robô Shopee" },
-  { to: "/revisar-produtos", icon: List, label: "Revisar Produtos" },
   { to: "/bling", icon: Layers, label: "Enriquecimento Bling" },
   { to: "/bling-lote", icon: ListChecks, label: "Enriquecer em Lote" },
   { to: "/estoque-sync", icon: RefreshCw, label: "Sync Estoque" },
@@ -27,6 +27,10 @@ const NAV = [
   { to: "/logs", icon: ScrollText, label: "Logs" },
   { to: "/configuracoes", icon: SettingsIcon, label: "Configurações" },
 ];
+const CORE_ONLY = process.env.REACT_APP_CORE_ONLY === "true";
+const VISIBLE_NAV = CORE_ONLY
+  ? NAV.filter(({ to }) => ["/", "/robo", "/dropper", "/bling", "/logs", "/configuracoes"].includes(to))
+  : NAV;
 
 const STATUS_POLL_INTERVAL_MS = 4000;
 
@@ -44,9 +48,7 @@ export default function Layout({ children }) {
 
   const fetchStatus = useCallback(async () => {
     try {
-      // endpoints.robotStatus foi removido, agora usamos a API direta
-      const res = await fetch("/api/robot/status");
-      const data = await res.json();
+      const { data } = await endpoints.robotStatus();
       setRobotState(data.state);
     } catch (err) {
       logger.error("Failed to fetch robot status:", err);
@@ -83,7 +85,7 @@ export default function Layout({ children }) {
         </div>
 
         <nav className="flex-1 px-3 py-4 space-y-1">
-          {NAV.map(({ to, icon: Icon, label }) => {
+          {VISIBLE_NAV.map(({ to, icon: Icon, label }) => {
             const active = location.pathname === to;
             return (
               <Link

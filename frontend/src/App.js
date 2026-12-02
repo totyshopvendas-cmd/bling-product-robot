@@ -8,9 +8,8 @@ import Dashboard from "@/pages/Dashboard";
 import TitleCleaner from "@/pages/TitleCleaner";
 import Pricing from "@/pages/Pricing";
 import Robot from "@/pages/Robot";
-import TrimProRobot from "@/pages/TrimProRobot";
+import DropperRobot from "@/pages/DropperRobot";
 import ShopeeRobot from "@/pages/ShopeeRobot";
-import ReviewProducts from "@/pages/ReviewProducts";
 import Logs from "@/pages/Logs";
 import Settings from "@/pages/Settings";
 import BlingEnrichment from "@/pages/BlingEnrichment";
@@ -23,6 +22,9 @@ import CreateAd from "@/pages/CreateAd";
 import Schedule from "@/pages/Schedule";
 import Onboarding from "@/pages/Onboarding";
 import EnrichmentProgress from "@/pages/EnrichmentProgress";
+import CoreDashboard from "@/pages/CoreDashboard";
+
+const CORE_ONLY = process.env.REACT_APP_CORE_ONLY === "true";
 
 function App() {
   return (
@@ -31,13 +33,12 @@ function App() {
       <AuthGate>
       <Layout>
         <Routes>
-          <Route path="/" element={<Dashboard />} />
+          <Route path="/" element={CORE_ONLY ? <CoreDashboard /> : <Dashboard />} />
           <Route path="/limpeza" element={<TitleCleaner />} />
           <Route path="/precos" element={<Pricing />} />
           <Route path="/robo" element={<Robot />} />
-          <Route path="/robo-trimpro" element={<TrimProRobot />} />
+          <Route path="/dropper" element={<DropperRobot />} />
           <Route path="/shopee" element={<ShopeeRobot />} />
-          <Route path="/revisar-produtos" element={<ReviewProducts />} />
           <Route path="/logs" element={<Logs />} />
           <Route path="/bling" element={<BlingEnrichment />} />
           <Route path="/bling-lote" element={<BlingBulkEnrich />} />

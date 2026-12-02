@@ -38,7 +38,7 @@ export default function RobotPage() {
       logger.error("robot status:", err);
     }
     try {
-      const { data: l } = await endpoints.robotLogs(50, "johndrop");
+      const { data: l } = await endpoints.robotLogs(50);
       setLogs(l);
     } catch (err) {
       logger.error("robot logs:", err);
@@ -129,8 +129,7 @@ export default function RobotPage() {
         <h1 className="font-display text-3xl font-bold tracking-tighter">Robô de Cadastro</h1>
         <p className="text-sm text-muted-foreground mt-1 max-w-3xl">
           O robô faz login no JohnDrop, abre o catálogo "Publicar Catálogo / Todos que eu não cadastrei",
-          limpa o título, busca o preço na tabela e cadastra o produto em <strong>Meus Produtos</strong>. Após confirmar,
-          guarda o produto no histórico para nunca cadastrá-lo novamente.
+          limpa o título, busca o preço na tabela e cadastra o produto em <strong>Meus Produtos</strong>.
         </p>
         <p className="text-xs text-amber-700 mt-2 max-w-3xl">
           ⚠️ Por padrão começa em <strong>MODO TESTE (Dry-Run)</strong> — só simula sem cadastrar.

@@ -15,6 +15,7 @@ from typing import List, Optional
 
 import bling_service
 from robot_service import add_log
+from image_safety import bling_image_links
 
 
 SIZE_HINTS = re.compile(
@@ -43,50 +44,6 @@ def _attribute_kind(name: str) -> str:
     return "Tamanho" if SIZE_HINTS.match(name.strip()) else "Cor"
 
 
-def _variation_key(name: str) -> str:
-    """Normalise a variation label for matching supplier text to Bling data."""
-    # Bling returns labels such as ``Cor:Branco`` while the JohnDrop description
-    # contains just ``Branco``.
-    label = (name or "").split(":", 1)[-1]
-    return re.sub(r"\s+", " ", label).strip().casefold()
-
-
-def _build_stock_plan(
-    total_stock: int, variation_names: List[str], explicit_quantities: Optional[dict] = None,
-) -> dict:
-    """Return the absolute stock that each child variation must receive.
-
-    An explicit value always wins. In particular, ``Cinza Escuro (ESGOTADO)``
-    becomes ``{"Cinza Escuro": 0}``, so the child is created and intentionally
-    receives zero units. The stock left after explicit values is divided only
-    among the other children.
-    """
-    explicit: dict = {}
-    for name, qty in (explicit_quantities or {}).items():
-        try:
-            explicit[_variation_key(name)] = max(0, int(qty))
-        except (TypeError, ValueError):
-            continue
-
-    plan: dict = {}
-    remaining: List[str] = []
-    explicit_total = 0
-    for name in variation_names:
-        key = _variation_key(name)
-        if key in explicit:
-            plan[name] = explicit[key]
-            explicit_total += explicit[key]
-        else:
-            remaining.append(name)
-
-    available = max(0, int(total_stock or 0) - explicit_total)
-    if remaining:
-        each, remainder = divmod(available, len(remaining))
-        for index, name in enumerate(remaining):
-            plan[name] = each + (1 if index < remainder else 0)
-    return plan
-
-
 async def create_variations(
     parent_id: int,
     parent_current: Optional[dict],
@@ -97,33 +54,32 @@ async def create_variations(
 ) -> dict:
     """Create variations on a Bling parent. Single PATCH call.
 
-    Returns {created, skipped, ready, per_child_stock}. ``ready`` is the
-    verified total among the requested options: newly created children plus
-    children that were already present before an idempotent retry.
+    Returns {created, per_child_stock}.
 
-    If `parent_images` is given (URLs from JohnDrop), each child variation will
-    receive a copy of those images via a follow-up PATCH using `imagensURL`.
+    `parent_images` is retained for compatibility with callers, but it is never
+    trusted as a media source. Child images are copied only after re-reading
+    URLs currently stored on the parent product in Bling.
 
     If `explicit_quantities` is given (e.g. {"Rosa": 5, "Azul": 3}), each variation
     receives its specified amount. Variations not in the dict receive the equal
     split of remaining stock (Regra de Distribuição Balanceada).
     """
     if not variations:
-        return {"created": 0, "skipped": 0, "ready": 0, "per_child_stock": 0}
+        return {"created": 0, "per_child_stock": 0}
 
     # Fetch current parent state (we need name, code, price)
     if not parent_current:
         r = await bling_service.bling_request("GET", f"/produtos/{parent_id}")
         if r.status_code >= 400:
             await add_log("warning", f"Variações pid={parent_id}: produto não encontrado")
-            return {"created": 0, "skipped": 0, "ready": 0, "per_child_stock": 0}
+            return {"created": 0, "per_child_stock": 0}
         parent_current = (r.json() or {}).get("data") or {}
 
     parent_name = (parent_current.get("nome") or "").strip()
     parent_sku = (parent_current.get("codigo") or "").strip()
     parent_price = parent_current.get("preco") or 0
     if not parent_sku:
-        return {"created": 0, "skipped": 0, "ready": 0, "per_child_stock": 0}
+        return {"created": 0, "per_child_stock": 0}
 
     # READ parent's CURRENT stock so we can redistribute when total_stock isn't given.
     # Important: JohnDrop syncs the product to Bling in TWO phases — the product
@@ -152,10 +108,6 @@ async def create_variations(
             existing_names.add(nome_var.strip().lower())
 
     new_vars: List[dict] = []
-    # Keep the supplier-facing option name alongside the API payload. The Bling
-    # response may omit ``nomeVariacao``, so this gives us a reliable fallback
-    # for assigning stock to the correct child in request order.
-    new_names: List[str] = []
     skipped = 0
     for raw_name in variations:
         clean = (raw_name or "").strip()
@@ -168,7 +120,6 @@ async def create_variations(
             continue
         sigla = _variation_sigla(clean)
         child_sku = f"{parent_sku}-{sigla}" if parent_sku else ""
-        new_names.append(clean)
         new_vars.append({
             "nome": f"{parent_name} {clean}"[:120],
             "codigo": child_sku,
@@ -185,12 +136,7 @@ async def create_variations(
         })
 
     if not new_vars:
-        return {
-            "created": 0,
-            "skipped": skipped,
-            "ready": skipped,
-            "per_child_stock": 0,
-        }
+        return {"created": 0, "per_child_stock": 0, "skipped": skipped}
 
     # Single PATCH — formato change + variations in one shot
     is_already_v = (parent_current.get("formato") or "").upper() == "V"
@@ -205,131 +151,105 @@ async def create_variations(
         )
     except Exception as e:
         await add_log("warning", f"Variações pid={parent_id}: erro de rede — {e}")
-        return {"created": 0, "skipped": skipped, "ready": skipped, "per_child_stock": 0}
+        return {"created": 0, "per_child_stock": 0}
 
     if resp.status_code >= 400:
         await add_log(
             "warning",
             f"Variações pid={parent_id}: Bling rejeitou (HTTP {resp.status_code}) — {resp.text[:500]}",
         )
-        return {"created": 0, "skipped": skipped, "ready": skipped, "per_child_stock": 0}
+        return {"created": 0, "per_child_stock": 0}
 
-    saved: List[dict] = []
-    try:
-        body = resp.json() or {}
-        saved = ((body.get("data") or {}).get("variations") or {}).get("saved") or []
-    except Exception:
-        # A successful HTTP response without JSON is not enough evidence to
-        # count children as ready. The parent read below is the source of truth.
-        saved = []
-
-    # Resolve each newly saved child to the exact option name found in the
-    # supplier description. ``nomeVariacao`` is preferred, and request order
-    # is only a fallback for Bling responses that return child IDs alone.
-    name_to_id: dict = {}
+    created = 0
     saved_ids: List[int] = []
-    for index, item in enumerate(saved):
-        sid = item.get("id")
-        if not sid:
-            continue
-        saved_ids.append(sid)
-        response_name = item.get("nomeVariacao") or item.get("variacao") or ""
-        for label in (response_name, new_names[index] if index < len(new_names) else ""):
-            key = _variation_key(label)
-            if key:
-                name_to_id[key] = sid
+    try:
+        body = resp.json()
+        vinfo = (body.get("data") or {}).get("variations") or {}
+        saved = vinfo.get("saved") or []
+        created = len(saved)
+        saved_ids = [s["id"] for s in saved if s.get("id")]
+    except Exception:
+        created = len(new_vars)
 
-    # A few Bling responses acknowledge the PATCH but omit variation names or
-    # all ``saved`` entries. Re-read the parent whenever the response did not
-    # prove every requested child exists; never mark an unverified child ready.
-    target_keys = {_variation_key(name) for name in new_names}
-    if not target_keys.issubset(name_to_id):
-        try:
-            refreshed_response = await bling_service.bling_request("GET", f"/produtos/{parent_id}")
-            if refreshed_response.status_code < 400:
-                refreshed = (refreshed_response.json() or {}).get("data") or {}
-                for child in refreshed.get("variacoes") or []:
-                    sid = child.get("id")
-                    label = ((child.get("variacao") or {}).get("nome") or "")
-                    key = _variation_key(label)
-                    if sid and key in target_keys:
-                        name_to_id[key] = sid
-        except Exception:
-            pass
+    # Build map: saved variation id → its name (Rosa, Azul, P, M etc) from the response
+    name_to_id: dict = {}
+    try:
+        body_data = (resp.json() or {}).get("data") or {}
+        for s in (body_data.get("variations") or {}).get("saved") or []:
+            sid = s.get("id")
+            nome_var = s.get("nomeVariacao") or ""
+            # nomeVariacao format: "Cor:Rosa" → take after the colon
+            label = nome_var.split(":", 1)[-1].strip() if ":" in nome_var else nome_var.strip()
+            if sid and label:
+                name_to_id[label] = sid
+    except Exception:
+        pass
 
-    # A child is counted only after an ID is confirmed. This makes retries
-    # idempotent and prevents a 200/PATCH acknowledgement from becoming a false
-    # "done" outcome when Bling did not actually create all variations.
-    child_names = [name for name in new_names if _variation_key(name) in name_to_id]
-    created = len(child_names)
-    ready = skipped + created
-    saved_ids = list(dict.fromkeys(
-        name_to_id[_variation_key(name)] for name in child_names
-    ))
-
-    # Build a complete absolute-stock plan. E.g. with total=12, Branco and
-    # Cinza Escuro (ESGOTADO), it produces Branco=12 and Cinza Escuro=0.
-    stock_by_variation = _build_stock_plan(total_stock, child_names, explicit_quantities)
+    # Distribute stock — explicit quantities first (including ZEROS for out-of-stock),
+    # then equal split for the remaining ones.
     per_child = 0
-    if stock_by_variation:
-        per_child = min(stock_by_variation.values())
-        for name, qty in stock_by_variation.items():
-            await _set_children_stock([name_to_id[_variation_key(name)]], qty)
-    elif saved_ids:
-        await add_log(
-            "warning",
-            f"Variações pid={parent_id}: Bling não retornou IDs suficientes para distribuir estoque",
-        )
-
-    # After distributing, ZERO the parent's stock — Bling tracks parent + children
-    # as separate totals. If we don't zero the parent, the dashboard shows DOUBLE.
-    if stock_by_variation and total_stock and total_stock > 0:
-        dep_id = await _get_default_deposito_id()
-        if dep_id:
-            try:
-                await bling_service.bling_request(
-                    "POST", "/estoques",
-                    json={
-                        "produto": {"id": parent_id},
-                        "deposito": {"id": dep_id},
-                        "operacao": "B",
-                        "quantidade": 0,
-                        "observacoes": "Pai zerado — estoque vive nas variações",
-                    },
-                )
-            except Exception:
-                pass
-
-    # Copy parent images onto each child variation so the Bling listing shows
-    # a thumbnail for each variation. We RE-FETCH the parent here so we can pull
-    # the freshly-hosted Bling URLs (after our PATCH uploaded them) instead of
-    # the original JohnDrop S3 presigned URLs (Bling rejects external URLs in
-    # variation children with HTTP 500).
     if saved_ids:
-        urls_to_copy = parent_images or []
+        explicit_map = explicit_quantities or {}
+        remaining_ids = list(saved_ids)
+        for var_name, qty in explicit_map.items():
+            sid = name_to_id.get(var_name)
+            if not sid:
+                continue
+            qty_int = max(0, int(qty))
+            # Apply absolute (including 0 to ensure out-of-stock variations show 0)
+            await _set_children_stock([sid], qty_int)
+            if sid in remaining_ids:
+                remaining_ids.remove(sid)
+        # Equal split between the ones NOT explicitly quantified
+        if total_stock and total_stock > 0 and remaining_ids:
+            per_child = total_stock // len(remaining_ids)
+            remainder = total_stock - per_child * len(remaining_ids)
+            for i, sid in enumerate(remaining_ids):
+                qty = per_child + (1 if i < remainder else 0)
+                await _set_children_stock([sid], qty)
+
+        # After distributing, ZERO the parent's stock — Bling tracks parent + children
+        # as separate totals. If we don't zero the parent, the dashboard shows DOUBLE.
+        if total_stock and total_stock > 0:
+            dep_id = await _get_default_deposito_id()
+            if dep_id:
+                try:
+                    await bling_service.bling_request(
+                        "POST", "/estoques",
+                        json={
+                            "produto": {"id": parent_id},
+                            "deposito": {"id": dep_id},
+                            "operacao": "B",
+                            "quantidade": 0,
+                            "observacoes": "Pai zerado — estoque vive nas variações",
+                        },
+                    )
+                except Exception:
+                    pass
+
+    # Copy parent images onto each child variation only from the current Bling
+    # response. Never fall back to parent_images: callers may still pass the
+    # legacy argument, but it could contain supplier URLs.
+    if saved_ids:
+        urls_to_copy: List[str] = []
         try:
             r = await bling_service.bling_request("GET", f"/produtos/{parent_id}")
             if r.status_code < 400:
                 refreshed = (r.json() or {}).get("data") or {}
-                imgs = (refreshed.get("midia") or {}).get("imagens") or {}
-                internal = [(i.get("link") or "") for i in (imgs.get("internas") or []) if i.get("link")]
-                if internal:
-                    urls_to_copy = internal[:12]
+                urls_to_copy = bling_image_links(refreshed)[:12]
         except Exception:
             pass
-        await _copy_images_to_children(saved_ids, urls_to_copy)
+        if urls_to_copy:
+            await _copy_images_to_children(saved_ids, urls_to_copy)
+        else:
+            await add_log("info", f"Variações pid={parent_id}: sem imagem segura no Bling; cópia ignorada")
 
     flat = ", ".join(variations[:6]) + ("…" if len(variations) > 6 else "")
     await add_log(
         "success",
         f"Variações criadas pid={parent_id}: {created} ({flat}) — estoque/variação: {per_child}",
     )
-    return {
-        "created": created,
-        "skipped": skipped,
-        "ready": ready,
-        "per_child_stock": per_child,
-    }
+    return {"created": created, "per_child_stock": per_child, "skipped": skipped}
 
 
 _DEPOSITO_CACHE: dict = {"id": None, "checked": False}
@@ -544,10 +464,18 @@ async def _copy_images_to_children(child_ids: List[int], image_urls: List[str]) 
                 "PATCH", f"/produtos/{cid}",
                 json={"midia": {"imagens": {"imagensURL": payload_imgs}}},
             )
-            if r.status_code < 400:
+            if r.status_code >= 400:
+                failures.append(f"{cid}:HTTP{r.status_code}")
+                continue
+            # HTTP 2xx alone is not proof that Bling persisted the media.
+            # Re-read the child and count success only when at least one of the
+            # requested links is visible in the response.
+            verify = await bling_service.bling_request("GET", f"/produtos/{cid}")
+            saved_links = set(bling_image_links((verify.json() or {}).get("data") or {})) if verify.status_code < 400 else set()
+            if saved_links.intersection(dedup_urls):
                 ok += 1
             else:
-                failures.append(f"{cid}:HTTP{r.status_code}")
+                failures.append(f"{cid}:imagem não confirmada")
         except Exception as e:
             failures.append(f"{cid}:{type(e).__name__}")
     if ok:
