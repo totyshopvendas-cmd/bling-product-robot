@@ -479,11 +479,11 @@ def test_read_only_catalog_review_only_confirms_absence_for_an_explicit_source_u
     }
 
 
-def test_both_read_only_catalog_review_routes_are_exposed_without_a_panel_change():
+def test_only_johndrop_read_only_catalog_review_route_is_exposed():
     routes = {route.path for route in server.app.routes}
 
     assert "/api/robot/submission-review/check" in routes
-    assert "/api/trimpro/submission-review/check" in routes
+    assert "/api/trimpro/submission-review/check" not in routes
 
 
 @pytest.mark.parametrize("bot_module", [johndrop_bot, trimpro_bot])

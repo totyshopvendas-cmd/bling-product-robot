@@ -14,7 +14,6 @@ const STATUS_META = {
 };
 
 const SOURCE_LABEL = {
-  trimpro_bot: "TrimPro",
   johndrop_bot: "JohnDrop",
   manual_johndrop: "JohnDrop manual",
 };
@@ -79,7 +78,7 @@ export default function EnrichQueuePage() {
             <Clock className="h-6 w-6" /> Fila de Enriquecimento
           </h1>
           <p className="text-sm text-muted-foreground mt-1">
-            Produtos cadastrados pelos robôs JohnDrop e TrimPro aguardando sincronização para o Bling. Só são concluídos quando imagens, descrições, categoria, fornecedor e variações obrigatórias estiverem prontos. “Aguardando IA” e “Revisar dados” não são produto concluído.
+            Produtos cadastrados pelo JohnDrop aguardando sincronização para o Bling. Só são concluídos quando imagens, descrições, categoria, fornecedor e variações obrigatórias estiverem prontos. “Aguardando IA” e “Revisar dados” não são produto concluído.
           </p>
         </div>
         <div className="flex gap-2">
@@ -103,7 +102,7 @@ export default function EnrichQueuePage() {
 
       {data.items.length === 0 ? (
         <div className="rounded-sm border border-border bg-white p-10 text-center text-muted-foreground" data-testid="empty-queue">
-          Nenhum produto na fila. Cadastre produtos pelos robôs JohnDrop ou TrimPro e eles aparecerão aqui.
+          Nenhum produto na fila. Cadastre produtos pelo JohnDrop e eles aparecerão aqui.
         </div>
       ) : (
         <div className="rounded-sm border border-border bg-white overflow-hidden">

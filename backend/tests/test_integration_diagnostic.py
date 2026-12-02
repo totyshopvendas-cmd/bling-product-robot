@@ -103,12 +103,6 @@ def test_johndrop_diagnostic_endpoint_delegates_without_starting_robot(monkeypat
     assert asyncio.run(server.johndrop_integration_diagnostic()) == expected
 
 
-def test_trimpro_diagnostic_endpoint_delegates_without_starting_robot(monkeypatch):
-    expected = {"ok": True, "supplier": "trimpro", "snapshot": {"controls": []}}
-
-    async def diagnostic():
-        return expected
-
-    monkeypatch.setattr(server.trimpro_bot, "diagnose_integration_controls", diagnostic)
-
-    assert asyncio.run(server.trimpro_integration_diagnostic()) == expected
+def test_removed_supplier_diagnostic_endpoint_is_not_exposed():
+    routes = {route.path for route in server.app.routes}
+    assert "/api/trimpro/integration-diagnostic" not in routes

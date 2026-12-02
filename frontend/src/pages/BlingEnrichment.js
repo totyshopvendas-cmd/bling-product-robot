@@ -88,7 +88,7 @@ export default function BlingEnrichmentPage() {
         <div className="label-overline mb-1">Bling ERP</div>
         <h1 className="font-display text-3xl font-bold tracking-tighter">Enriquecimento de Produtos</h1>
         <p className="text-sm text-muted-foreground mt-1 max-w-3xl">
-          Após cada cadastro confirmado no JohnDrop ou TrimPro, o produto aparece automaticamente no Bling. O sistema então
+          Após cada cadastro confirmado no JohnDrop, o produto aparece automaticamente no Bling. O sistema então
           gera <strong>descrição curta</strong>, <strong>6 ou 8 bullets técnicos</strong>, categoria, marca, fornecedor e variações reais. Só é concluído quando todas as etapas obrigatórias estiverem completas.
         </p>
       </div>
@@ -188,7 +188,7 @@ export default function BlingEnrichmentPage() {
         <div className="divide-y divide-border" data-testid="enrichment-logs">
           {logs.length === 0 ? (
             <div className="px-6 py-12 text-sm text-muted-foreground text-center">
-              Nenhum enriquecimento ainda. Rode JohnDrop ou TrimPro em modo REAL — após cada cadastro confirmado, o produto será enriquecido aqui.
+              Nenhum enriquecimento ainda. Rode o JohnDrop em modo REAL — após cada cadastro confirmado, o produto será enriquecido aqui.
             </div>
           ) : (
             logs.map((l) => {
