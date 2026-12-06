@@ -185,6 +185,55 @@ def test_per_sku_check_protects_variation_sharing_parent_photos_and_flags_missin
     assert plan["missing_photo_products"][0]["skus_without_photos"][0]["sku"] == "CAM-01-PRETO"
 
 
+def test_structural_plan_keeps_parent_and_targets_every_variation_image():
+    async def fake_fp(img):
+        return {"sha256": str(img["anexo_id"]), "dhash": "", "size": 1}
+
+    product = {
+        "id": 7001,
+        "codigo": "KIT-01",
+        "nome": "Kit",
+        "formato": "V",
+        "midia": {"imagens": {"internas": [
+            {"link": "https://cdn/pai-a.jpg", "anexo": {"id": 11}},
+        ]}},
+        "variacoes": [{
+            "id": 7002,
+            "codigo": "KIT-01-A",
+            "nome": "Kit Azul",
+            "variacao": {"nome": "Cor: Azul"},
+            "midia": {"imagens": {"internas": [
+                {"link": "https://cdn/var-a.jpg", "anexo": {"id": 21}},
+                {"link": "https://cdn/var-b.jpg", "anexo": {"id": 22}},
+            ]}},
+        }],
+    }
+    result = asyncio.run(bic.analyze_product_images(product, fingerprint_fn=fake_fp))
+    plan = bic.finalize_scan_plan([result])
+    assert plan["parent_protected_anexo_ids"] == [11]
+    assert {x["anexo_id"] for x in plan["structure_targets"]} == {21, 22}
+
+
+def test_structural_browser_script_does_not_delete_parent_images(monkeypatch):
+    async def fake_scan(_scan_id=None):
+        return {
+            "scan_id": "scan_structure",
+            "parent_protected_anexo_ids": [100],
+            "parent_protected_filenames": ["pai.jpg"],
+            "structure_targets": [
+                {"product_id": 12, "parent_id": 10, "sku": "SKU-V-A", "anexo_id": 100},
+                {"product_id": 12, "parent_id": 10, "sku": "SKU-V-A", "anexo_id": 200},
+            ],
+        }
+
+    monkeypatch.setattr(bic, "get_latest_scan_full", fake_scan)
+    res = asyncio.run(bic.generate_browser_cleanup_script(mode="structure"))
+    assert res["ok"] is True
+    assert res["count"] == 1
+    assert "200" in res["script"]
+    assert "100" not in res["script"]
+
+
 def test_browser_cleanup_script_includes_only_unprotected_duplicate_ids(monkeypatch):
     async def fake_scan(_scan_id=None):
         return {

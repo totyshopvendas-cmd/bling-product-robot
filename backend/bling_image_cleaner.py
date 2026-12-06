@@ -25,6 +25,7 @@ import httpx
 from PIL import Image
 
 import bling_service
+import bling_image_export
 from db import db
 from robot_service import add_log
 
@@ -275,6 +276,9 @@ async def analyze_product_images(
         for x in parent_kept
     ]
     all_duplicates: List[dict] = list(parent_dups)
+    # Plano separado do modo "duplicatas": produtos simples removem apenas
+    # cópias internas; pais com variações removem todas as fotos das filhas.
+    structure_cleanup: List[dict] = list(parent_dups) if formato != "V" else []
 
     # 2. Analyze every variation child
     children = product.get("variacoes") or []
@@ -287,6 +291,22 @@ async def analyze_product_images(
         clone_info = bool((var_meta.get("produtoPai") or {}).get("cloneInfo"))
 
         child_imgs = _extract_internal_images(child)
+        if formato == "V":
+            for img in child_imgs:
+                structure_cleanup.append({
+                    "product_id": cid,
+                    "parent_id": pid,
+                    "sku": c_sku,
+                    "nome": c_nome or f"{nome} ({var_label})",
+                    "variation_label": var_label,
+                    "is_variation": True,
+                    "clone_info": clone_info,
+                    "anexo_id": img.get("anexo_id"),
+                    "filename": img.get("filename"),
+                    "thumb": img.get("thumb"),
+                    "ordem": img.get("ordem"),
+                    "reason": "imagem_de_variacao_remover",
+                })
         if not child_imgs:
             galleries.append({
                 "entity_id": cid,
@@ -407,7 +427,17 @@ async def analyze_product_images(
         "kept_count": total_images - len(all_duplicates),
         "duplicate_count": len(all_duplicates),
         "protected": all_protected,
+        "parent_protected": [
+            {
+                "product_id": pid,
+                "anexo_id": x["anexo_id"],
+                "filename": x["filename"],
+                "thumb": x["thumb"],
+            }
+            for x in parent_kept
+        ],
         "duplicates": all_duplicates,
+        "structure_cleanup": structure_cleanup,
         "galleries": galleries,
     }
 
@@ -421,8 +451,15 @@ def finalize_scan_plan(product_results: List[dict]) -> dict:
     """
     protected_anexo_ids: Set[int] = set()
     protected_filenames: Set[str] = set()
+    parent_protected_anexo_ids: Set[int] = set()
+    parent_protected_filenames: Set[str] = set()
 
     for res in product_results:
+        for p in res.get("parent_protected") or []:
+            if p.get("anexo_id") is not None:
+                parent_protected_anexo_ids.add(int(p["anexo_id"]))
+            if p.get("filename"):
+                parent_protected_filenames.add(p["filename"])
         for p in res.get("protected") or []:
             if p.get("anexo_id") is not None:
                 protected_anexo_ids.add(int(p["anexo_id"]))
@@ -430,10 +467,12 @@ def finalize_scan_plan(product_results: List[dict]) -> dict:
                 protected_filenames.add(p["filename"])
 
     safe_duplicates: List[dict] = []
+    structure_targets: List[dict] = []
     seen_dup_anexo_ids: Set[int] = set()
     cleaned_products: List[dict] = []
 
     for res in product_results:
+        structure_targets.extend(res.get("structure_cleanup") or [])
         prod_safe_dups: List[dict] = []
         for dup in res.get("duplicates") or []:
             aid = dup.get("anexo_id")
@@ -477,7 +516,10 @@ def finalize_scan_plan(product_results: List[dict]) -> dict:
     return {
         "protected_anexo_ids": sorted(protected_anexo_ids),
         "protected_filenames": sorted(protected_filenames),
+        "parent_protected_anexo_ids": sorted(parent_protected_anexo_ids),
+        "parent_protected_filenames": sorted(parent_protected_filenames),
         "duplicates": safe_duplicates,
+        "structure_targets": structure_targets,
         "affected_products": affected,
         "missing_photo_products": missing_photo_products,
         "skus_checked": sum(p["skus_checked"] for p in cleaned_products),
@@ -513,7 +555,15 @@ async def _persist_state() -> None:
 async def get_latest_scan_summary() -> Optional[dict]:
     doc = await db.image_cleaner_scans.find_one(
         {"include_redundant_children": {"$ne": True}},
-        {"_id": 0, "protected_anexo_ids": 0, "protected_filenames": 0, "duplicates": 0},
+        {
+            "_id": 0,
+            "protected_anexo_ids": 0,
+            "protected_filenames": 0,
+            "parent_protected_anexo_ids": 0,
+            "parent_protected_filenames": 0,
+            "duplicates": 0,
+            "structure_targets": 0,
+        },
         sort=[("finished_at", -1)],
     )
     return doc
@@ -540,6 +590,7 @@ async def generate_browser_cleanup_script(
     product_ids: Optional[List[int]] = None,
     max_deletes: int = 500,
     batch_size: int = 20,
+    mode: str = "duplicates",
 ) -> dict:
     """Build a safe JS snippet that runs inside the user's already-logged-in Bling
     Gerenciador de arquivos tab and deletes ONLY exact duplicate images via
@@ -558,11 +609,22 @@ async def generate_browser_cleanup_script(
     if not scan:
         return {"ok": False, "error": "Execute primeiro o Passo 1 (Analisar Imagens Repetidas)."}
 
-    protected_ids: Set[int] = set(int(x) for x in (scan.get("protected_anexo_ids") or []) if x is not None)
-    protected_keys: Set[str] = {
-        k for k in (_normalize_s3_key(x) for x in (scan.get("protected_filenames") or [])) if k
-    }
-    raw_dups: List[dict] = list(scan.get("duplicates") or [])
+    structure_mode = (mode or "duplicates").casefold() == "structure"
+    if structure_mode:
+        # In structure mode child images are deliberately targets, so the
+        # normal all-SKU shield would incorrectly protect them. Only parent
+        # gallery images form the immutable shield here.
+        protected_ids: Set[int] = set(int(x) for x in (scan.get("parent_protected_anexo_ids") or []) if x is not None)
+        protected_keys: Set[str] = {
+            k for k in (_normalize_s3_key(x) for x in (scan.get("parent_protected_filenames") or [])) if k
+        }
+        raw_dups: List[dict] = list(scan.get("structure_targets") or [])
+    else:
+        protected_ids = set(int(x) for x in (scan.get("protected_anexo_ids") or []) if x is not None)
+        protected_keys = {
+            k for k in (_normalize_s3_key(x) for x in (scan.get("protected_filenames") or [])) if k
+        }
+        raw_dups = list(scan.get("duplicates") or [])
     if product_ids:
         allowed_str = {str(x) for x in product_ids}
         raw_dups = [
@@ -880,6 +942,7 @@ async def run_duplicate_scan(
     )
 
     product_results: List[dict] = []
+    export_records: List[dict] = []
     reached_end_of_catalog = False
     fp_cache: Dict[str, dict] = {}
     dl_sem = asyncio.Semaphore(DOWNLOAD_CONCURRENCY)
@@ -966,6 +1029,16 @@ async def run_duplicate_scan(
                     full_data = (full_resp.json() or {}).get("data") or {}
                     if not full_data:
                         continue
+                    # Export only the parent gallery for variation products and
+                    # the own gallery for simple products; never export child
+                    # variation images.
+                    export_records.append({
+                        "product_id": full_data.get("id") or pid,
+                        "sku": (full_data.get("codigo") or "").strip(),
+                        "nome": (full_data.get("nome") or "").strip(),
+                        "formato": (full_data.get("formato") or "S").upper(),
+                        "images": _extract_internal_images(full_data),
+                    })
                     res = await analyze_product_images(
                         full_data,
                         fingerprint_fn=_fp_fn,
@@ -1031,10 +1104,20 @@ async def run_duplicate_scan(
             "missing_photo_products_count": len(plan["missing_photo_products"]),
             "missing_photo_products": plan["missing_photo_products"],
             "duplicates": plan["duplicates"],
+            "structure_targets": plan.get("structure_targets") or [],
+            "structure_target_count": len(plan.get("structure_targets") or []),
+            "export_products_count": len(export_records),
             "protected_anexo_ids": plan["protected_anexo_ids"],
             "protected_filenames": plan["protected_filenames"],
+            "parent_protected_anexo_ids": plan.get("parent_protected_anexo_ids") or [],
+            "parent_protected_filenames": plan.get("parent_protected_filenames") or [],
         }
         await db.image_cleaner_scans.insert_one(scan_doc)
+
+        if is_complete_catalog and export_records:
+            # The scan remains complete/read-only; the archive is built in the
+            # background so the panel can show progress without blocking the API.
+            asyncio.create_task(bling_image_export.build_image_export(export_records, scan_id))
 
         _SCAN_STATE.update({
             "running": False,

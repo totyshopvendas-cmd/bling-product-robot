@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { toast } from "sonner";
 import {
-  ImageOff, Search, Play, Square, ShieldCheck, Copy, Check, ExternalLink,
+  ImageOff, Search, Play, Square, ShieldCheck, Copy, Check, ExternalLink, Download,
   Loader2, CheckCircle2, AlertTriangle, RefreshCw, Plug, ChevronDown, Trash2,
 } from "lucide-react";
 import { api } from "@/lib/api";
@@ -12,9 +12,9 @@ const BLING_FILES_MANAGER_URL = "https://www.bling.com.br/anexos.gerenciador.php
 
 export default function ImageCleanerPage() {
   // Passo 1: Análise somente leitura via API Bling
-  const [scope, setScope] = useState("variations");
+  const [scope, setScope] = useState("all");
   const [skuFilter, setSkuFilter] = useState("");
-  const [maxProducts, setMaxProducts] = useState(200);
+  const [maxProducts, setMaxProducts] = useState(0);
 
   // Estado ao vivo
   const [scanState, setScanState] = useState(null);
@@ -27,7 +27,7 @@ export default function ImageCleanerPage() {
   const [selectedProducts, setSelectedProducts] = useState(new Set());
 
   // Passo 2: Comando pronto por anexo_id (sem senha / sem 2FA)
-  const [maxDeletes, setMaxDeletes] = useState(500);
+  const [maxDeletes, setMaxDeletes] = useState(5000);
   const [generatingScript, setGeneratingScript] = useState(false);
   const [scriptData, setScriptData] = useState(null);
   const [copied, setCopied] = useState(false);
@@ -37,6 +37,7 @@ export default function ImageCleanerPage() {
   const [blingUser, setBlingUser] = useState("");
   const [blingPass, setBlingPass] = useState("");
   const [cleanupState, setCleanupState] = useState(null);
+  const [exportState, setExportState] = useState(null);
 
   const pollRef = useRef(null);
   const lastScanIdRef = useRef(null);
@@ -59,6 +60,7 @@ export default function ImageCleanerPage() {
       const { data } = await api.get("/bling/image-cleaner/status");
       setScanState(data?.scan || null);
       setCleanupState(data?.cleanup || null);
+      setExportState(data?.export || null);
       setLatestScan(data?.latest_scan || null);
       if (typeof data?.bling_api_connected === "boolean") {
         setBlingApiConnected(data.bling_api_connected);
@@ -144,14 +146,15 @@ export default function ImageCleanerPage() {
     }
   };
 
-  const generateAndCopyScript = async () => {
+  const generateAndCopyScript = async (mode = "structure") => {
     setGeneratingScript(true);
     try {
       const pids = selectedProducts.size > 0 ? Array.from(selectedProducts) : null;
       const { data } = await api.post("/bling/image-cleaner/browser-script", {
         scan_id: latestScan?.scan_id || null,
         product_ids: pids,
-        max_deletes: Number(maxDeletes) || 500,
+        max_deletes: Number(maxDeletes) || 5000,
+        mode,
       });
       if (!data?.ok) {
         toast.error(data?.error || "Não foi possível gerar o comando");
@@ -164,7 +167,7 @@ export default function ImageCleanerPage() {
       }
       const okCopy = await copyText(data.script);
       if (okCopy) {
-        toast.success(`Comando copiado com ${data.count} IDs repetidos! Agora cole no Console do Bling.`);
+        toast.success(`Comando copiado com ${data.count} imagens para a limpeza! Agora cole no Console do Bling.`);
       } else {
         toast.info(`Comando pronto com ${data.count} IDs repetidos — copie na caixa abaixo.`);
       }
@@ -188,7 +191,7 @@ export default function ImageCleanerPage() {
         scan_id: latestScan?.scan_id || null,
         product_ids: pids,
         dry_run: false,
-        max_deletes: Number(maxDeletes) || 500,
+        max_deletes: Number(maxDeletes) || 5000,
       });
       if (data?.ok) {
         toast.success("Limpeza via servidor iniciada");
@@ -219,6 +222,8 @@ export default function ImageCleanerPage() {
   const skusWithoutPhotos = scanRunning
     ? (scanState?.skus_without_photos ?? 0)
     : (latestScan?.skus_without_photos ?? 0);
+  const exportRunning = Boolean(exportState?.running);
+  const exportReady = exportState?.phase === "done" && Boolean(exportState?.file_name);
 
   return (
     <div className="space-y-6 max-w-6xl">
@@ -230,8 +235,8 @@ export default function ImageCleanerPage() {
             Limpeza de Imagens Repetidas
           </h1>
           <p className="text-sm text-zinc-600 mt-1">
-            Encontra fotos duplicadas ou triplicadas <strong>dentro do mesmo SKU</strong> usando sua API do Bling e apaga
-            apenas as cópias extras pelo ID exato — sem mexer nas fotos únicas das variações.
+            Exporta primeiro as fotos dos produtos pai e simples, depois prepara a limpeza das fotos das variações e das
+            cópias repetidas dos produtos simples.
           </p>
         </div>
 
@@ -277,8 +282,8 @@ export default function ImageCleanerPage() {
               disabled={scanRunning}
               className="w-full h-10 rounded-md border border-zinc-300 bg-white px-2.5 text-sm"
             >
-              <option value="variations">Produtos com Variações</option>
-              <option value="all">Todos os Produtos</option>
+              <option value="all">Catálogo Completo (pais e simples)</option>
+              <option value="variations">Somente Produtos com Variações</option>
             </select>
           </div>
 
@@ -333,9 +338,9 @@ export default function ImageCleanerPage() {
         <div className="text-xs text-emerald-800 bg-emerald-50/70 border border-emerald-200 rounded-md px-3 py-2 flex items-start gap-2">
           <ShieldCheck className="h-4 w-4 text-emerald-600 shrink-0 mt-0.5" />
           <span>
-            <strong>Garantia por SKU:</strong> fotos das variações <strong>nunca</strong> são marcadas como duplicadas só
-            por coincidirem com o pai. O robô só marca cópias repetidas <strong>dentro do mesmo SKU</strong> e ainda confere
-            se todos os SKUs têm foto cadastrada.
+            <strong>Garantia:</strong> a exportação inclui somente o produto pai e os produtos simples. As fotos das
+            variações não entram no arquivo; na limpeza estrutural elas serão removidas para que você cadastre depois
+            somente as específicas que precisar.
           </span>
         </div>
 
@@ -401,6 +406,35 @@ export default function ImageCleanerPage() {
         )}
       </div>
 
+      {/* EXPORTAÇÃO AUTOMÁTICA */}
+      <div className="bg-white border border-blue-200 rounded-lg p-5 shadow-sm space-y-3">
+        <div className="flex flex-col md:flex-row md:items-center md:justify-between gap-3">
+          <div>
+            <div className="text-xs font-bold uppercase tracking-wider text-blue-700">Exportação automática</div>
+            <h2 className="text-lg font-semibold text-zinc-900">Imagens do pai e dos produtos simples</h2>
+            <p className="text-xs text-zinc-600 mt-0.5">
+              Ao concluir uma análise de <strong>Catálogo Completo</strong>, o robô baixa automaticamente as imagens do
+              Bling em um ZIP organizado por SKU. As variações ficam fora do arquivo.
+            </p>
+          </div>
+          {exportReady && (
+            <a
+              href="/api/bling/image-cleaner/export/download"
+              className="h-10 inline-flex items-center justify-center gap-2 rounded-md bg-blue-600 hover:bg-blue-700 text-white text-sm font-semibold px-4"
+            >
+              <Download className="h-4 w-4" /> Baixar imagens
+            </a>
+          )}
+        </div>
+        <div className="text-xs text-zinc-700 bg-blue-50 border border-blue-100 rounded-md px-3 py-2">
+          {exportRunning
+            ? `Exportando ${exportState?.processed_products || 0}/${exportState?.total_products || "?"} produtos · ${exportState?.images_downloaded || 0} imagens baixadas...`
+            : exportReady
+              ? `${exportState.images_downloaded || 0} imagens prontas. Salve o ZIP em D:\\Meu Drive\\Jonh\\IMAGENS JONHDROP (1).`
+              : "A exportação será iniciada automaticamente quando a análise completa terminar."}
+        </div>
+      </div>
+
       {/* Cards de Resumo */}
       {(latestScan || scanState?.products_scanned > 0) && (
         <div className="grid grid-cols-2 md:grid-cols-4 gap-4">
@@ -446,9 +480,10 @@ export default function ImageCleanerPage() {
         <div className="flex flex-col md:flex-row md:items-center md:justify-between gap-3">
           <div>
             <div className="text-xs font-bold uppercase tracking-wider text-emerald-700">Passo 2 · Sem Senha e Sem 2FA</div>
-            <h2 className="text-lg font-semibold text-zinc-900">Apagar somente as fotos repetidas no Bling</h2>
+            <h2 className="text-lg font-semibold text-zinc-900">Limpar variações e repetidas dos produtos simples</h2>
             <p className="text-xs text-zinc-600 mt-0.5">
-              Como a API do Bling não tem comando de apagar arquivos, geramos um comando seguro com <strong>apenas os IDs exatos das cópias repetidas</strong> para rodar direto na sua aba já logada do Bling.
+              Depois de baixar o arquivo, gere um comando seguro: ele remove todas as imagens das variações e somente
+              as repetidas dentro de produtos simples. As imagens dos pais ficam protegidas.
             </p>
           </div>
         </div>
@@ -457,8 +492,8 @@ export default function ImageCleanerPage() {
           <div className="flex flex-wrap items-center gap-3">
             <button
               type="button"
-              onClick={generateAndCopyScript}
-              disabled={generatingScript || !latestScan?.total_duplicates}
+              onClick={() => generateAndCopyScript("structure")}
+              disabled={generatingScript || !latestScan?.complete || !latestScan?.structure_target_count}
               className="h-10 inline-flex items-center gap-2 rounded-md bg-emerald-600 hover:bg-emerald-700 disabled:opacity-50 text-white text-sm font-semibold px-5 transition-colors"
             >
               {generatingScript ? (
@@ -470,11 +505,7 @@ export default function ImageCleanerPage() {
               )}
               {copied
                 ? "Comando Copiado!"
-                : `2. Copiar Comando de Limpeza (${
-                    selectedProducts.size > 0
-                      ? `${selectedProducts.size} produto(s) marcados`
-                      : `${latestScan?.total_duplicates ?? 0} repetidas`
-                  })`}
+                : `2. Copiar Comando de Limpeza (${latestScan?.structure_target_count ?? 0} imagens)`}
             </button>
 
             <a

@@ -58,6 +58,7 @@ import admin_service
 import category_mapping
 import category_mapping_bot
 import bling_image_cleaner
+import bling_image_export
 import bling_files_bot
 
 
@@ -1350,6 +1351,7 @@ async def bling_image_cleaner_status() -> dict:
     return {
         "scan": bling_image_cleaner.get_scan_state(),
         "cleanup": bling_files_bot.get_cleanup_state(),
+        "export": bling_image_export.get_export_state(),
         "latest_scan": latest,
         "bling_api_connected": bool(bling_st.get("connected")),
     }
@@ -1369,7 +1371,8 @@ async def bling_image_cleaner_test_login(req: BlingWebLoginTestRequest) -> dict:
 class BrowserCleanupScriptRequest(BaseModel):
     scan_id: Optional[str] = None
     product_ids: Optional[List[int]] = None
-    max_deletes: int = 500
+    max_deletes: int = 5000
+    mode: str = "duplicates"  # "duplicates" | "structure"
 
 
 @api.post("/bling/image-cleaner/browser-script")
@@ -1379,7 +1382,23 @@ async def bling_image_cleaner_browser_script(req: BrowserCleanupScriptRequest) -
         scan_id=req.scan_id,
         product_ids=req.product_ids,
         max_deletes=req.max_deletes,
+        mode=req.mode,
     )
+
+
+@api.get("/bling/image-cleaner/export/status")
+async def bling_image_cleaner_export_status() -> dict:
+    """Status of the automatic parent/simple image archive."""
+    return bling_image_export.get_export_state()
+
+
+@api.get("/bling/image-cleaner/export/download")
+async def bling_image_cleaner_export_download():
+    """Download the latest automatic image archive."""
+    path = bling_image_export.latest_export_path()
+    if not path:
+        raise HTTPException(404, "A exportação ainda não foi concluída")
+    return FileResponse(path, media_type="application/zip", filename=path.name)
 
 
 @api.get("/bling/image-cleaner/results")
