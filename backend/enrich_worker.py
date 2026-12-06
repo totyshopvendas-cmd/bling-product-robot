@@ -21,6 +21,7 @@ from fastapi import APIRouter
 
 import bling_service
 import bling_enrichment
+import image_maintenance
 from db import db
 from robot_service import add_log
 
@@ -368,6 +369,12 @@ async def _tick() -> None:
                             "success",
                             f"Estoque imediato JohnDrop {sku} aplicado após enriquecimento",
                         )
+                # The product is now complete in the main automatic flow:
+                # queue its parent/simple image archive without scanning the
+                # entire catalog again.
+                await image_maintenance.enqueue_product(
+                    result.get("product_id") or product.get("id"), sku,
+                )
                 await db.enrich_pending.update_one(
                     {"sku": sku},
                     {"$set": {

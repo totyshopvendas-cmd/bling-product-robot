@@ -59,6 +59,7 @@ import category_mapping
 import category_mapping_bot
 import bling_image_cleaner
 import bling_image_export
+import image_maintenance
 import bling_files_bot
 
 
@@ -130,6 +131,11 @@ async def _startup() -> None:
         logger.info("Enrich worker started")
     except Exception as e:
         logger.warning(f"enrich worker start failed: {e}")
+    try:
+        image_maintenance.start_worker()
+        logger.info("Image maintenance worker started")
+    except Exception as e:
+        logger.warning(f"image maintenance worker start failed: {e}")
     async def _load_prices_bg() -> None:
         import asyncio as _sleep
         await _sleep.sleep(2)
@@ -1390,6 +1396,15 @@ async def bling_image_cleaner_browser_script(req: BrowserCleanupScriptRequest) -
 async def bling_image_cleaner_export_status() -> dict:
     """Status of the automatic parent/simple image archive."""
     return bling_image_export.get_export_state()
+
+
+@api.get("/bling/image-maintenance/status")
+async def bling_image_maintenance_status() -> dict:
+    """Status of automatic per-product image archiving."""
+    return {
+        "worker": image_maintenance.get_state(),
+        "recent": await image_maintenance.list_recent(50),
+    }
 
 
 @api.get("/bling/image-cleaner/export/download")
