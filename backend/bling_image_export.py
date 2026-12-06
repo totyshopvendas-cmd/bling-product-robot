@@ -26,6 +26,8 @@ from storage_paths import exports_dir
 
 logger = logging.getLogger(__name__)
 
+BANK_ROOT = "BANCO_DE_IMAGENS_BLING"
+
 _EXPORT_STATE: dict = {
     "running": False,
     "phase": "idle",
@@ -131,7 +133,7 @@ async def build_image_export(records: List[dict], export_id: Optional[str] = Non
                     fmt = (record.get("formato") or "S").upper()
                     sku = (record.get("sku") or f"produto_{record.get('product_id')}").strip()
                     category = "Produtos_Pai" if fmt == "V" else "Produtos_Simples"
-                    folder = f"{category}/{_safe_name(sku, str(record.get('product_id') or 'produto'))}"
+                    folder = f"{BANK_ROOT}/{category}/{_safe_name(sku, str(record.get('product_id') or 'produto'))}"
                     images = _unique_images(record.get("images") or [])
                     _EXPORT_STATE["images_found"] += len(images)
                     for idx, img in enumerate(images, start=1):
@@ -161,11 +163,12 @@ async def build_image_export(records: List[dict], export_id: Optional[str] = Non
                 ])
                 writer.writeheader()
                 writer.writerows(manifest_rows)
-                archive.writestr("INDICE_IMAGENS.csv", buffer.getvalue().encode("utf-8-sig"))
+                archive.writestr(f"{BANK_ROOT}/INDICE_IMAGENS.csv", buffer.getvalue().encode("utf-8-sig"))
                 archive.writestr(
-                    "LEIA-ME.txt",
+                    f"{BANK_ROOT}/LEIA-ME.txt",
                     (
-                        "Exportação TotyShop — imagens do produto pai e produtos simples.\n"
+                        "Banco de Imagens Bling — imagens do produto pai e produtos simples.\n"
+                        "Extraia esta pasta em D:\\Meu Drive\\Jonh\\BANCO DE IMAGENS BLING.\n"
                         "As imagens das variações NÃO foram incluídas.\n"
                         "Use o SKU para localizar cada pasta no Bling.\n"
                     ).encode("utf-8"),

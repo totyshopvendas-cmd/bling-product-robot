@@ -73,11 +73,11 @@ def test_build_export_contains_only_parents_and_simples_with_manifest(monkeypatc
     archive_path = tmp_path / result["file_name"]
     with zipfile.ZipFile(archive_path) as archive:
         names = set(archive.namelist())
-        assert "Produtos_Pai/PAI_01/01_capa.jpg" in names
-        assert "Produtos_Simples/SIMPLES_02/01_solo.png" in names
+        assert "BANCO_DE_IMAGENS_BLING/Produtos_Pai/PAI_01/01_capa.jpg" in names
+        assert "BANCO_DE_IMAGENS_BLING/Produtos_Simples/SIMPLES_02/01_solo.png" in names
         assert not any("FILHA" in name for name in names)
-        manifest = archive.read("INDICE_IMAGENS.csv").decode("utf-8-sig")
+        manifest = archive.read("BANCO_DE_IMAGENS_BLING/INDICE_IMAGENS.csv").decode("utf-8-sig")
         assert "produto_pai;" not in manifest
         assert "produto_pai" in manifest
         assert "produto_simples" in manifest
-        assert "LEIA-ME.txt" in names
+        assert "BANCO_DE_IMAGENS_BLING/LEIA-ME.txt" in names

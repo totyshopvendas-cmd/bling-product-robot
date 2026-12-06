@@ -430,7 +430,7 @@ export default function ImageCleanerPage() {
           {exportRunning
             ? `Exportando ${exportState?.processed_products || 0}/${exportState?.total_products || "?"} produtos · ${exportState?.images_downloaded || 0} imagens baixadas...`
             : exportReady
-              ? `${exportState.images_downloaded || 0} imagens prontas. Salve o ZIP em D:\\Meu Drive\\Jonh\\IMAGENS JONHDROP (1).`
+              ? `${exportState.images_downloaded || 0} imagens prontas. Extraia a pasta BANCO_DE_IMAGENS_BLING em D:\\Meu Drive\\Jonh\\BANCO DE IMAGENS BLING.`
               : "A exportação será iniciada automaticamente quando a análise completa terminar."}
         </div>
       </div>
