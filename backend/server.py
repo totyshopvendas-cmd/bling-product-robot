@@ -1416,6 +1416,16 @@ async def bling_image_cleaner_export_download():
     return FileResponse(path, media_type="application/zip", filename=path.name)
 
 
+@api.get("/bling/image-maintenance/download/{file_name}")
+async def bling_image_maintenance_download(file_name: str):
+    """Download one per-product archive for the local image-bank agent."""
+    safe_name = Path(file_name).name
+    path = bling_image_export.exports_dir() / safe_name
+    if not path.exists() or not safe_name.endswith(".zip"):
+        raise HTTPException(404, "Arquivo de imagem não encontrado")
+    return FileResponse(path, media_type="application/zip", filename=safe_name)
+
+
 @api.get("/bling/image-cleaner/results")
 async def bling_image_cleaner_results(
     scan_id: Optional[str] = None,
