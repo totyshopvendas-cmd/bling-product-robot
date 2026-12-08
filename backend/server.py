@@ -637,6 +637,39 @@ async def bling_enrich_endpoint(payload: EnrichRequest) -> dict:
     return result
 
 
+class EnrichBySkuRequest(BaseModel):
+    sku: str
+
+
+@api.post("/bling/enrich-by-sku")
+async def bling_enrich_by_sku_endpoint(payload: EnrichBySkuRequest) -> dict:
+    """Enrich an existing Bling product using only its SKU."""
+    sku = (payload.sku or "").strip()
+    if not sku:
+        raise HTTPException(400, "Informe o SKU do produto existente no Bling")
+
+    st = await bling_service.status()
+    if not st.get("connected"):
+        raise HTTPException(400, "Conecte o Bling em Configurações antes de enriquecer")
+
+    product = await bling_enrichment.find_bling_product_by_sku(sku, max_attempts=2)
+    if not product:
+        return {"ok": False, "reason": "Produto não encontrado no Bling para este SKU", "sku": sku}
+
+    full = await bling_enrichment._fetch_bling_product_full(product.get("id")) or product
+    result = await bling_enrichment.enrich_product_by_sku(
+        sku,
+        (full.get("nome") or product.get("nome") or "").strip(),
+        (full.get("descricao") or "").strip(),
+        wait_for_product=False,
+    )
+    if result.get("ok"):
+        post = await bling_enrichment.run_post_enrichment_actions(sku, result)
+        result["stock_sync_after_enrichment"] = post.get("stock_sync")
+        result["image_archive"] = post.get("image_archive")
+    return result
+
+
 class RawDescriptionRequest(BaseModel):
     sku: str
     raw_description: str

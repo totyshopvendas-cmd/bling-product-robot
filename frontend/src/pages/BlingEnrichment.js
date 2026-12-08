@@ -20,6 +20,8 @@ export default function BlingEnrichmentPage() {
   const [expanded, setExpanded] = useState(null);
   const [manual, setManual] = useState({ sku: "", title: "", description: "" });
   const [running, setRunning] = useState(false);
+  const [skuOnly, setSkuOnly] = useState("");
+  const [skuOnlyRunning, setSkuOnlyRunning] = useState(false);
 
   const load = useCallback(async () => {
     try {
@@ -82,6 +84,35 @@ export default function BlingEnrichmentPage() {
     }
   };
 
+  const runBySku = async () => {
+    const sku = skuOnly.trim();
+    if (!sku) {
+      toast.error("Informe o SKU existente no Bling");
+      return;
+    }
+    setSkuOnlyRunning(true);
+    try {
+      const { data } = await api.post("/bling/enrich-by-sku", { sku }, { timeout: 180000 });
+      if (data.ok) {
+        const stock = data.stock_sync_after_enrichment;
+        const stockMessage = stock?.error
+          ? ` Estoque: ${stock.error}.`
+          : stock
+            ? " Estoque e preço também foram sincronizados."
+            : "";
+        toast.success(`Enriquecimento completo concluído.${stockMessage}`);
+        setSkuOnly("");
+      } else {
+        toast.error("Falhou: " + (data.reason || "produto não encontrado"));
+      }
+      load();
+    } catch (err) {
+      toast.error("Erro: " + (err?.response?.data?.detail || err.message));
+    } finally {
+      setSkuOnlyRunning(false);
+    }
+  };
+
   return (
     <div className="space-y-6">
       <div>
@@ -121,6 +152,37 @@ export default function BlingEnrichmentPage() {
           </div>
         </div>
       )}
+
+      <div className="border border-[#EE7B22]/40 bg-orange-50/40 p-6 space-y-4">
+        <div className="flex items-center gap-2">
+          <Sparkles className="h-4 w-4 text-[#EE7B22]" />
+          <span className="label-overline">Enriquecimento completo por SKU</span>
+        </div>
+        <p className="text-sm text-zinc-700 max-w-3xl">
+          Informe somente um SKU que já existe no Bling. O sistema buscará o produto e executará o mesmo fluxo do robô:
+          descrição, categoria, fornecedor, variações, imagens, estoque e preço.
+        </p>
+        <div className="flex flex-col sm:flex-row gap-3 sm:items-center">
+          <input
+            data-testid="sku-only-enrich"
+            placeholder="SKU existente no Bling (ex: KA-1179)"
+            value={skuOnly}
+            onChange={(e) => setSkuOnly(e.target.value)}
+            onKeyDown={(e) => { if (e.key === "Enter") runBySku(); }}
+            disabled={skuOnlyRunning}
+            className="w-full sm:max-w-sm text-sm border border-border rounded-sm px-3 py-2 bg-white focus:outline-none focus:ring-2 focus:ring-[#EE7B22] disabled:opacity-50"
+          />
+          <button
+            data-testid="run-sku-only-enrich"
+            onClick={runBySku}
+            disabled={skuOnlyRunning}
+            className="bg-[#EE7B22] text-white text-sm font-medium px-5 py-2.5 rounded-sm hover:bg-[#C9651A] disabled:opacity-50 inline-flex items-center justify-center gap-2"
+          >
+            <Sparkles className="h-4 w-4" />
+            {skuOnlyRunning ? "Enriquecendo…" : "Enriquecer SKU completo"}
+          </button>
+        </div>
+      </div>
 
       <div className="border border-border bg-white p-6 space-y-4">
         <div className="flex items-center gap-2">
