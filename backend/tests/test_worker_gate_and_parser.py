@@ -179,6 +179,22 @@ def test_parse_compound_color_names_three_words():
     assert len(out) >= 2, f"esperava ao menos 2 variações, achei {out}"
 
 
+def test_parse_compound_color_and_accessory_as_single_variation():
+    """Keep color + accessory combinations exactly as one selectable option."""
+    raw = (
+        "Disponível nas cores:\n"
+        "-Preto com pulseira Preta\n"
+        "-Prata com pulseira Laranja\n"
+        "-Prata com pulseira Cinza\n"
+    )
+
+    assert _parse_variations(raw) == [
+        "Preto com pulseira Preta",
+        "Prata com pulseira Laranja",
+        "Prata com pulseira Cinza",
+    ]
+
+
 def test_parse_simple_colors():
     raw = "Disponível nas cores: Azul, Verde, Vermelho"
     out = _parse_variations(raw)

@@ -700,12 +700,14 @@ def _parse_variations(raw_description: str) -> List[str]:
             p_clean, re.IGNORECASE,
         ):
             continue
-        # FILTER: descriptive phrases ("Ideal Para Setups Temáticos" has 4 words)
-        # Allow up to 3 words to keep compound colors ("Cinza com preto",
-        # "Verde escuro", "Azul claro"). The descriptive_starts filter below
-        # still catches "Ideal Para X", "Compatível com X" etc.
+        # FILTER: descriptive phrases ("Ideal Para Setups Temáticos" has 4 words).
+        # Keep a supplier-listed compound option when it explicitly combines two
+        # color tokens, e.g. "Prata com pulseira Laranja". This is one selectable
+        # variation and must not be split into independent attributes.
         words = p_clean.split()
-        if len(words) > 3:
+        color_word_count = sum(1 for word in words if _is_color_name(word))
+        is_compound_color = " com " in f" {p_clean.casefold()} " and color_word_count >= 2
+        if len(words) > 3 and not is_compound_color:
             continue
         # FILTER: phrases that start with descriptive adjectives
         descriptive_starts = {
@@ -714,8 +716,10 @@ def _parse_variations(raw_description: str) -> List[str]:
         }
         if words and words[0].lower() in descriptive_starts:
             continue
-        # Normalize case
-        p_clean = " ".join(w.capitalize() for w in words)
+        # Keep the supplier's spelling for compound combinations. For the
+        # existing simple-color behavior, retain the historical title casing.
+        if not is_compound_color:
+            p_clean = " ".join(w.capitalize() for w in words)
         out.append(p_clean)
     seen = set()
     deduped = []
