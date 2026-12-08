@@ -1768,6 +1768,90 @@ async def enrich_product_by_sku(
     }
 
 
+def _is_johndrop_source_name(value: object) -> bool:
+    """Return whether a source label belongs to the JohnDrop stock flow."""
+    text = str(value or "").casefold()
+    return "johndrop" in text or "jonh" in text or "jonh variedades" in text
+
+
+async def run_post_enrichment_actions(
+    sku: str,
+    result: dict,
+    supplier_name: Optional[str] = None,
+    stock_snapshot: Optional[dict] = None,
+) -> dict:
+    """Run the same post-enrichment actions for automatic, manual and bulk flows.
+
+    The worker historically performed these actions itself. Keeping them here
+    makes the panel buttons follow the exact same rules without changing the
+    supplier separation: only JohnDrop products receive the immediate supplier
+    stock/price reconciliation. Image archiving is queued for every successful
+    enrichment.
+    """
+    if not result.get("ok"):
+        return {"stock_sync": None, "stock_snapshot": stock_snapshot or {}}
+
+    product_id = result.get("product_id")
+    image_result = {"queued": False, "error": None}
+    try:
+        import image_maintenance
+        if product_id:
+            await image_maintenance.enqueue_product(product_id, sku)
+            image_result["queued"] = True
+    except Exception as exc:
+        image_result["error"] = str(exc)[:240]
+        await add_log("warning", f"Arquivamento de imagens pós-enrich falhou para {sku}: {exc}")
+
+    source = supplier_name
+    if source is None:
+        try:
+            raw_doc = await db.product_raw.find_one({"sku": sku}, {"_id": 0, "supplier_name": 1, "johndrop_id": 1})
+            source = (raw_doc or {}).get("supplier_name")
+            if not source and (raw_doc or {}).get("johndrop_id"):
+                source = "JONH VARIEDADES"
+        except Exception:
+            source = "JONH VARIEDADES"
+
+    state = stock_snapshot if stock_snapshot is not None else {}
+    stock_result = None
+    if _is_johndrop_source_name(source):
+        try:
+            import stock_sync
+            import stock_sync_bot
+
+            if not state.get("loaded"):
+                state.update(await stock_sync_bot.collect_supplier_items())
+                state["loaded"] = True
+            wanted = (sku or "").strip().casefold()
+            items = [
+                item for item in (state.get("items") or [])
+                if (item.get("sku") or "").strip().casefold() == wanted
+            ]
+            if not items:
+                stock_result = {"sku": sku, "error": "sku_nao_encontrado_no_catalogo_johndrop"}
+            else:
+                summary = await stock_sync.run_sync(items)
+                reports = summary.get("reports") or []
+                stock_result = {
+                    "sku": sku,
+                    "catalog_count": state.get("catalog_count"),
+                    "alerts_count": state.get("alerts_count"),
+                    "report": reports[0] if reports else None,
+                    "stock_updates": summary.get("stock_updates", 0),
+                    "price_updates": summary.get("price_updates", 0),
+                    "error": None,
+                }
+        except Exception as exc:
+            state["loaded"] = True
+            stock_result = {"sku": sku, "error": f"aplicacao_estoque: {str(exc)[:240]}"}
+
+    return {
+        "stock_sync": stock_result,
+        "stock_snapshot": state,
+        "image_archive": image_result,
+    }
+
+
 async def get_enrichment_logs(limit: int = 100) -> list:
     cur = db.bling_enrichment_logs.find({}, {"_id": 0}).sort("created_at", -1).limit(limit)
     rows = await cur.to_list(limit)

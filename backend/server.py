@@ -625,11 +625,16 @@ async def bling_enrich_endpoint(payload: EnrichRequest) -> dict:
     st = await bling_service.status()
     if not st.get("connected"):
         raise HTTPException(400, "Conecte o Bling em Configurações antes de enriquecer")
-    return await bling_enrichment.enrich_product_by_sku(
+    result = await bling_enrichment.enrich_product_by_sku(
         payload.sku, payload.raw_title, payload.raw_description,
         johndrop_id=payload.johndrop_id, cost=payload.cost, images=payload.images,
         wait_for_product=False,
     )
+    if result.get("ok"):
+        post = await bling_enrichment.run_post_enrichment_actions(payload.sku, result)
+        result["stock_sync_after_enrichment"] = post.get("stock_sync")
+        result["image_archive"] = post.get("image_archive")
+    return result
 
 
 class RawDescriptionRequest(BaseModel):

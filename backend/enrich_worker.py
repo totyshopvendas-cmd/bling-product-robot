@@ -21,7 +21,6 @@ from fastapi import APIRouter
 
 import bling_service
 import bling_enrichment
-import image_maintenance
 from db import db
 from robot_service import add_log
 
@@ -223,52 +222,6 @@ def _is_johndrop_item(item: dict) -> bool:
     )
 
 
-async def _sync_johndrop_stock_after_enrichment(
-    sku: str, snapshot: Optional[dict] = None,
-) -> tuple[dict, dict]:
-    """Reconcile one SKU immediately after its JohnDrop enrichment.
-
-    ``snapshot`` is a per-worker-tick cache.  A single JohnDrop login/catalog
-    read can therefore serve several products enriched in the same tick, while
-    the regular manual/daily full sync remains unchanged.
-    """
-    import stock_sync
-    import stock_sync_bot
-
-    state = snapshot if snapshot is not None else {}
-    if not state.get("loaded"):
-        try:
-            state.update(await stock_sync_bot.collect_supplier_items())
-            state["loaded"] = True
-        except Exception as exc:
-            state["loaded"] = True
-            state["error"] = str(exc)[:240]
-            return {"sku": sku, "error": f"coleta_johndrop: {state['error']}"}, state
-
-    wanted = (sku or "").strip().casefold()
-    items = [
-        item for item in (state.get("items") or [])
-        if (item.get("sku") or "").strip().casefold() == wanted
-    ]
-    if not items:
-        return {"sku": sku, "error": "sku_nao_encontrado_no_catalogo_johndrop"}, state
-
-    try:
-        summary = await stock_sync.run_sync(items)
-        reports = summary.get("reports") or []
-        return {
-            "sku": sku,
-            "catalog_count": state.get("catalog_count"),
-            "alerts_count": state.get("alerts_count"),
-            "report": reports[0] if reports else None,
-            "stock_updates": summary.get("stock_updates", 0),
-            "price_updates": summary.get("price_updates", 0),
-            "error": None,
-        }, state
-    except Exception as exc:
-        return {"sku": sku, "error": f"aplicacao_estoque: {str(exc)[:240]}"}, state
-
-
 async def _tick() -> None:
     """One pass through the pending queue."""
     global _NEXT_MANUAL_DISCOVERY_AT
@@ -354,27 +307,24 @@ async def _tick() -> None:
                 supplier_name=item.get("supplier_name"),
             )
             if result.get("ok"):
-                stock_result = None
-                if _is_johndrop_item(item):
-                    stock_result, immediate_stock_snapshot = await _sync_johndrop_stock_after_enrichment(
-                        sku, immediate_stock_snapshot,
-                    )
-                    if stock_result.get("error"):
-                        await add_log(
-                            "warning",
-                            f"Estoque imediato JohnDrop {sku} não aplicado: {stock_result['error']}",
-                        )
-                    else:
-                        await add_log(
-                            "success",
-                            f"Estoque imediato JohnDrop {sku} aplicado após enriquecimento",
-                        )
-                # The product is now complete in the main automatic flow:
-                # queue its parent/simple image archive without scanning the
-                # entire catalog again.
-                await image_maintenance.enqueue_product(
-                    result.get("product_id") or product.get("id"), sku,
+                post = await bling_enrichment.run_post_enrichment_actions(
+                    sku,
+                    result,
+                    supplier_name=item.get("supplier_name") if _is_johndrop_item(item) else None,
+                    stock_snapshot=immediate_stock_snapshot,
                 )
+                stock_result = post.get("stock_sync")
+                immediate_stock_snapshot = post.get("stock_snapshot") or immediate_stock_snapshot
+                if stock_result and stock_result.get("error"):
+                    await add_log(
+                        "warning",
+                        f"Estoque imediato JohnDrop {sku} não aplicado: {stock_result['error']}",
+                    )
+                elif stock_result:
+                    await add_log(
+                        "success",
+                        f"Estoque imediato JohnDrop {sku} aplicado após enriquecimento",
+                    )
                 await db.enrich_pending.update_one(
                     {"sku": sku},
                     {"$set": {

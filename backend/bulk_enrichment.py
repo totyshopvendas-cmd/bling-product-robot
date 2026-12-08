@@ -248,9 +248,14 @@ async def _enrich_one(product_id: int) -> dict:
         return {"ok": False, "reason": "produto sem SKU"}
     # Pass empty raw_desc when Bling has nothing — enrich_product_by_sku will
     # look up the persisted version from Mongo (product_raw collection).
-    return await bling_enrichment.enrich_product_by_sku(
+    result = await bling_enrichment.enrich_product_by_sku(
         sku, name, raw_desc, wait_for_product=False,
     )
+    if result.get("ok"):
+        post = await bling_enrichment.run_post_enrichment_actions(sku, result)
+        result["stock_sync_after_enrichment"] = post.get("stock_sync")
+        result["image_archive"] = post.get("image_archive")
+    return result
 
 
 async def _run_job(product_ids: List[int]) -> None:
