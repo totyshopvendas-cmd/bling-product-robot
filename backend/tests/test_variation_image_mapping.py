@@ -47,10 +47,8 @@ class _FakeResponse:
         return self._data
 
 
-def test_create_variations_fallback_copies_parent_images_once_when_child_is_empty(monkeypatch):
-    """Bling cloneInfo does NOT copy images onto variations: generic parent
-    filenames must copy 1 deduplicated set of parent photos onto each empty
-    variation without duplicating on subsequent runs."""
+def test_create_variations_keeps_children_without_images(monkeypatch):
+    """Variation creation must keep the parent as the sole image owner."""
     parent_urls = [f"https://orgbling.s3.amazonaws.com/p/foto-{i}.jpg" for i in range(1, 8)]
     calls = []
     child_store = {501: [], 502: []}
@@ -98,11 +96,16 @@ def test_create_variations_fallback_copies_parent_images_once_when_child_is_empt
     ))
 
     assert result["created"] == 2
+    parent_patch = next(c[2] for c in calls if c[0] == "PATCH" and c[1] == "/produtos/500")
+    assert all(
+        ((item.get("variacao") or {}).get("produtoPai") or {}).get("cloneInfo") is False
+        for item in parent_patch["variacoes"]
+    )
     child_patches = [c for c in calls if c[0] == "PATCH" and c[1] in ("/produtos/501", "/produtos/502")]
-    assert len(child_patches) == 2
-    assert len(child_store[501]) == 7
-    assert len(child_store[502]) == 7
-    # Re-running fill_empty_variation_images must NOT patch children that already have photos
+    assert child_patches == []
+    assert child_store[501] == []
+    assert child_store[502] == []
+    # The legacy helper is now a safe no-op as well.
     copied_again = asyncio.run(bling_variations.fill_empty_variation_images(
         500,
         {
@@ -114,7 +117,7 @@ def test_create_variations_fallback_copies_parent_images_once_when_child_is_empt
         },
     ))
     assert copied_again == 0
-    assert len([c for c in calls if c[0] == "PATCH" and c[1] in ("/produtos/501", "/produtos/502")]) == 2
+    assert len([c for c in calls if c[0] == "PATCH" and c[1] in ("/produtos/501", "/produtos/502")]) == 0
 
 
 def test_copy_images_skips_child_that_already_has_images_in_bling(monkeypatch):
@@ -144,9 +147,8 @@ def test_copy_images_skips_child_that_already_has_images_in_bling(monkeypatch):
     assert [c for c in calls if c[0] == "PATCH"] == []
 
 
-def test_copy_images_sends_single_deduped_patch_only_when_empty_and_is_idempotent(monkeypatch):
-    """Copies deduplicated URLs once when child has 0 images; never clears with
-    empty PATCH and never duplicates on a second run."""
+def test_copy_images_to_children_is_disabled(monkeypatch):
+    """The old child-image helper must never issue a PATCH."""
     child_images = []
     patch_payloads = []
 
@@ -177,16 +179,9 @@ def test_copy_images_sends_single_deduped_patch_only_when_empty_and_is_idempoten
     first = asyncio.run(bling_variations._copy_images_to_children([701], urls))
     second = asyncio.run(bling_variations._copy_images_to_children([701], urls))
 
-    assert first == 1
+    assert first == 0
     assert second == 0
-    assert len(patch_payloads) == 1
-    assert patch_payloads[0] == {
-        "midia": {
-            "imagens": {
-                "imagensURL": [{"link": "https://orgbling.s3.amazonaws.com/a/item-azul.jpg?sig=1"}],
-            }
-        }
-    }
+    assert patch_payloads == []
 
 
 def test_create_variations_never_uses_external_parent_images_when_bling_parent_is_empty(monkeypatch):
@@ -226,9 +221,8 @@ def test_create_variations_never_uses_external_parent_images_when_bling_parent_i
     assert [c for c in calls if c[0] == "PATCH" and c[1] == "/produtos/801"] == []
 
 
-def test_create_variations_copies_color_match_for_matched_and_parent_fallback_for_unmatched(monkeypatch):
-    """In mixed mode, the color-matched child gets its matched color URL and the
-    unmatched empty child gets 1 deduplicated copy of the parent's photos."""
+def test_create_variations_never_copies_color_images_to_children(monkeypatch):
+    """Color matching must not create child galleries or repeated storage."""
     calls = []
     parent_urls = [
         "https://orgbling.s3.amazonaws.com/p/item-azul.jpg",
@@ -271,14 +265,5 @@ def test_create_variations_copies_color_match_for_matched_and_parent_fallback_fo
     ))
 
     assert result["created"] == 2
-    patch_901 = [c[2] for c in calls if c[0] == "PATCH" and c[1] == "/produtos/901"]
-    patch_902 = [c[2] for c in calls if c[0] == "PATCH" and c[1] == "/produtos/902"]
-    assert patch_901 == [{
-        "midia": {"imagens": {"imagensURL": [{"link": "https://orgbling.s3.amazonaws.com/p/item-azul.jpg"}]}}
-    }]
-    assert patch_902 == [{
-        "midia": {"imagens": {"imagensURL": [
-            {"link": "https://orgbling.s3.amazonaws.com/p/item-azul.jpg"},
-            {"link": "https://orgbling.s3.amazonaws.com/p/foto-generica.jpg"},
-        ]}}
-    }]
+    child_patches = [c for c in calls if c[0] == "PATCH" and c[1] in ("/produtos/901", "/produtos/902")]
+    assert child_patches == []

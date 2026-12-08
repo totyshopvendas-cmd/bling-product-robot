@@ -168,8 +168,9 @@ async def create_variations(
     verified total among the requested options: newly created children plus
     children that were already present before an idempotent retry.
 
-    If `parent_images` is given (URLs from JohnDrop), each child variation will
-    receive a copy of those images via a follow-up PATCH using `imagensURL`.
+    ``parent_images`` is retained only for API compatibility. Images must remain
+    exclusively on the parent or simple product, so this function never copies
+    or inherits the parent's gallery onto variation children.
 
     If `explicit_quantities` is given (e.g. {"Rosa": 5, "Azul": 3}), each variation
     receives its specified amount. Variations not in the dict receive the equal
@@ -245,9 +246,9 @@ async def create_variations(
             "formato": "S",
             "variacao": {
                 "nome": var_label,
-                # toggle "Utilizar informações do produto pai" ATIVO — herda imagens,
-                # descrição, categoria, marca, peso, dimensões do pai
-                "produtoPai": {"cloneInfo": True},
+                # Do not inherit the parent's gallery. Images stay only on the
+                # parent/simple SKU; copying them to children duplicates storage.
+                "produtoPai": {"cloneInfo": False},
             },
         })
 
@@ -258,8 +259,6 @@ async def create_variations(
             vname = ((v.get("variacao") or {}).get("nome") or "").strip()
             if vid:
                 existing_map[vname or str(vid)] = int(vid)
-        if existing_map:
-            await _sync_images_to_empty_children(parent_id, parent_current, existing_map)
         return {
             "created": 0,
             "skipped": skipped,
@@ -374,20 +373,6 @@ async def create_variations(
                 )
             except Exception:
                 pass
-
-    # Only push per-variation images when the filename explicitly identifies a
-    # Bling's `cloneInfo: True` does NOT copy images onto child variations.
-    # Always ensure every child variation gets 1 deduplicated copy of its
-    # color-matched photos (or the parent's unique photos as fallback) ONLY when
-    # the child currently has 0 images in Bling — guaranteeing every variation
-    # has photos while strictly preventing 2x/3x duplication.
-    if saved_ids:
-        target_map = {
-            name: name_to_id[_variation_key(name)]
-            for name in child_names
-            if name_to_id.get(_variation_key(name))
-        }
-        await _sync_images_to_empty_children(parent_id, parent_current, target_map)
 
     flat = ", ".join(variations[:6]) + ("…" if len(variations) > 6 else "")
     await add_log(
@@ -570,20 +555,18 @@ async def _set_children_stock(child_ids: List[int], qty: int) -> None:
 
 
 async def _copy_images_to_children(
-    child_ids: List[int], image_urls: List[str],
+    child_ids: List[int],
+    image_urls: List[str],
     images_by_child: Optional[dict[int, List[str]]] = None,
 ) -> int:
-    """Push deduplicated color-matched Bling images onto child variations that
-    do not already hold images in Bling.
+    """Deprecated no-op: variation children must never receive images.
 
-    Bling API v3 ignores empty arrays on ``PATCH /produtos/{id}`` and appends
-    every URL sent in ``midia.imagens.imagensURL`` as a brand-new internal file.
-    To prevent duplicating/triplicating galleries and wasting Bling storage:
-      1. Deduplicate URLs by normalized filename (ignoring ``data:``/``blob:``).
-      2. Inspect ``GET /produtos/{cid}`` before writing; if the child already
-         has any internal/external image, skip the ``PATCH`` completely.
-      3. Never send a no-op empty-array clear ``PATCH``.
+    The parameters remain for compatibility with old diagnostics/tests. The
+    active enrichment flow stores images only on the parent or simple SKU.
     """
+    return 0
+
+    # Historical implementation retained below for source compatibility only.
     def _dedupe_urls(urls: List[str]) -> List[str]:
         seen: set = set()
         out: List[str] = []
@@ -850,4 +833,3 @@ async def find_and_create(parent_sku: str, variations: List[str], total_stock: i
     full = (full_resp.json() or {}).get("data") if full_resp.status_code < 400 else target
     result = await create_variations(target["id"], full, variations, total_stock, parent_images=parent_images)
     return {"ok": True, **result}
-
