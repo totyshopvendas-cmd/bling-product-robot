@@ -1,0 +1,20 @@
+COMO USAR O BANCO DE IMAGENS JONHDROP
+
+1. Baixe o arquivo ZIP enviado junto com estas instrucoes.
+2. Clique com o botao direito no ZIP e escolha 'Extrair tudo'.
+3. Abra a pasta extraida.
+4. De dois cliques em INICIAR_BANCO_IMAGENS.bat.
+5. Na primeira vez, aguarde a instalacao automatica.
+6. Informe seu usuario ou e-mail do JonhDrop.
+7. Informe sua senha do JonhDrop.
+8. Quando pedir o SKU:
+   - pressione Enter sem escrever nada para baixar todo o catalogo;
+   - escreva um SKU para baixar somente aquele produto.
+
+Se o robo parar, abra novamente INICIAR_BANCO_IMAGENS.bat. Ele perguntara se deve continuar de onde parou.
+Para apagar o progresso e comecar desde a primeira pagina, de dois cliques em REINICIAR_CATALOGO.bat.
+
+As imagens serao gravadas em:
+D:\JonhDrop Imaggens\robo-jonhdrop\Imagens Jonh
+
+O robo nao altera nem apaga nada na Bling ou no JonhDrop.
