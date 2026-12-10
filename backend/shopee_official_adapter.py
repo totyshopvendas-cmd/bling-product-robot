@@ -128,10 +128,16 @@ class ShopeeOfficialClient:
     async def exchange_authorization_code(self, code: str, shop_id: int) -> dict:
         """Troca o código OAuth por tokens; a escrita de catálogo continua bloqueada."""
         timestamp = int(time.time())
+        # No token/get da Shopee, o shop_id participa da assinatura mesmo sem
+        # access_token. Ele também deve acompanhar os parâmetros da query.
+        sign_base = f"{self.config.partner_id}{TOKEN_PATH}{timestamp}{shop_id}"
         params = {
             "partner_id": self.config.partner_id,
             "timestamp": timestamp,
-            "sign": api_signature(self.config.partner_id, self.config.partner_key, TOKEN_PATH, timestamp),
+            "shop_id": shop_id,
+            "sign": hmac.new(
+                self.config.partner_key.encode(), sign_base.encode(), hashlib.sha256
+            ).hexdigest(),
         }
         body = {"code": code, "partner_id": self.config.partner_id, "shop_id": shop_id}
         async with httpx.AsyncClient(base_url=self.config.api_host, timeout=45.0) as client:
