@@ -135,8 +135,18 @@ class ShopeeOfficialClient:
         }
         body = {"code": code, "partner_id": self.config.partner_id, "shop_id": shop_id}
         async with httpx.AsyncClient(base_url=self.config.api_host, timeout=45.0) as client:
-            response = await client.post(TOKEN_PATH, params=params, json=body)
-            response.raise_for_status()
+            response = await client.post(
+                TOKEN_PATH,
+                params=params,
+                json=body,
+                headers={"Content-Type": "application/json", "Accept": "application/json"},
+            )
+            if response.is_error:
+                # A Shopee às vezes devolve a causa no corpo mesmo com HTTP 403;
+                # manter esse detalhe facilita corrigir a credencial sem expor
+                # partner_key, token ou código OAuth.
+                detail = response.text[:500].replace("\n", " ")
+                raise RuntimeError(f"Shopee token exchange HTTP {response.status_code}: {detail}")
             return response.json()
 
     async def write(self, path: str, payload: dict) -> dict:
