@@ -77,10 +77,15 @@ def api_signature(
 
 def build_authorization_url(config: ShopeeOfficialConfig, state: str) -> str:
     """Monta o link OAuth brasileiro; não abre o navegador nem autoriza a loja."""
+    return build_authorization_url_from_values(config.partner_id, config.redirect_uri, state)
+
+
+def build_authorization_url_from_values(partner_id: int, redirect_uri: str, state: str) -> str:
+    """Monta o link OAuth usando somente dados públicos do App."""
     params = {
-        "partner_id": config.partner_id,
+        "partner_id": partner_id,
         "auth_type": "seller",
-        "redirect_uri": config.redirect_uri,
+        "redirect_uri": redirect_uri,
         "response_type": "code",
         "state": state,
     }

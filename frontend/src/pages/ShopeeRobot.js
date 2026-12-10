@@ -1,7 +1,7 @@
 import { useEffect, useState, useCallback } from "react";
 import { api, endpoints } from "@/lib/api";
 import { logger } from "@/lib/logger";
-import { Play, Square, RefreshCw, Bot, AlertTriangle, CheckCircle2, Download, Loader2 } from "lucide-react";
+import { Play, Square, RefreshCw, Bot, AlertTriangle, CheckCircle2, Download, Loader2, LockKeyhole, ExternalLink } from "lucide-react";
 import { toast } from "sonner";
 
 const LOG_DOT_COLORS = {
@@ -27,6 +27,7 @@ export default function ShopeeRobotPage() {
   const [logs, setLogs] = useState([]);
   const [chromium, setChromium] = useState(null);
   const [installing, setInstalling] = useState(false);
+  const [officialAuthLoading, setOfficialAuthLoading] = useState(false);
 
   const tick = useCallback(async () => {
     try {
@@ -98,6 +99,18 @@ export default function ShopeeRobotPage() {
     tick();
   };
 
+  const authorizeOfficialShopee = async () => {
+    setOfficialAuthLoading(true);
+    try {
+      const { data } = await api.get("/shopee/official/authorize-url");
+      window.location.assign(data.authorize_url);
+    } catch (e) {
+      toast.error(e?.response?.data?.detail || "Não foi possível gerar o link oficial");
+    } finally {
+      setOfficialAuthLoading(false);
+    }
+  };
+
   const meta = STATE_META[status?.state] || STATE_META.idle;
   const chromiumReady = chromium?.installed;
 
@@ -114,6 +127,31 @@ export default function ShopeeRobotPage() {
           ⚠️ Por padrão começa em <strong>MODO TESTE (Dry-Run)</strong> — só simula sem cadastrar.
           Desmarque a caixa para cadastrar de verdade.
         </p>
+      </div>
+
+      <div className="border border-sky-200 bg-sky-50 p-5 space-y-3">
+        <div className="flex items-start gap-3">
+          <LockKeyhole className="h-5 w-5 text-sky-700 mt-0.5 flex-shrink-0" />
+          <div>
+            <div className="label-overline text-sky-800 mb-1">Integração oficial Bling → Shopee</div>
+            <h2 className="font-semibold text-sky-950">Autorização da loja</h2>
+            <p className="text-sm text-sky-900 mt-1 max-w-3xl">
+              Este é o caminho oficial para vincular sua loja ao app aprovado. Ele não cadastra produtos,
+              não altera anúncios e não ativa sincronização; essas funções permanecem protegidas até os testes.
+            </p>
+          </div>
+        </div>
+        <div className="flex flex-wrap items-center gap-3">
+          <button
+            onClick={authorizeOfficialShopee}
+            disabled={officialAuthLoading}
+            className="inline-flex items-center gap-2 bg-sky-700 hover:bg-sky-800 text-white text-sm font-medium px-4 py-2 rounded-sm disabled:opacity-60"
+          >
+            {officialAuthLoading ? <Loader2 className="h-4 w-4 animate-spin" /> : <ExternalLink className="h-4 w-4" />}
+            {officialAuthLoading ? "Gerando link…" : "Autorizar loja na Shopee"}
+          </button>
+          <span className="text-xs font-medium text-sky-800">Cadeado ativo: somente autorização, sem escrita de catálogo.</span>
+        </div>
       </div>
 
       {chromium && (

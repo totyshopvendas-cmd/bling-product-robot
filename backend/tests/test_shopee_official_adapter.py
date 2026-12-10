@@ -26,6 +26,15 @@ def test_signature_matches_hmac_sha256():
     assert adapter.api_signature(123, "key", "/api/v2/product/get_item_base_info", 1700000000) == expected
 
 
+def test_public_authorization_url_does_not_need_partner_key():
+    url = adapter.build_authorization_url_from_values(
+        2085556, "https://example.com/api/shopee/official/callback", "csrf-state"
+    )
+    assert "partner_id=2085556" in url
+    assert "redirect_uri=https%3A%2F%2Fexample.com%2Fapi%2Fshopee%2Fofficial%2Fcallback" in url
+    assert "state=csrf-state" in url
+
+
 def test_write_stays_locked_by_default():
     with pytest.raises(adapter.ShopeeSafetyLockError):
         adapter.assert_write_unlocked()

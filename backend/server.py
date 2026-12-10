@@ -61,6 +61,7 @@ import bling_image_cleaner
 import bling_image_export
 import image_maintenance
 import bling_files_bot
+import shopee_official_adapter
 
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s - %(message)s")
@@ -607,6 +608,77 @@ async def shopee_stop() -> dict:
 @api.get("/shopee/creds")
 async def shopee_creds_status() -> dict:
     return await shopee_bot.get_shopee_credentials_status()
+
+
+# ---------- Shopee Open Platform oficial (OAuth isolado) -------------------
+_SHOPEE_OAUTH_STATES: dict[str, datetime] = {}
+
+
+@api.get("/shopee/official/authorize-url")
+async def shopee_official_authorize_url(request: Request) -> dict:
+    """Gera o link oficial de autorização; não abre o navegador nem publica produto."""
+    partner_raw = os.environ.get("SHOPEE_PARTNER_ID", "2085556").strip()
+    if not partner_raw.isdigit():
+        raise HTTPException(503, "SHOPEE_PARTNER_ID não está configurado")
+    redirect_uri = os.environ.get("SHOPEE_REDIRECT_URI", "").strip()
+    if not redirect_uri:
+        redirect_uri = _public_base(request).rstrip("/") + "/api/shopee/official/callback"
+    state = secrets.token_urlsafe(32)
+    _SHOPEE_OAUTH_STATES[state] = datetime.now(timezone.utc)
+    # Mantém somente estados recentes em memória.
+    cutoff = datetime.now(timezone.utc) - timedelta(minutes=15)
+    for key, created in list(_SHOPEE_OAUTH_STATES.items()):
+        if created < cutoff:
+            _SHOPEE_OAUTH_STATES.pop(key, None)
+    return {
+        "ok": True,
+        "locked": True,
+        "write_enabled": False,
+        "redirect_uri": redirect_uri,
+        "authorize_url": shopee_official_adapter.build_authorization_url_from_values(
+            int(partner_raw), redirect_uri, state
+        ),
+        "message": "A autorização apenas vincula a loja. O cadastro e a sincronização continuam bloqueados.",
+    }
+
+
+@api.get("/shopee/official/callback")
+async def shopee_official_callback(
+    request: Request,
+    code: str | None = None,
+    shop_id: int | None = None,
+    state: str | None = None,
+    error: str | None = None,
+) -> HTMLResponse:
+    """Recebe o retorno OAuth; troca tokens somente após autorização explícita."""
+    if error:
+        return HTMLResponse(f"<h2>Autorização Shopee não concluída</h2><p>{html_module.escape(error)}</p>", status_code=400)
+    if not code or not shop_id or not state or state not in _SHOPEE_OAUTH_STATES:
+        return HTMLResponse("<h2>Retorno Shopee inválido ou expirado</h2><p>Gere um novo link no painel.</p>", status_code=400)
+    _SHOPEE_OAUTH_STATES.pop(state, None)
+    try:
+        partner_raw = os.environ.get("SHOPEE_PARTNER_ID", "2085556").strip()
+        partner_key = os.environ.get("SHOPEE_PARTNER_KEY", "").strip()
+        redirect_uri = os.environ.get("SHOPEE_REDIRECT_URI", "").strip()
+        if not partner_raw.isdigit() or not partner_key:
+            raise ValueError("Configure SHOPEE_PARTNER_KEY no ambiente do painel")
+        if not redirect_uri:
+            redirect_uri = _public_base(request).rstrip("/") + "/api/shopee/official/callback"
+        config = shopee_official_adapter.ShopeeOfficialConfig(
+            partner_id=int(partner_raw), partner_key=partner_key, redirect_uri=redirect_uri
+        )
+        client = shopee_official_adapter.ShopeeOfficialClient(config)
+        token_data = await client.exchange_authorization_code(code, shop_id)
+        import secrets_store
+        secrets_store.write("shopee_official", {"shop_id": shop_id, **token_data})
+        return HTMLResponse("<h2>Shopee autorizada</h2><p>A loja foi vinculada. A sincronização continua bloqueada até os testes seguros.</p>")
+    except Exception as exc:
+        logger.exception("Shopee OAuth callback failed")
+        return HTMLResponse(
+            "<h2>Autorização recebida, mas o token não foi salvo</h2>"
+            f"<p>Configure as credenciais da API no ambiente do painel e gere um novo link. Detalhe: {html_module.escape(str(exc)[:180])}</p>",
+            status_code=503,
+        )
 
 
 # ---------- Bling Enrichment ----------
