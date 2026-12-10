@@ -612,6 +612,9 @@ async def shopee_creds_status() -> dict:
 
 # ---------- Shopee Open Platform oficial (OAuth isolado) -------------------
 _SHOPEE_OAUTH_STATES: dict[str, datetime] = {}
+SHOPEE_DEFAULT_REDIRECT_URI = (
+    "https://bling-product-robot-production-c69bac49.up.railway.app/api/shopee/official/callback"
+)
 
 
 @api.get("/shopee/official/authorize-url")
@@ -620,9 +623,7 @@ async def shopee_official_authorize_url(request: Request) -> dict:
     partner_raw = os.environ.get("SHOPEE_PARTNER_ID", "2085556").strip()
     if not partner_raw.isdigit():
         raise HTTPException(503, "SHOPEE_PARTNER_ID não está configurado")
-    redirect_uri = os.environ.get("SHOPEE_REDIRECT_URI", "").strip()
-    if not redirect_uri:
-        redirect_uri = _public_base(request).rstrip("/") + "/api/shopee/official/callback"
+    redirect_uri = os.environ.get("SHOPEE_REDIRECT_URI", "").strip() or SHOPEE_DEFAULT_REDIRECT_URI
     state = secrets.token_urlsafe(32)
     _SHOPEE_OAUTH_STATES[state] = datetime.now(timezone.utc)
     # Mantém somente estados recentes em memória.
@@ -659,11 +660,9 @@ async def shopee_official_callback(
     try:
         partner_raw = os.environ.get("SHOPEE_PARTNER_ID", "2085556").strip()
         partner_key = os.environ.get("SHOPEE_PARTNER_KEY", "").strip()
-        redirect_uri = os.environ.get("SHOPEE_REDIRECT_URI", "").strip()
+        redirect_uri = os.environ.get("SHOPEE_REDIRECT_URI", "").strip() or SHOPEE_DEFAULT_REDIRECT_URI
         if not partner_raw.isdigit() or not partner_key:
             raise ValueError("Configure SHOPEE_PARTNER_KEY no ambiente do painel")
-        if not redirect_uri:
-            redirect_uri = _public_base(request).rstrip("/") + "/api/shopee/official/callback"
         config = shopee_official_adapter.ShopeeOfficialConfig(
             partner_id=int(partner_raw), partner_key=partner_key, redirect_uri=redirect_uri
         )
