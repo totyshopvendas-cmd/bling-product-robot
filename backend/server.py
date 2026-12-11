@@ -658,6 +658,9 @@ async def shopee_official_callback(
         return HTMLResponse("<h2>Retorno Shopee inválido ou expirado</h2><p>Gere um novo link no painel.</p>", status_code=400)
     _SHOPEE_OAUTH_STATES.pop(state, None)
     try:
+        # Alguns redirecionamentos OAuth chegam com '+' decodificado como
+        # espaço; preservar o código original evita falso invalid_code.
+        code = code.replace(" ", "+")
         partner_raw = os.environ.get("SHOPEE_PARTNER_ID", "2085556").strip()
         partner_key = os.environ.get("SHOPEE_PARTNER_KEY", "").strip()
         redirect_uri = os.environ.get("SHOPEE_REDIRECT_URI", "").strip() or SHOPEE_DEFAULT_REDIRECT_URI
