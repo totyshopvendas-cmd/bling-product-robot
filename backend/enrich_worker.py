@@ -150,7 +150,7 @@ async def _discover_manual_johndrop_products() -> int:
                 # JohnDrop sync completes; it is unavailable in the list view.
                 "raw_description": "",
                 "johndrop_id": item.get("jonhdrop_id") or None,
-                "cost": None,
+                "cost": item.get("cost"),
                 "images": [],
                 "source": "manual_johndrop",
                 "status": "pending",

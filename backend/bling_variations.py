@@ -193,6 +193,21 @@ async def create_variations(
     if not parent_sku:
         return {"created": 0, "skipped": 0, "ready": 0, "per_child_stock": 0}
 
+    # cloneInfo=False keeps the gallery only on the parent. Copy the remaining
+    # catalog fields explicitly so children do not lose the parent's details.
+    inherited_fields = (
+        "descricaoCurta", "descricaoComplementar", "marca", "condicao",
+        "tipoProducao", "gtin", "gtinEmbalagem", "categoria", "unidade",
+        "pesoLiquido", "pesoBruto", "larguraProduto", "alturaProduto",
+        "profundidadeProduto", "volumes", "itensPorCaixa", "garantia",
+        "origem",
+    )
+    parent_info = {
+        key: parent_current[key]
+        for key in inherited_fields
+        if key in parent_current and parent_current[key] not in (None, "", [])
+    }
+
     # READ parent's CURRENT stock so we can redistribute when total_stock isn't given.
     # Important: JohnDrop syncs the product to Bling in TWO phases — the product
     # data first (which lets us find it), and the stock saldo a few moments later.
@@ -237,7 +252,7 @@ async def create_variations(
         sigla = _variation_sigla(clean)
         child_sku = f"{parent_sku}-{sigla}" if parent_sku else ""
         new_names.append(clean)
-        new_vars.append({
+        child_payload = {
             "nome": f"{parent_name} {clean}"[:120],
             "codigo": child_sku,
             "preco": float(parent_price) if parent_price else 0.0,
@@ -250,7 +265,9 @@ async def create_variations(
                 # parent/simple SKU; copying them to children duplicates storage.
                 "produtoPai": {"cloneInfo": False},
             },
-        })
+        }
+        child_payload.update(parent_info)
+        new_vars.append(child_payload)
 
     if not new_vars:
         existing_map: dict = {}
