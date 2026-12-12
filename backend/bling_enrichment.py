@@ -1699,6 +1699,7 @@ async def enrich_product_by_sku(
     variations_created = 0
     variations_ready = 0
     variation_cost_failed = 0
+    newly_created_variation_ids: set[int] = set()
     if variations:
         try:
             import bling_variations
@@ -1714,6 +1715,10 @@ async def enrich_product_by_sku(
                 supplier_code=johndrop_id or sku,
             )
             variations_created = int(variation_result.get("created") or 0)
+            newly_created_variation_ids = {
+                int(value) for value in (variation_result.get("child_ids") or [])
+                if value
+            }
             # `ready` is verified by bling_variations after a POST/PATCH.  Keep
             # the fallback for older/third-party implementations of the helper.
             variations_ready = int(
@@ -1732,10 +1737,33 @@ async def enrich_product_by_sku(
         except Exception as e:
             await add_log("warning", f"Variações pós-enrich falharam para {sku}: {e}")
     elif (full.get("formato") or "").upper() == "V" and (full.get("variacoes") or []):
-        # Variation children must remain without their own gallery. The parent
-        # is the sole image source for a variation product, so re-enrichment
-        # deliberately does not copy or fill images on existing children.
-        await add_log("info", f"Imagens mantidas somente no pai para {sku}; filhas não recebem cópias")
+        await add_log(
+            "info",
+            f"Variações existentes de {sku}: preenchendo somente filhas sem imagem",
+        )
+
+    # New products keep the original storage-saving rule: children created in
+    # this execution stay without images. Existing empty children, however,
+    # are repaired from the parent's Bling gallery. Children with one or more
+    # images are read and skipped by the idempotent helper.
+    if (full.get("formato") or "").upper() == "V" or variations:
+        try:
+            import bling_variations
+            filled = await bling_variations.fill_empty_variation_images(
+                product_id,
+                await _fetch_bling_product_full(product_id) or full,
+                exclude_child_ids=newly_created_variation_ids,
+            )
+            if filled:
+                await add_log(
+                    "success",
+                    f"Imagens do pai aplicadas em {filled} variações vazias de {sku}",
+                )
+        except Exception as image_exc:
+            await add_log(
+                "warning",
+                f"Imagens de variações vazias não aplicadas para {sku}: {image_exc}",
+            )
 
     issues = _completion_issues(
         category_id=category_id,

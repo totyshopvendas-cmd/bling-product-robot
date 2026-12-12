@@ -147,8 +147,8 @@ def test_copy_images_skips_child_that_already_has_images_in_bling(monkeypatch):
     assert [c for c in calls if c[0] == "PATCH"] == []
 
 
-def test_copy_images_to_children_is_disabled(monkeypatch):
-    """The old child-image helper must never issue a PATCH."""
+def test_copy_images_to_empty_child_is_idempotent(monkeypatch):
+    """An empty child is filled once; a second run preserves its images."""
     child_images = []
     patch_payloads = []
 
@@ -179,9 +179,9 @@ def test_copy_images_to_children_is_disabled(monkeypatch):
     first = asyncio.run(bling_variations._copy_images_to_children([701], urls))
     second = asyncio.run(bling_variations._copy_images_to_children([701], urls))
 
-    assert first == 0
+    assert first == 1
     assert second == 0
-    assert patch_payloads == []
+    assert len(patch_payloads) == 1
 
 
 def test_create_variations_never_uses_external_parent_images_when_bling_parent_is_empty(monkeypatch):

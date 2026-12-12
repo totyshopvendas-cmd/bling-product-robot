@@ -618,14 +618,11 @@ async def _copy_images_to_children(
     image_urls: List[str],
     images_by_child: Optional[dict[int, List[str]]] = None,
 ) -> int:
-    """Deprecated no-op: variation children must never receive images.
+    """Copy images only to children that are currently empty.
 
-    The parameters remain for compatibility with old diagnostics/tests. The
-    active enrichment flow stores images only on the parent or simple SKU.
+    This is intentionally append-free: a GET is performed before each PATCH,
+    and any child with at least one internal or external image is skipped.
     """
-    return 0
-
-    # Historical implementation retained below for source compatibility only.
     def _dedupe_urls(urls: List[str]) -> List[str]:
         seen: set = set()
         out: List[str] = []
@@ -675,7 +672,17 @@ async def _copy_images_to_children(
                 json={"midia": {"imagens": {"imagensURL": child_payload_imgs}}},
             )
             if r.status_code < 400:
-                ok += 1
+                verify = await bling_service.bling_request("GET", f"/produtos/{cid}")
+                if verify.status_code >= 400:
+                    failures.append(f"{cid}:VERIFY_HTTP{verify.status_code}")
+                    continue
+                verified_data = (verify.json() or {}).get("data") or {}
+                verified_imgs = (verified_data.get("midia") or {}).get("imagens") or {}
+                verified_count = len(verified_imgs.get("internas") or []) + len(verified_imgs.get("externas") or [])
+                if verified_count > 0:
+                    ok += 1
+                else:
+                    failures.append(f"{cid}:VERIFY_EMPTY")
             else:
                 failures.append(f"{cid}:HTTP{r.status_code}")
         except Exception as e:
@@ -758,8 +765,16 @@ async def _sync_images_to_empty_children(
     return await _copy_images_to_children(ordered_ids, urls_to_copy, images_by_child=by_child)
 
 
-async def fill_empty_variation_images(parent_id: int, parent_current: Optional[dict] = None) -> int:
-    """Ensure existing child variations of a parent product receive parent photos if empty."""
+async def fill_empty_variation_images(
+    parent_id: int,
+    parent_current: Optional[dict] = None,
+    exclude_child_ids: Optional[set[int]] = None,
+) -> int:
+    """Fill only empty existing children with the parent's Bling photos.
+
+    ``exclude_child_ids`` keeps newly-created children without images during
+    the initial product creation flow. A later re-enrichment can fill them.
+    """
     cur = parent_current
     if not cur or not cur.get("variacoes"):
         try:
@@ -769,10 +784,11 @@ async def fill_empty_variation_images(parent_id: int, parent_current: Optional[d
         except Exception:
             return 0
     child_map: dict[str, int] = {}
+    excluded = {int(value) for value in (exclude_child_ids or set())}
     for v in ((cur or {}).get("variacoes") or []):
         vid = v.get("id")
         vname = ((v.get("variacao") or {}).get("nome") or "").strip()
-        if vid:
+        if vid and int(vid) not in excluded:
             child_map[vname or str(vid)] = int(vid)
     if not child_map:
         return 0
