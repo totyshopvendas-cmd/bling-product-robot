@@ -27,14 +27,14 @@ from robot_service import add_log
 
 router = APIRouter(prefix="/enrich", tags=["enrich-pending-worker"])
 
-POLL_INTERVAL_S = 90  # check pending queue every 90s
+POLL_INTERVAL_S = 30  # check pending queue every 30s
 # A consulta leve à página "Meus Produtos" pega cadastros feitos manualmente
 # na JohnDrop. Só considera a integração TotyShop-Bling e roda no máximo a cada
 # cinco minutos, para não sobrecarregar a conta JohnDrop.
-MANUAL_DISCOVERY_INTERVAL_S = 300
+MANUAL_DISCOVERY_INTERVAL_S = 120
 MANUAL_DISCOVERY_MAX_QUEUE = 10
 MAX_ATTEMPTS = 80  # ~2h total wait (suficiente para JohnDrop concluir o sync)
-MIN_IMAGES_REQUIRED = 1  # SOMENTE quando Bling tem ao menos 1 imagem
+MIN_IMAGES_REQUIRED = 1  # Preferimos iniciar quando a bagagem já chegou.
                           # (imagens chegam como "bagagem" do produto vindo da JohnDrop;
                           # sem imagens, o produto ainda está no ar — não enriquecemos)
 
@@ -118,6 +118,49 @@ async def _discover_manual_johndrop_products() -> int:
                 rows = johndrop_export.parse_list_rows(
                     table.get("headers") or [], table.get("rows") or [],
                 )
+                # The list page does not reliably expose "Custo do Catálogo".
+                # Read the detail page for the small batch that can enter the
+                # queue. This is read-only and reuses the exporter's proven
+                # detail-field mapper; it never submits the supplier form.
+                try:
+                    import johndrop_export_sheet as _jd_sheet
+                    candidates = [
+                        row for row in rows
+                        if _is_totyshop_bling_integration(row)
+                    ][:MANUAL_DISCOVERY_MAX_QUEUE]
+                    detail_pattern = None
+                    for row in candidates:
+                        detail_url = johndrop_export.pick_detail_link(row)
+                        if not detail_url and detail_pattern is None:
+                            detail_pattern = await johndrop_export._learn_detail_pattern(
+                                page, creds, row,
+                            )
+                        if not detail_url and detail_pattern and row.get("jonhdrop_id"):
+                            detail_url = detail_pattern.replace(
+                                "{id}", str(row["jonhdrop_id"]),
+                            )
+                        if not detail_url:
+                            continue
+                        try:
+                            detail = await johndrop_export._read_detail(
+                                page, detail_url, creds,
+                            )
+                            raw_cost = (detail.get("mapped") or {}).get("custo")
+                            cost = _jd_sheet.parse_brl(raw_cost)
+                            if cost is not None and cost > 0:
+                                row["cost"] = cost
+                        except Exception as detail_exc:
+                            await add_log(
+                                "info",
+                                f"Monitor manual JohnDrop: custo não lido para "
+                                f"{row.get('sku')}: {str(detail_exc)[:120]}",
+                            )
+                except Exception as detail_exc:
+                    await add_log(
+                        "info",
+                        f"Monitor manual JohnDrop: leitura detalhada indisponível: "
+                        f"{str(detail_exc)[:160]}",
+                    )
             finally:
                 await browser.close()
     except Exception as exc:
@@ -187,21 +230,44 @@ async def _find_in_bling(sku: str) -> Optional[dict]:
         return None
 
 
-async def _is_ready_for_enrichment(product: dict) -> tuple[bool, str]:
-    """REGRA: produto pronto para enriquecimento SOMENTE quando Bling já tem
-    pelo menos 1 imagem.
+IMAGE_WAIT_MAX_S = 180
+
+
+async def _is_ready_for_enrichment(
+    product: dict, queued_at: Optional[str] = None,
+) -> tuple[bool, str]:
+    """Prefer images as the native-sync readiness signal, with a bounded
+    description-backed fallback after the image grace period.
 
     O JohnDrop manda o produto + imagens ("bagagem") em momentos diferentes — o
     metadado chega rápido mas as imagens demoram. Se enriquecermos antes das
     imagens pousarem, podemos atropelar o sync nativo (Bling sobrescreve campos
     durante o sync) e o produto fica sem imagens para sempre.
 
-    Estoque NÃO é sinal confiável: ele às vezes chega antes das imagens.
+    Estoque NÃO é usado sozinho como sinal: ele às vezes chega antes das
+    imagens.
     """
     imgs = (product.get("midia") or {}).get("imagens") or {}
     n_imgs = len(imgs.get("internas") or []) + len(imgs.get("externas") or [])
     if n_imgs >= MIN_IMAGES_REQUIRED:
         return True, f"images={n_imgs}"
+    # Native JohnDrop syncs can deliver a product without media or with media
+    # delayed indefinitely. After a bounded grace period, proceed only when
+    # the native description is present; never let one missing image block the
+    # whole enrichment queue forever. Images remain owned by the native sync.
+    if queued_at:
+        try:
+            queued = datetime.fromisoformat(str(queued_at).replace("Z", "+00:00"))
+            if queued.tzinfo is None:
+                queued = queued.replace(tzinfo=timezone.utc)
+            age_s = (datetime.now(timezone.utc) - queued).total_seconds()
+            description = (
+                product.get("descricao") or product.get("descricaoCurta") or ""
+            ).strip()
+            if age_s >= IMAGE_WAIT_MAX_S and description:
+                return True, f"no_images_timeout={int(age_s)}s"
+        except Exception:
+            pass
     return False, "no_images"
 
 
@@ -259,7 +325,9 @@ async def _tick() -> None:
             )
             continue
 
-        ready, reason = await _is_ready_for_enrichment(product)
+        ready, reason = await _is_ready_for_enrichment(
+            product, item.get("queued_at"),
+        )
         if not ready:
             await db.enrich_pending.update_one(
                 {"sku": sku},

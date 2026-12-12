@@ -161,6 +161,9 @@ async def create_variations(
     total_stock: int = 0,
     parent_images: Optional[List[str]] = None,
     explicit_quantities: Optional[dict] = None,
+    supplier_id: Optional[int] = None,
+    supplier_cost: Optional[float] = None,
+    supplier_code: Optional[str] = None,
 ) -> dict:
     """Create variations on a Bling parent. Single PATCH call.
 
@@ -358,6 +361,42 @@ async def create_variations(
         name_to_id[_variation_key(name)] for name in child_names
     ))
 
+    # Supplier cost belongs to the supplier relationship, not to the product
+    # PATCH. Create the same relationship for every child when the parent
+    # enrichment supplied a cost. Images are intentionally not part of this
+    # payload.
+    supplier_cost_applied = 0
+    supplier_cost_failed = 0
+    if supplier_id and supplier_cost is not None and supplier_cost > 0:
+        for name in child_names:
+            child_id = name_to_id.get(_variation_key(name))
+            if not child_id:
+                continue
+            entry = {
+                "produto": {"id": child_id},
+                "fornecedor": {"id": supplier_id},
+                "precoCusto": round(float(supplier_cost), 2),
+                "precoCompra": round(float(supplier_cost), 2),
+                "padrao": True,
+                "garantia": 0,
+            }
+            if supplier_code:
+                entry["codigo"] = f"{supplier_code}-{_variation_key(name)}"[:60]
+            try:
+                sr = await bling_service.bling_request(
+                    "POST", "/produtos/fornecedores", json=entry,
+                )
+                text = (sr.text or "").lower()
+                if sr.status_code < 400 or any(
+                    token in text
+                    for token in ("já", "duplicad", "existent", "cadastrad", "vinculad")
+                ):
+                    supplier_cost_applied += 1
+                else:
+                    supplier_cost_failed += 1
+            except Exception:
+                supplier_cost_failed += 1
+
     # Build a complete absolute-stock plan. E.g. with total=12, Branco and
     # Cinza Escuro (ESGOTADO), it produces Branco=12 and Cinza Escuro=0.
     stock_by_variation = _build_stock_plan(total_stock, child_names, explicit_quantities)
@@ -401,6 +440,9 @@ async def create_variations(
         "skipped": skipped,
         "ready": ready,
         "per_child_stock": per_child,
+        "supplier_cost_applied": supplier_cost_applied,
+        "supplier_cost_failed": supplier_cost_failed,
+        "child_ids": saved_ids,
     }
 
 

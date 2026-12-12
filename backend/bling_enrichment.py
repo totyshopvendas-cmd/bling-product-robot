@@ -1044,6 +1044,8 @@ def _completion_issues(
     current: Optional[dict],
     supplier_ok: bool,
     supplier_reason: str,
+    expected_cost: Optional[float] = None,
+    supplier_cost_ok: bool = True,
     expected_variations: int = 0,
     ready_variations: int = 0,
 ) -> list[str]:
@@ -1061,11 +1063,34 @@ def _completion_issues(
         issues.append("imagem não sincronizada")
     if not supplier_ok:
         issues.append(supplier_reason or "fornecedor não vinculado")
+    if expected_cost is not None and expected_cost > 0 and not supplier_cost_ok:
+        issues.append("preço de custo não confirmado")
     if expected_variations and ready_variations < expected_variations:
         issues.append(
             f"variações incompletas ({ready_variations}/{expected_variations})"
         )
     return issues
+
+
+def _money_matches(value: object, expected: float) -> bool:
+    try:
+        return abs(float(value or 0) - float(expected)) <= 0.01
+    except (TypeError, ValueError):
+        return False
+
+
+def _supplier_cost_matches(rows: list, expected: float) -> bool:
+    """Accept the supplier endpoint's known response shapes."""
+    for row in rows or []:
+        if not isinstance(row, dict):
+            continue
+        for key in ("precoCusto", "precoCompra", "preco_custo", "preco_compra"):
+            if key in row and _money_matches(row.get(key), expected):
+                return True
+        nested = row.get("fornecedor") or row.get("produtoFornecedor") or {}
+        if isinstance(nested, dict) and _supplier_cost_matches([nested], expected):
+            return True
+    return False
 
 
 async def update_bling_product(
@@ -1160,6 +1185,7 @@ async def update_bling_product(
         return {"ok": False, "reason": reason, "supplier_ok": False}
 
     supplier_ok = False
+    supplier_cost_ok = not (cost is not None and cost > 0)
     if supplier_entry:
         try:
             sr = await bling_service.bling_request(
@@ -1196,6 +1222,23 @@ async def update_bling_product(
                             supplier_ok = True
                 except Exception:
                     pass
+            if cost is not None and cost > 0:
+                try:
+                    verify = await bling_service.bling_request(
+                        "GET", "/produtos/fornecedores",
+                        params={"idProduto": product_id, "limite": 50},
+                    )
+                    if verify.status_code < 400:
+                        supplier_cost_ok = _supplier_cost_matches(
+                            (verify.json() or {}).get("data") or [], float(cost),
+                        )
+                except Exception:
+                    supplier_cost_ok = False
+                if not supplier_cost_ok:
+                    supplier_reason = (
+                        supplier_reason or
+                        f"Fornecedor {supplier_name}: preço de custo não confirmado"
+                    )
             if not supplier_ok:
                 supplier_reason = f"Fornecedor {supplier_name}: HTTP {sr.status_code} — {sr.text[:200]}"
         except Exception as e:
@@ -1208,6 +1251,7 @@ async def update_bling_product(
         "supplier_ok": supplier_ok,
         "supplier_id": supplier_id,
         "supplier_reason": supplier_reason,
+        "supplier_cost_ok": supplier_cost_ok,
     }
 
 
@@ -1421,17 +1465,17 @@ async def enrich_product_by_sku(
     # Persist the raw supplier text and the RESOLVED source metadata.  This
     # lets a later bulk pass reproduce source code, cost, images and real
     # variations even after Bling stores only the generated descriptions.
-    if raw_description and len(raw_description) > 30:
+    if (raw_description and len(raw_description) > 30) or cost is not None or johndrop_id:
         try:
             await db.product_raw.update_one(
                 {"sku": sku},
                 {"$set": {
                     "sku": sku,
                     "raw_title": raw_title or (raw_record or {}).get("raw_title") or "",
-                    "raw_description": raw_description,
+                    "raw_description": raw_description or (raw_record or {}).get("raw_description") or "",
                     "johndrop_id": johndrop_id,
                     "cost": cost,
-                    "images": images,
+                    "images": images if images is not None else (raw_record or {}).get("images") or [],
                     "supplier_name": supplier_name,
                     "updated_at": datetime.now(timezone.utc).isoformat(),
                 }},
@@ -1654,6 +1698,7 @@ async def enrich_product_by_sku(
     # explicit option list cannot fail silently after the descriptions succeed.
     variations_created = 0
     variations_ready = 0
+    variation_cost_failed = 0
     if variations:
         try:
             import bling_variations
@@ -1664,6 +1709,9 @@ async def enrich_product_by_sku(
             variation_result = await bling_variations.create_variations(
                 product_id, latest, variations, total_stock=0,
                 parent_images=images, explicit_quantities=explicit_qty or None,
+                supplier_id=update_result.get("supplier_id"),
+                supplier_cost=cost,
+                supplier_code=johndrop_id or sku,
             )
             variations_created = int(variation_result.get("created") or 0)
             # `ready` is verified by bling_variations after a POST/PATCH.  Keep
@@ -1674,6 +1722,13 @@ async def enrich_product_by_sku(
                     variations_created + int(variation_result.get("skipped") or 0),
                 ) or 0
             )
+            if variation_result.get("supplier_cost_failed"):
+                variation_cost_failed = int(variation_result.get("supplier_cost_failed") or 0)
+                await add_log(
+                    "warning",
+                    f"Custo não aplicado em "
+                    f"{variation_result['supplier_cost_failed']} variações de {sku}",
+                )
         except Exception as e:
             await add_log("warning", f"Variações pós-enrich falharam para {sku}: {e}")
     elif (full.get("formato") or "").upper() == "V" and (full.get("variacoes") or []):
@@ -1687,9 +1742,13 @@ async def enrich_product_by_sku(
         current=full,
         supplier_ok=bool(update_result.get("supplier_ok")),
         supplier_reason=update_result.get("supplier_reason") or "",
+        expected_cost=cost,
+        supplier_cost_ok=bool(update_result.get("supplier_cost_ok")),
         expected_variations=len(variations),
         ready_variations=variations_ready,
     )
+    if variation_cost_failed:
+        issues.append(f"preço de custo ausente em {variation_cost_failed} variações")
     if issues:
         reason = "Revisão necessária: " + "; ".join(issues)
         try:
