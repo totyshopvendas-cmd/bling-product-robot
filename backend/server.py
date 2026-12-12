@@ -1294,6 +1294,7 @@ async def category_mapping_add_known_loja(req: KnownLojaRequest) -> dict:
 
 class BulkEnrichRequest(BaseModel):
     product_ids: Optional[list[int]] = None
+    skus: Optional[list[str]] = None
     enrich_all_not_enriched: bool = False
     max_items: int = 500
 
@@ -1302,10 +1303,35 @@ class BulkEnrichRequest(BaseModel):
 async def bling_enrich_bulk(payload: BulkEnrichRequest) -> dict:
     """Start a background bulk enrichment job.
 
-    Either pass `product_ids` directly OR set `enrich_all_not_enriched=true` to
-    scan the Bling catalog and queue every non-enriched product (up to `max_items`).
+    Pass product IDs, exact SKUs, or set `enrich_all_not_enriched=true` to scan
+    the Bling catalog and queue every non-enriched product.
     """
     ids = payload.product_ids or []
+    requested_skus = payload.skus or []
+    if len(requested_skus) > 100:
+        raise HTTPException(400, "Informe no máximo 100 SKUs por lote")
+
+    sku_report = {"requested": 0, "found": [], "not_found": [], "duplicates": []}
+    if requested_skus:
+        normalized = []
+        seen_skus = set()
+        for raw in requested_skus:
+            sku = (raw or "").strip()
+            if not sku:
+                continue
+            sku_key = sku.upper()
+            if sku_key in seen_skus:
+                sku_report["duplicates"].append(sku)
+                continue
+            seen_skus.add(sku_key)
+            normalized.append(sku)
+        sku_report["requested"] = len(normalized)
+        resolved = await bulk_enrichment.resolve_product_ids_by_skus(normalized)
+        sku_report["found"] = resolved["found"]
+        sku_report["not_found"] = resolved["not_found"]
+        ids.extend(item["id"] for item in resolved["found"])
+        ids = list(dict.fromkeys(ids))
+
     if payload.enrich_all_not_enriched:
         result = await bulk_enrichment.start_all_not_enriched(
             max_items=payload.max_items,
@@ -1313,13 +1339,15 @@ async def bling_enrich_bulk(payload: BulkEnrichRequest) -> dict:
         )
         if not result.get("ok"):
             raise HTTPException(409, result.get("reason", "falha"))
-        return result
+        return {**result, "sku_report": sku_report} if requested_skus else result
     if not ids:
+        if requested_skus:
+            raise HTTPException(404, {"message": "Nenhum SKU encontrado no Bling", "sku_report": sku_report})
         raise HTTPException(400, "Nenhum produto selecionado")
     result = await bulk_enrichment.start(ids)
     if not result.get("ok"):
         raise HTTPException(409, result.get("reason", "falha"))
-    return result
+    return {**result, "sku_report": sku_report} if requested_skus else result
 
 
 @api.get("/bling/bulk-job")

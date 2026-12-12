@@ -68,6 +68,47 @@ async def _fetch_full(product_id: int) -> Optional[dict]:
     return body.get("data")
 
 
+async def resolve_product_ids_by_skus(skus: List[str]) -> dict:
+    """Resolve exact product SKUs against the real Bling catalog."""
+    found: List[dict] = []
+    not_found: List[str] = []
+    seen_ids: set[int] = set()
+
+    for raw_sku in skus:
+        sku = (raw_sku or "").strip()
+        if not sku:
+            continue
+        try:
+            resp = await bling_service.bling_request(
+                "GET", "/produtos", params={"codigo": sku, "limite": 20},
+            )
+            if resp.status_code >= 400:
+                not_found.append(sku)
+                continue
+            items = (resp.json() or {}).get("data") or []
+            match = next(
+                (item for item in items
+                 if (item.get("codigo") or "").strip().upper() == sku.upper()),
+                None,
+            )
+            product_id = (match or {}).get("id")
+            if not product_id:
+                not_found.append(sku)
+                continue
+            product_id = int(product_id)
+            if product_id not in seen_ids:
+                found.append({
+                    "id": product_id,
+                    "sku": (match.get("codigo") or sku).strip(),
+                    "name": (match.get("nome") or "").strip(),
+                })
+                seen_ids.add(product_id)
+        except Exception:
+            not_found.append(sku)
+
+    return {"found": found, "not_found": not_found}
+
+
 async def list_products_with_status(
     pagina: int = 1, limite: int = 50, filtro: str = "all", busca: str = "", fast: bool = False
 ) -> dict:

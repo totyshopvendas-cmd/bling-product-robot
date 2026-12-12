@@ -29,6 +29,8 @@ export default function BlingBulkEnrichPage() {
   const [job, setJob] = useState(null);
   const [enrichAllOpen, setEnrichAllOpen] = useState(false);
   const [maxItems, setMaxItems] = useState(200);
+  const [skuInput, setSkuInput] = useState("");
+  const [skuReport, setSkuReport] = useState(null);
   const [loadError, setLoadError] = useState(null);
   const pollRef = useRef(null);
 
@@ -124,6 +126,30 @@ export default function BlingBulkEnrichPage() {
       refreshJob();
     } catch (err) {
       toast.error(err?.response?.data?.detail || err.message);
+    }
+  };
+
+  const parseSkus = () => skuInput.split(/[\s,;]+/).map((sku) => sku.trim()).filter(Boolean);
+
+  const startBySkus = async () => {
+    const skus = parseSkus();
+    if (skus.length === 0) {
+      toast.error("Informe ao menos um SKU");
+      return;
+    }
+    if (skus.length > 100) {
+      toast.error("Informe no máximo 100 SKUs por lote");
+      return;
+    }
+    try {
+      const { data } = await api.post("/bling/enrich-bulk", { skus }, { timeout: 180000 });
+      setSkuReport(data.sku_report || null);
+      toast.success(`Lote iniciado: ${data.total} SKU(s) encontrados`);
+      refreshJob();
+    } catch (err) {
+      const detail = err?.response?.data?.detail;
+      if (detail?.sku_report) setSkuReport(detail.sku_report);
+      toast.error(detail?.message || (typeof detail === "string" ? detail : err.message));
     }
   };
 
@@ -306,6 +332,47 @@ export default function BlingBulkEnrichPage() {
         >
           <RefreshCw className="h-3.5 w-3.5" /> Atualizar
         </button>
+      </div>
+
+      {/* Direct SKU batch */}
+      <div className="border border-[#FDBA74] bg-orange-50/40 p-4 space-y-3">
+        <div>
+          <div className="label-overline">Enriquecer por vários SKUs</div>
+          <p className="text-sm text-zinc-700 mt-1">
+            Cole os SKUs que já existem no Bling. Separe por linha, vírgula, ponto e vírgula ou espaço.
+            O limite é de 100 SKUs por lote.
+          </p>
+        </div>
+        <div className="flex flex-col sm:flex-row gap-3 items-start">
+          <textarea
+            data-testid="bulk-sku-input"
+            value={skuInput}
+            onChange={(e) => setSkuInput(e.target.value)}
+            placeholder="Exemplo:\nKA-1179\nKA-1180, KA-1181"
+            rows={4}
+            disabled={running}
+            className="text-sm border border-border rounded-sm px-3 py-2 w-full sm:max-w-xl focus:outline-none focus:ring-2 focus:ring-[#EE7B22] disabled:bg-zinc-100"
+          />
+          <button
+            data-testid="enrich-by-skus"
+            onClick={startBySkus}
+            disabled={running || parseSkus().length === 0}
+            className="bg-[#EE7B22] text-white text-sm font-medium px-4 py-2 rounded-sm hover:bg-[#C9651A] disabled:opacity-40 inline-flex items-center gap-2"
+          >
+            <Sparkles className="h-4 w-4" /> Enriquecer SKUs
+          </button>
+        </div>
+        {skuReport && (
+          <div data-testid="bulk-sku-report" className="text-xs text-zinc-700 border-t border-orange-200 pt-2">
+            <strong>{skuReport.requested || 0}</strong> informados ·{" "}
+            <strong className="text-emerald-700">{skuReport.found?.length || 0} encontrados</strong> ·{" "}
+            <strong className="text-rose-700">{skuReport.not_found?.length || 0} não encontrados</strong> ·{" "}
+            <strong className="text-zinc-500">{skuReport.duplicates?.length || 0} repetidos</strong>
+            {skuReport.not_found?.length > 0 && (
+              <div className="mt-1">Não encontrados: <span className="font-mono">{skuReport.not_found.join(", ")}</span></div>
+            )}
+          </div>
+        )}
       </div>
 
       {/* Actions */}
