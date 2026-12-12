@@ -287,6 +287,18 @@ async def _enrich_one(product_id: int) -> dict:
     raw_desc = (full.get("descricao") or "").strip()
     if not sku:
         return {"ok": False, "reason": "produto sem SKU"}
+    # The native JohnDrop→Bling integration can expose the product before its
+    # gallery and stock arrive. Give that sync a short, bounded window before
+    # enriching; otherwise the batch would immediately report "imagem não
+    # sincronizada" and the empty variation-image repair could never run.
+    images = (full.get("midia") or {}).get("imagens") or {}
+    saldo = (full.get("estoque") or {}).get("saldoVirtualTotal") or 0
+    if not ((images.get("internas") or []) or (images.get("externas") or [])) and not saldo:
+        full = await bling_enrichment._wait_for_johndrop_sync(
+            product_id, sku, max_attempts=4, delay_s=15.0,
+        ) or full
+        name = (full.get("nome") or name).strip()
+        raw_desc = (full.get("descricao") or raw_desc).strip()
     # Pass empty raw_desc when Bling has nothing — enrich_product_by_sku will
     # look up the persisted version from Mongo (product_raw collection).
     result = await bling_enrichment.enrich_product_by_sku(

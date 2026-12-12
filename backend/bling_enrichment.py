@@ -747,19 +747,28 @@ async def _find_supplier_id(supplier_name: str = "JONH VARIEDADES") -> Optional[
     if cache["id"]:
         return cache["id"]
     try:
-        search_term = key.split()[0] if key.split() else key
-        resp = await bling_service.bling_request(
-            "GET", "/contatos", params={"pesquisa": search_term, "limite": 50}
-        )
-        if resp.status_code >= 400:
-            return None
-        items = (resp.json() or {}).get("data") or []
-        for it in items:
-            nome = (it.get("nome") or "").upper().strip()
-            if nome == key or key in nome or all(part in nome for part in key.split()):
-                cache["id"] = it.get("id")
-                cache["name"] = it.get("nome")
-                return cache["id"]
+        words = key.split()
+        first = words[0] if words else key
+        search_terms = [first]
+        if first == "JONH":
+            search_terms.append("JOHN")
+        elif first == "JOHN":
+            search_terms.append("JONH")
+        expected_words = {"JOHN" if word == "JONH" else word for word in words}
+        for search_term in search_terms:
+            resp = await bling_service.bling_request(
+                "GET", "/contatos", params={"pesquisa": search_term, "limite": 50}
+            )
+            if resp.status_code >= 400:
+                continue
+            items = (resp.json() or {}).get("data") or []
+            for it in items:
+                nome = (it.get("nome") or "").upper().strip()
+                nome_words = set(nome.split())
+                if nome == key or key in nome or expected_words.issubset(nome_words):
+                    cache["id"] = it.get("id")
+                    cache["name"] = it.get("nome")
+                    return cache["id"]
     except Exception as e:
         await add_log("warning", f"Bling: falha ao buscar fornecedor {supplier_name}: {e}")
     return None
