@@ -10,8 +10,8 @@ import os
 import re
 import sys
 
-# Shared browser cache used by the Emergent Linux container. On Windows/macOS
-# this path is meaningless, so Playwright's own default cache is used instead.
+# Shared browser cache used by some Linux containers (/pw-browsers). On Windows/macOS
+# this path doesn't exist, so Playwright's own default cache is used instead.
 _CONTAINER_BROWSERS_PATH = "/pw-browsers"
 if (
     os.name == "posix"
@@ -25,8 +25,94 @@ from typing import Optional, Tuple
 
 from title_cleaner import clean_title
 from pricing_service import lookup_price
+from integration_selection import select_required_integration
+from integration_diagnostic import snapshot_integration_controls
+from marketplace_category import ensure_required_marketplace_category
+from submission_confirmation import (
+    confirm_silent_submission_from_catalog,
+    confirm_supplier_submission,
+    inspect_catalog_identifier,
+)
 from robot_service import robot, add_log
 from db import db
+
+
+# ---------------------------------------------------------------------------
+# Persistent memory — confirmed JohnDrop cadastros use the durable no-repeat
+# registry. Inconclusive post-click results use a separate review quarantine:
+# it prevents retries without ever being recorded as a confirmed cadastro.
+# ---------------------------------------------------------------------------
+def _source_key(value: str) -> str:
+    match = re.search(r"/createv2/(\d+)", value or "")
+    return match.group(1) if match else ""
+
+
+async def _load_processed_keys() -> set:
+    keys: set = set()
+    try:
+        cur = db.johndrop_processed.find({}, {"_id": 0, "key": 1})
+        async for doc in cur:
+            key = str(doc.get("key") or "").strip()
+            if key:
+                keys.add(key)
+
+        # Products confirmed before this registry existed are already queued
+        # for enrichment with their JohnDrop source ID.
+        queued = db.enrich_pending.find(
+            {"johndrop_id": {"$exists": True}},
+            {"_id": 0, "johndrop_id": 1, "sku": 1},
+        )
+        async for doc in queued:
+            for key in (doc.get("johndrop_id"), doc.get("sku")):
+                key = str(key or "").strip()
+                if key:
+                    keys.add(key)
+
+        # A silent click without a legitimate confirmation is neither a
+        # success nor a no-repeat cadastro. It is separately quarantined for
+        # review, but its source keys still must be skipped by future runs.
+        review = db.johndrop_submission_review.find({}, {"_id": 0, "key": 1})
+        async for doc in review:
+            key = str(doc.get("key") or "").strip()
+            if key:
+                keys.add(key)
+    except Exception as exc:
+        await add_log("warning", f"Não consegui carregar histórico JohnDrop: {exc}")
+    return keys
+
+
+async def _remember_processed(keys: list[str]) -> None:
+    """Persist only a legitimately confirmed JohnDrop cadastro."""
+    now = datetime.now(timezone.utc).isoformat()
+    for key in keys:
+        key = str(key or "").strip()
+        if not key:
+            continue
+        try:
+            await db.johndrop_processed.update_one(
+                {"key": key},
+                {"$set": {"key": key, "status": "confirmed", "updated_at": now}},
+                upsert=True,
+            )
+        except Exception as exc:
+            await add_log("warning", f"Não consegui guardar histórico JohnDrop: {exc}")
+
+
+async def _quarantine_submission_review(keys: list[str]) -> None:
+    """Block an unconfirmed click from retry without recording it as success."""
+    now = datetime.now(timezone.utc).isoformat()
+    for key in keys:
+        key = str(key or "").strip()
+        if not key:
+            continue
+        try:
+            await db.johndrop_submission_review.update_one(
+                {"key": key},
+                {"$set": {"key": key, "status": "pending_review", "updated_at": now}},
+                upsert=True,
+            )
+        except Exception as exc:
+            await add_log("warning", f"Não consegui bloquear revisão JohnDrop: {exc}")
 
 
 JOHNDROP_LOGIN_URL = "https://app.jonhdrop.com.br/login"
@@ -38,18 +124,32 @@ DELAY_BETWEEN_PRODUCTS_S = 25  # pause após cadastrar com sucesso (evita rate-l
 
 
 async def _save_credentials(username: str, password: str):
+    value = {"username": username, "password": password}
     await db.settings.update_one(
         {"key": "johndrop_creds"},
-        {"$set": {"key": "johndrop_creds", "value": {"username": username, "password": password}}},
+        {"$set": {"key": "johndrop_creds", "value": value}},
         upsert=True,
     )
+    try:
+        import secrets_store
+        secrets_store.write("johndrop", value)
+    except Exception:
+        pass
 
 
 async def _get_credentials():
     doc = await db.settings.find_one({"key": "johndrop_creds"}, {"_id": 0})
-    if not doc:
-        return None
-    return doc.get("value")
+    value = (doc or {}).get("value") if doc else None
+    if value and value.get("username"):
+        return value
+    try:
+        import secrets_store
+        stored = secrets_store.read("johndrop")
+        if stored and stored.get("username"):
+            return stored
+    except Exception:
+        pass
+    return None
 
 
 _EXPECTED_VERSION_CACHE: dict = {"version": None, "checked": False}
@@ -86,7 +186,12 @@ def _chromium_relative_paths() -> list:
             os.path.join("chrome-mac", "headless_shell"),
             os.path.join("chrome-mac", "Chromium.app", "Contents", "MacOS", "Chromium"),
         ]
+    # Playwright 1.58+ ships Chrome for Testing on Linux x64 in the
+    # ``*-linux64`` directories.  Keep the older layout too: older
+    # Playwright versions and Linux ARM images still use ``chrome-linux``.
     return [
+        os.path.join("chrome-headless-shell-linux64", "chrome-headless-shell"),
+        os.path.join("chrome-linux64", "chrome"),
         os.path.join("chrome-linux", "headless_shell"),
         os.path.join("chrome-linux", "chrome"),
     ]
@@ -211,7 +316,7 @@ async def _playwright_available() -> bool:
     # Ensure chromium is installed (will install if missing — blocks until ready)
     if not await _ensure_chromium_installed():
         return False
-    # Probe: try a quick launch+close. If it fails, fall back to mock.
+    # Probe: try a quick launch+close. Never claim a simulated cadastro when it fails.
     try:
         async with async_playwright() as pw:
             browser = await pw.chromium.launch(
@@ -221,7 +326,7 @@ async def _playwright_available() -> bool:
             await browser.close()
         return True
     except Exception as e:
-        await add_log("warning", f"Playwright indisponível — modo MOCKED ativo. ({str(e)[:120]})")
+        await add_log("warning", f"Playwright indisponível. ({str(e)[:120]})")
         return False
 
 
@@ -264,69 +369,42 @@ async def run_bot(max_products: int = 10, dry_run: bool = True):
 
     if not await _playwright_available():
         robot.state = "error"
-        robot.message = "Playwright/Chromium não instalado no servidor"
+        robot.message = "Playwright/Chromium não está pronto; nenhum produto foi cadastrado"
         robot.finished_at = datetime.now(timezone.utc)
         await add_log(
             "error",
-            "Playwright não está instalado. Modo MOCKED ativo — gerando títulos sem cadastrar."
+            "Playwright/Chromium não está pronto. Execução encerrada sem simular cadastro."
         )
-        await _run_mock(max_products)
         return
 
     try:
         await _run_playwright(creds["username"], creds["password"], max_products, dry_run)
     except Exception as e:
-        await add_log("error", f"Playwright falhou ({str(e)[:160]}) — caindo para modo MOCKED")
-        try:
-            await _run_mock(max_products)
-        except Exception as e2:
-            robot.state = "error"
-            robot.message = str(e2)
-            await add_log("error", f"Erro no fallback MOCKED: {e2}")
+        robot.state = "error"
+        robot.message = "Falha no navegador; nenhum cadastro adicional foi confirmado"
+        await add_log("error", f"Playwright falhou: {str(e)[:160]}")
     finally:
         robot.finished_at = datetime.now(timezone.utc)
         if robot.state == "running":
             robot.state = "idle"
 
 
-async def _run_mock(max_products: int):
-    """MOCKED execution path when Playwright is unavailable.
-    Picks sample raw titles from a static list to demonstrate cleaning + pricing."""
-    samples = [
-        ("Caneta Touch Screen Stylus Universal Para Tablet e Celular XLS B125 / A-P18", 21.99),
-        ("(KA-1369 (4X AAA)) Carregador de Pilhas com LED + 04 Pilhas AAA Recarregáveis Kapbom KA-1369", 29.49),
-        ("(KA-S079) Câmera Segurança Babá Eletrônica Wi-fi 360° Kapbom KA-S079", 64.99),
-        ("(KA-1100) Adaptador USB Receptor Wireless para Rede WiFi Sem Fio PC Notebook Kapbom KA-1100", 7.49),
-        ("(EL-1931) Caneta Peeling Ultrassônico E Ionização Portátil Anti Cravos E Acne Eletromex EL-1931", 21.99),
-    ]
-    for i, (raw, cost) in enumerate(samples[:max_products]):
-        if robot.stop_flag:
-            await add_log("warning", "Robô interrompido pelo usuário")
-            break
-        robot.current_product = raw[:60]
-        robot.processed += 1
-        result = clean_title(raw)
-        price = await lookup_price(cost)
-        if not price.found:
-            robot.failed += 1
-            await add_log("error", f"Preço não encontrado para custo {cost}", raw_title=raw)
-            continue
-        await add_log(
-            "success",
-            f"[MOCKED] Pronto para cadastrar: {result['cleaned']} | Preço: {price.sale_price_int}",
-            raw_title=raw,
-            cleaned_title=result["cleaned"],
-            sale_price=price.sale_price_int,
-        )
-        robot.success += 1
-        await asyncio.sleep(0.5)
-    robot.state = "idle"
-
-
+# Used only to open the next pending form. Suppliers can render both an anchor
+# and a text-only button for the same card, so this intentionally stays broad.
 CARD_SELECTOR = (
     'a[href*="/dashboard/product/createv2/"], '
     'a:has-text("Cadastrar Produto"), '
     'button:has-text("Cadastrar Produto")'
+)
+
+# A silent-submit reconciliation cannot use the broad selector above: a
+# decorative text button carries no stable source ID. Only controls that expose
+# the createv2 identifier are evidence that a source is still pending.
+CATALOG_SOURCE_SELECTOR = (
+    'a[href*="/dashboard/product/createv2/"], '
+    '[data-href*="/dashboard/product/createv2/"], '
+    '[data-url*="/dashboard/product/createv2/"], '
+    '[onclick*="/dashboard/product/createv2/"]'
 )
 
 
@@ -418,43 +496,124 @@ async def _open_catalog(page) -> None:
 
 
 async def _select_integration(page) -> bool:
-    """Click the TotyShop-Bling integration card on the product create page."""
-    try:
-        # Strategy 1: click by visible text 'TotyShop-Bling'
-        loc = page.locator(f'text="{INTEGRATION_NAME}"').first
-        if await loc.count() > 0:
-            # Click the parent card (avoid clicking just the label text)
-            await loc.click()
-            await page.wait_for_timeout(500)
-            return True
-    except Exception:
-        pass
-
-    try:
-        # Strategy 2: click any element whose innerText contains the integration name
-        clicked = await page.evaluate(
-            f"""
-            () => {{
-                const els = Array.from(document.querySelectorAll('div, label, button, span'));
-                const target = els.find(e =>
-                    (e.innerText || '').trim() === '{INTEGRATION_NAME}'
-                );
-                if (target) {{
-                    (target.closest('label') || target).click();
-                    return true;
-                }}
-                return false;
-            }}
-            """
-        )
-        if clicked:
-            await page.wait_for_timeout(500)
-            return True
-    except Exception:
-        pass
-
-    await add_log("warning", f"Não encontrei o botão da integração '{INTEGRATION_NAME}'")
+    """Select TotyShop-Bling and require a verified selected state before submit."""
+    result = await select_required_integration(page, INTEGRATION_NAME)
+    if result["selected"]:
+        await add_log("info", f"Integração '{INTEGRATION_NAME}' confirmada")
+        return True
+    await add_log(
+        "error",
+        f"Integração '{INTEGRATION_NAME}' não confirmada: {result['detail']}",
+    )
     return False
+
+
+async def diagnose_integration_controls() -> dict:
+    """Read integration radios from one JohnDrop form without changing products.
+
+    This isolated diagnostic logs in, applies JohnDrop's catalog list filter,
+    opens an existing create form through its own catalog control, and reads
+    the DOM. It never fills a product field, clicks an integration, records a
+    processed key, or submits the provider form.
+    """
+    if robot.state == "running" or (robot.task and not robot.task.done()):
+        return {"ok": False, "detail": "Robô JohnDrop está em execução"}
+    creds = await _get_credentials()
+    if not creds or not creds.get("username") or not creds.get("password"):
+        return {"ok": False, "detail": "Credenciais JohnDrop não configuradas"}
+    if not chromium_status().get("installed"):
+        return {"ok": False, "detail": "Chromium não está pronto"}
+
+    try:
+        from playwright.async_api import async_playwright
+    except Exception:
+        return {"ok": False, "detail": "Playwright não está disponível"}
+
+    try:
+        async with async_playwright() as pw:
+            browser = await pw.chromium.launch(
+                headless=True,
+                args=["--no-sandbox", "--disable-dev-shm-usage"],
+            )
+            try:
+                context = await browser.new_context(viewport={"width": 1366, "height": 900})
+                page = await context.new_page()
+                if not await _login_johndrop(page, creds["username"], creds["password"]):
+                    return {"ok": False, "detail": "Login JohnDrop falhou"}
+
+                # JohnDrop only materializes the pending create links after its
+                # own catalog filter/search flow. _open_catalog changes that UI
+                # filter but never opens, fills, or submits a product form.
+                await _open_catalog(page)
+                cards = await page.query_selector_all(CARD_SELECTOR)
+                if not cards:
+                    return {"ok": False, "detail": "Nenhum controle de formulário JohnDrop foi encontrado"}
+
+                # JohnDrop can render "Cadastrar Produto" as a button without
+                # an href. Use the same navigation-only click the robot uses
+                # to open the form; no product field or integration is touched.
+                try:
+                    async with page.expect_navigation(wait_until="domcontentloaded", timeout=60000):
+                        await cards[0].click()
+                except Exception as exc:
+                    if "/createv2/" not in (page.url or ""):
+                        return {"ok": False, "detail": f"Não foi possível abrir o formulário JohnDrop: {str(exc)[:180]}"}
+                await page.wait_for_timeout(750)
+                snapshot = await snapshot_integration_controls(page)
+                return {
+                    "ok": True,
+                    "supplier": "johndrop",
+                    "integration": INTEGRATION_NAME,
+                    "snapshot": snapshot,
+                }
+            finally:
+                await browser.close()
+    except Exception as exc:
+        return {"ok": False, "detail": f"Diagnóstico JohnDrop falhou: {str(exc)[:220]}"}
+
+
+async def inspect_catalog_review(identifier: str) -> dict:
+    """Safely inspect one JohnDrop catalog identifier without a cadastro.
+
+    This opens only the supplier catalog and reapplies its normal pending-item
+    filter. It never opens a product form, selects an integration, writes a
+    no-repeat key, queues enrichment, or clicks ``Criar Produto``.
+    """
+    if robot.state == "running" or (robot.task and not robot.task.done()):
+        return {"ok": False, "detail": "Robô JohnDrop está em execução"}
+    creds = await _get_credentials()
+    if not creds or not creds.get("username") or not creds.get("password"):
+        return {"ok": False, "detail": "Credenciais JohnDrop não configuradas"}
+    if not chromium_status().get("installed"):
+        return {"ok": False, "detail": "Chromium não está pronto"}
+
+    try:
+        from playwright.async_api import async_playwright
+    except Exception:
+        return {"ok": False, "detail": "Playwright não está disponível"}
+
+    try:
+        async with async_playwright() as pw:
+            browser = await pw.chromium.launch(
+                headless=True,
+                args=["--no-sandbox", "--disable-dev-shm-usage"],
+            )
+            try:
+                context = await browser.new_context(viewport={"width": 1366, "height": 900})
+                page = await context.new_page()
+                if not await _login_johndrop(page, creds["username"], creds["password"]):
+                    return {"ok": False, "detail": "Login JohnDrop falhou"}
+                result = await inspect_catalog_identifier(
+                    page,
+                    identifier=identifier,
+                    refresh_catalog=_open_catalog,
+                    card_selector=CATALOG_SOURCE_SELECTOR,
+                )
+                return {"ok": not result.get("uncertain", False), "supplier": "johndrop", "read_only": True, **result}
+            finally:
+                await browser.close()
+    except Exception as exc:
+        return {"ok": False, "detail": f"Conferência JohnDrop falhou: {str(exc)[:220]}"}
 
 
 async def _clean_sku_field(page) -> Optional[str]:
@@ -643,7 +802,7 @@ async def _read_product_fields(page) -> Tuple[str, float]:
     return raw_title, cost
 
 
-async def _read_product_images(page) -> list:
+async def _read_product_images(page, quiet: bool = False) -> list:
     """Extract all image URLs from JohnDrop product creation form.
     Handles: <img src>, <img data-src> (lazy-load), CSS background-image, and
     product carousels. Forces a brief scroll to trigger lazy-load."""
@@ -738,6 +897,8 @@ async def _read_product_images(page) -> list:
         final = final[:15]  # limite razoável de fotos por produto
 
         try:
+            if quiet:
+                return final
             await add_log(
                 "info",
                 f"Imagens extraídas do JohnDrop: {len(final)} "
@@ -811,10 +972,23 @@ def _parse_brl_number(text: str) -> float:
         return 0.0
 
 
-async def _submit_product(page, cleaned_title: str, sale_price: int, raw_title: str) -> bool:
-    """Click the green 'Criar Produto' button and wait for the post-submit redirect to settle."""
+async def _submit_product(
+    page,
+    cleaned_title: str,
+    sale_price: int,
+    raw_title: str,
+    source_href: str = "",
+    source_key: str = "",
+) -> dict:
+    """Submit once and return a confirmed or safely blocked supplier outcome.
+
+    A silent portal response gets a read-only catalog reconciliation before it
+    can be accepted. If that reconciliation is inconclusive, the source is
+    later persisted for manual review instead of being retried automatically.
+    """
+    clicked = False
+    review_required = False
     try:
-        clicked = False
         for sel in [
             'button:has-text("Criar Produto")',
             'button.btn-success:has-text("Criar")',
@@ -828,58 +1002,52 @@ async def _submit_product(page, cleaned_title: str, sale_price: int, raw_title: 
                 break
         if not clicked:
             await add_log("error", "Botão 'Criar Produto' não encontrado", raw_title=raw_title)
-            return False
+            return {"confirmed": False, "uncertain": False}
 
-        # Quick check (3s) for JohnDrop's duplicate-SKU / validation error toast/banner
-        # so we can short-circuit instead of waiting 45s for a redirect that won't happen.
+        # A click is not enough: reject a form that remains on /createv2
+        # without either a redirect or explicit supplier feedback. A silent
+        # state receives a read-only catalog reconciliation below.
         await page.wait_for_timeout(2500)
-        try:
-            dup_text = await page.evaluate(
-                """() => {
-                    const sels = ['.toast', '.alert-danger', '.swal2-popup', '.notyf__message',
-                                  '[role="alert"]', '.error-message', '.invalid-feedback'];
-                    for (const s of sels) {
-                        const els = document.querySelectorAll(s);
-                        for (const el of els) {
-                            const t = (el.innerText || '').trim();
-                            if (!t) continue;
-                            if (/sku|c[óo]digo|j[áa]\\s+(cadastrad|exist|registrad)|duplicad|conflito/i.test(t)) {
-                                return t.slice(0, 240);
-                            }
-                        }
-                    }
-                    return null;
-                }"""
+        confirmation = await confirm_supplier_submission(page)
+        if not confirmation["confirmed"] and confirmation.get("catalog_verification_needed"):
+            # A silent post-click state cannot be retried automatically even
+            # when the catalog still shows the item: supplier propagation can
+            # lag and only an explicit provider error is a proven rejection.
+            review_required = True
+            catalog_confirmation = await confirm_silent_submission_from_catalog(
+                page,
+                source_href=source_href,
+                source_key=source_key,
+                refresh_catalog=_open_catalog,
+                card_selector=CATALOG_SOURCE_SELECTOR,
             )
-        except Exception:
-            dup_text = None
-        if dup_text:
+            if catalog_confirmation["confirmed"]:
+                confirmation = catalog_confirmation
+                await add_log(
+                    "info",
+                    f"Cadastro JohnDrop confirmado por conferência do catálogo: {confirmation['detail']}",
+                    raw_title=raw_title,
+                    cleaned_title=cleaned_title,
+                )
+            else:
+                confirmation["detail"] = (
+                    f"{confirmation['detail']}; conferência do catálogo: "
+                    f"{catalog_confirmation['detail']}"
+                )[:300]
+                confirmation["uncertain"] = bool(catalog_confirmation.get("uncertain"))
+
+        if not confirmation["confirmed"]:
             await add_log(
-                "warning",
-                f"SKU já cadastrado/duplicado no JohnDrop — pulando: {dup_text}",
+                "error",
+                f"Cadastro JohnDrop não confirmado: {confirmation['detail']}",
                 raw_title=raw_title,
                 cleaned_title=cleaned_title,
             )
-            # Try to navigate back to the listing so the bot can continue with next item
-            try:
-                await page.goto(JOHNDROP_CATALOG_URL, wait_until="domcontentloaded", timeout=20000)
-                await page.wait_for_timeout(1500)
-            except Exception:
-                pass
-            return False
-
-        # Wait for the redirect away from /createv2 to settle (avoids ERR_ABORTED on next goto)
-        try:
-            await page.wait_for_function(
-                "() => !window.location.pathname.includes('createv2')",
-                timeout=45000,
-            )
-        except Exception:
-            pass
-        try:
-            await page.wait_for_load_state("domcontentloaded", timeout=20000)
-        except Exception:
-            pass
+            return {
+                "confirmed": False,
+                "uncertain": bool(confirmation.get("uncertain")),
+                "review_required": review_required,
+            }
         await page.wait_for_timeout(1500)
 
         await add_log(
@@ -889,10 +1057,14 @@ async def _submit_product(page, cleaned_title: str, sale_price: int, raw_title: 
             cleaned_title=cleaned_title,
             sale_price=sale_price,
         )
-        return True
+        return {"confirmed": True, "uncertain": False}
     except Exception as e:
         await add_log("error", f"Falha ao submeter: {e}", raw_title=raw_title)
-        return False
+        return {
+            "confirmed": False,
+            "uncertain": bool(clicked),
+            "review_required": bool(clicked),
+        }
 
 
 async def _process_one_product(page, dry_run: bool, seen_skus: set) -> bool:
@@ -903,18 +1075,24 @@ async def _process_one_product(page, dry_run: bool, seen_skus: set) -> bool:
         await add_log("info", "Nenhum produto pendente encontrado nesta página")
         return False
 
-    # Pick the first card whose target URL (createv2/<id>) hasn't been processed yet
+    # Pick the first card whose target URL (createv2/<id>) has never had a
+    # confirmed cadastro.  Match both the raw href and its supplier ID because
+    # portals sometimes change the URL shape after a catalog refresh.
     chosen = None
+    chosen_href = ""
     for btn in buttons:
         try:
             href = await btn.get_attribute("href") or ""
         except Exception:
             href = ""
-        if href and href in seen_skus:
+        source_id = _source_key(href)
+        if (href and href in seen_skus) or (source_id and source_id in seen_skus):
             continue
         chosen = btn
-        if href:
-            seen_skus.add(href)
+        chosen_href = href
+        for key in (href, source_id):
+            if key:
+                seen_skus.add(key)
         break
 
     if chosen is None:
@@ -930,8 +1108,14 @@ async def _process_one_product(page, dry_run: bool, seen_skus: set) -> bool:
         robot.processed += 1
         return True
 
-    # 1. Select the TotyShop-Bling integration
-    await _select_integration(page)
+    # 1. Select the TotyShop-Bling integration. Do not submit a product unless
+    # the selected state is visible; otherwise it cannot reach Bling.
+    if not await _select_integration(page):
+        robot.failed += 1
+        robot.processed += 1
+        robot.message = f"Integração {INTEGRATION_NAME} não foi confirmada"
+        await _open_catalog(page)
+        return True
 
     # 2. Read raw title + cost
     raw_title, cost = await _read_product_fields(page)
@@ -968,8 +1152,40 @@ async def _process_one_product(page, dry_run: bool, seen_skus: set) -> bool:
         await _open_catalog(page)
         return True
 
-    # 7. Submit (or just log if dry-run)
+    # Keep the supplier ID before submit: the provider redirects away from
+    # /createv2/<id> after a successful save.
+    johndrop_id = None
+    try:
+        match = re.search(r"/createv2/(\d+)", page.url or "")
+        if match:
+            johndrop_id = match.group(1)
+    except Exception:
+        pass
+
+    # 7. Supplier forms may require a marketplace category. The shared guard is
+    # a no-op for JohnDrop pages without one, and prevents a rejected submit on
+    # any provider page that does require it.
+    category = await ensure_required_marketplace_category(page)
+    if not category["selected"]:
+        await add_log(
+            "error",
+            f"Categoria obrigatória não confirmada: {category['detail']}",
+            raw_title=raw_title,
+            cleaned_title=cleaned["cleaned"],
+        )
+        robot.failed += 1
+        robot.processed += 1
+        robot.message = "Categoria obrigatória do fornecedor não foi preenchida"
+        await _open_catalog(page)
+        return True
+    if category.get("ignored_meli"):
+        await add_log("info", "Campos de categoria do Mercado Livre ignorados para TotyShop-Bling")
+    if category["present"]:
+        await add_log("info", f"Categoria do fornecedor confirmada: {category['detail']}")
+
+    # 8. Submit (or just log if dry-run)
     submitted_ok = False
+    submission = {"confirmed": False, "uncertain": False}
     if dry_run:
         await add_log(
             "info",
@@ -980,52 +1196,76 @@ async def _process_one_product(page, dry_run: bool, seen_skus: set) -> bool:
         )
         robot.success += 1
         submitted_ok = True
-    elif await _submit_product(page, cleaned["cleaned"], price.sale_price_int, raw_title):
-        robot.success += 1
-        submitted_ok = True
-        # Extract JohnDrop product ID from the URL (.../createv2/<id>) BEFORE leaving the page
-        johndrop_id = None
-        try:
-            m = re.search(r"/createv2/(\d+)", page.url or "")
-            if m:
-                johndrop_id = m.group(1)
-        except Exception:
-            johndrop_id = None
-        # ARQUITETURA: o robô JohnDrop SÓ cadastra. NÃO dispara enriquecimento
-        # imediatamente — JohnDrop sincroniza com Bling de forma assíncrona
-        # (5-15 min) e durante esse período o produto fica sem imagens/estoque.
-        # Em vez disso, salvamos o SKU em `enrich_pending` e um worker periódico
-        # detecta quando o produto está completo no Bling e dispara o enriquecimento.
-        if sku:
-            try:
-                from db import db as _db
-                from datetime import datetime, timezone
-                await _db.enrich_pending.update_one(
-                    {"sku": sku},
-                    {"$set": {
-                        "sku": sku,
-                        "raw_title": cleaned["cleaned"],
-                        "raw_description": raw_description,
-                        "johndrop_id": johndrop_id,
-                        "cost": cost,
-                        "images": raw_images,
-                        "status": "pending",
-                        "queued_at": datetime.now(timezone.utc).isoformat(),
-                        "attempts": 0,
-                    }},
-                    upsert=True,
-                )
-                await add_log(
-                    "info",
-                    f"Produto {sku} cadastrado na JohnDrop. Aguardando sync→Bling. "
-                    "Worker vai enriquecer automaticamente quando estiver completo.",
-                )
-            except Exception as e:
-                await add_log("warning", f"Falhou ao agendar enriquecimento de {sku}: {e}")
     else:
-        robot.failed += 1
+        submission = await _submit_product(
+            page,
+            cleaned["cleaned"],
+            price.sale_price_int,
+            raw_title,
+            source_href=chosen_href,
+            source_key=johndrop_id or _source_key(chosen_href),
+        )
+        if submission["confirmed"]:
+            robot.success += 1
+            submitted_ok = True
+            # ARQUITETURA: o robô JohnDrop SÓ cadastra. NÃO dispara enriquecimento
+            # imediatamente — JohnDrop sincroniza com Bling de forma assíncrona
+            # (5-15 min) e durante esse período o produto fica sem imagens/estoque.
+            # Em vez disso, salvamos o SKU em `enrich_pending` e um worker periódico
+            # detecta quando o produto está completo no Bling e dispara o enriquecimento.
+            if sku:
+                try:
+                    from db import db as _db
+                    from datetime import datetime, timezone
+                    await _db.enrich_pending.update_one(
+                        {"sku": sku},
+                        {"$set": {
+                            "sku": sku,
+                            "raw_title": cleaned["cleaned"],
+                            "raw_description": raw_description,
+                            "johndrop_id": johndrop_id,
+                            "cost": cost,
+                            "images": raw_images,
+                            "status": "pending",
+                            "queued_at": datetime.now(timezone.utc).isoformat(),
+                            "attempts": 0,
+                        }},
+                        upsert=True,
+                    )
+                    await add_log(
+                        "info",
+                        f"Produto {sku} cadastrado na JohnDrop. Aguardando sync→Bling. "
+                        "Worker vai enriquecer automaticamente quando estiver completo.",
+                    )
+                except Exception as e:
+                    await add_log("warning", f"Falhou ao agendar enriquecimento de {sku}: {e}")
+        else:
+            robot.failed += 1
+            if submission.get("review_required"):
+                review_keys = [chosen_href, johndrop_id, sku]
+                await _quarantine_submission_review(review_keys)
+                for key in review_keys:
+                    if key:
+                        seen_skus.add(key)
+                await add_log(
+                    "warning",
+                    "Cadastro JohnDrop sem confirmação conclusiva; item em revisão e bloqueado para não repetir automaticamente",
+                    raw_title=raw_title,
+                    cleaned_title=cleaned["cleaned"],
+                )
 
     robot.processed += 1
+
+    # Only a confirmed submit enters the durable no-repeat registry. A silent,
+    # inconclusive click enters the separate review quarantine; explicit
+    # failures and dry-runs stay available for a future corrected run.
+    if submitted_ok and not dry_run:
+        confirmed_keys = [chosen_href, johndrop_id, sku]
+        await _remember_processed(confirmed_keys)
+        for key in confirmed_keys:
+            if key:
+                seen_skus.add(key)
+        await add_log("info", "Cadastro JohnDrop confirmado e marcado para não repetir")
 
     # Pause after a real successful cadastro to give JohnDrop time to settle
     if submitted_ok and not dry_run:
@@ -1057,7 +1297,12 @@ async def _run_playwright(username: str, password: str, max_products: int, dry_r
 
             await _open_catalog(page)
 
-            seen_skus: set = set()
+            seen_skus: set = await _load_processed_keys()
+            if seen_skus:
+                await add_log(
+                    "info",
+                    f"{len(seen_skus)} chaves de cadastros JohnDrop já confirmados serão puladas",
+                )
             processed_count = 0
             while processed_count < max_products:
                 if robot.stop_flag:
@@ -1084,8 +1329,11 @@ async def _run_playwright(username: str, password: str, max_products: int, dry_r
 
 
 async def start_bot(max_products: int = 10, dry_run: bool = True):
-    if robot.state == "running":
+    if robot.state == "running" or (robot.task and not robot.task.done()):
         raise ValueError("Robô já está em execução")
+    # Mark synchronously before scheduling the task.  Without this, two quick
+    # HTTP requests can both observe ``idle`` and start duplicate cadastros.
+    robot.state = "running"
     robot.task = asyncio.create_task(run_bot(max_products=max_products, dry_run=dry_run))
 
 
