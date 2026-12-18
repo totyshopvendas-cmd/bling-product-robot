@@ -35,6 +35,9 @@ from bling_variations import _build_stock_plan
 
 # ---------- Worker gate ----------
 
+def test_worker_checks_new_products_every_30_seconds():
+    assert enrich_worker.POLL_INTERVAL_S == 30
+
 def _product(images: int = 0, stock: int = 0) -> dict:
     return {
         "midia": {"imagens": {
@@ -66,6 +69,37 @@ def test_worker_ready_with_many_images():
 def test_worker_waits_with_no_signal():
     ready, _ = asyncio.run(_is_ready_for_enrichment(_product(images=0, stock=0)))
     assert ready is False
+
+
+def test_fast_stock_sync_marks_done(monkeypatch):
+    import stock_sync
+    import stock_sync_bot
+    from db import db
+
+    async def fake_collect_supplier_items(skus=None):
+        assert skus == ["FAST-SKU"]
+        return {"items": [{"sku": "FAST-SKU", "stock": 12, "price": 58.5, "source": "catalog"}]}
+
+    async def fake_run_sync(items):
+        assert items[0]["sku"] == "FAST-SKU"
+        return {"reports": [{"sku": "FAST-SKU", "stock_applied": True, "price_applied": True, "error": None}]}
+
+    async def run():
+        await db.enrich_pending.update_one(
+            {"sku": "FAST-SKU"},
+            {"$set": {"sku": "FAST-SKU", "status": "pending"}},
+            upsert=True,
+        )
+        await enrich_worker._sync_new_product_stock("FAST-SKU")
+        item = await db.enrich_pending.find_one({"sku": "FAST-SKU"})
+        await db.enrich_pending.delete_one({"sku": "FAST-SKU"})
+        return item
+
+    monkeypatch.setattr(stock_sync_bot, "collect_supplier_items", fake_collect_supplier_items)
+    monkeypatch.setattr(stock_sync, "run_sync", fake_run_sync)
+    item = asyncio.run(run())
+    assert item["stock_sync_status"] == "done"
+    assert item["stock_sync_attempts"] == 1
 
 
 def test_manual_johndrop_monitor_accepts_only_totyshop_bling():

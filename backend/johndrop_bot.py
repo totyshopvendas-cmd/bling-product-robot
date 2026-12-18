@@ -1225,6 +1225,7 @@ async def _process_one_product(page, dry_run: bool, seen_skus: set) -> bool:
                             "raw_description": raw_description,
                             "johndrop_id": johndrop_id,
                             "cost": cost,
+                            "sale_price": price.sale_price_int,
                             "images": raw_images,
                             "status": "pending",
                             "queued_at": datetime.now(timezone.utc).isoformat(),

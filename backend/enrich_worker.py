@@ -8,7 +8,7 @@ Fluxo:
      enriquecimento compartilhado: descrição curta + 6/8 bullets + metadados.
   4. Se a IA não estiver disponível, o item fica ``waiting_ai`` (visível e
      retentável), nunca ``done`` com a descrição crua do fornecedor.
-  5. Após 80 esperas de sincronização (~2h), itens ainda pendentes viram giveup.
+  5. Após 80 esperas de sincronização (~40min), itens ainda pendentes viram giveup.
 """
 import asyncio
 import os
@@ -27,13 +27,13 @@ from robot_service import add_log
 
 router = APIRouter(prefix="/enrich", tags=["enrich-pending-worker"])
 
-POLL_INTERVAL_S = 90  # check pending queue every 90s
+POLL_INTERVAL_S = 30  # check pending queue every 30s
 # A consulta leve à página "Meus Produtos" pega cadastros feitos manualmente
 # na JohnDrop. Só considera a integração TotyShop-Bling e roda no máximo a cada
 # cinco minutos, para não sobrecarregar a conta JohnDrop.
 MANUAL_DISCOVERY_INTERVAL_S = 300
 MANUAL_DISCOVERY_MAX_QUEUE = 10
-MAX_ATTEMPTS = 80  # ~2h total wait (suficiente para JohnDrop concluir o sync)
+MAX_ATTEMPTS = 80  # ~40min total wait (suficiente para JohnDrop concluir o sync)
 MIN_IMAGES_REQUIRED = 1  # SOMENTE quando Bling tem ao menos 1 imagem
                           # (imagens chegam como "bagagem" do produto vindo da JohnDrop;
                           # sem imagens, o produto ainda está no ar — não enriquecemos)
@@ -167,6 +167,66 @@ async def _discover_manual_johndrop_products() -> int:
     return queued
 
 
+async def _sync_new_product_stock(sku: str) -> None:
+    """Sincroniza estoque/preço de um SKU novo assim que ele aparecer no Bling.
+
+    Essa sincronização é independente do enriquecimento: não espera imagens,
+    descrição ou categoria. O SKU fica disponível rapidamente no Bling mesmo
+    enquanto o worker continua preparando o conteúdo enriquecido.
+    """
+    try:
+        import stock_sync
+        import stock_sync_bot
+
+        scrape = await stock_sync_bot.collect_supplier_items(skus=[sku])
+        items = scrape.get("items") or []
+        if not items:
+            await db.enrich_pending.update_one(
+                {"sku": sku},
+                {"$set": {
+                    "stock_sync_status": "pending",
+                    "stock_sync_last_error": "SKU ainda não encontrado na JohnDrop",
+                    "stock_sync_last_check": datetime.now(timezone.utc).isoformat(),
+                }, "$inc": {"stock_sync_attempts": 1}},
+            )
+            return
+
+        summary = await stock_sync.run_sync(items)
+        report = next(
+            (r for r in (summary.get("reports") or []) if str(r.get("sku")).upper() == sku.upper()),
+            None,
+        )
+        status = "done" if report and (
+            report.get("stock_applied") or report.get("price_applied")
+        ) else "pending"
+        await db.enrich_pending.update_one(
+            {"sku": sku},
+            {"$set": {
+                "stock_sync_status": status,
+                "stock_sync_last_check": datetime.now(timezone.utc).isoformat(),
+                "stock_sync_report": report,
+                "stock_sync_last_error": (report or {}).get("error"),
+            }, "$inc": {"stock_sync_attempts": 1}},
+        )
+        await add_log(
+            "success" if status == "done" else "warning",
+            f"Estoque novo {sku}: "
+            f"stock={report and report.get('stock_applied')} "
+            f"price={report and report.get('price_applied')} "
+            f"err={(report or {}).get('error')}",
+        )
+    except Exception as exc:
+        await db.enrich_pending.update_one(
+            {"sku": sku},
+            {"$set": {
+                "stock_sync_status": "pending",
+                "stock_sync_last_error": str(exc)[:200],
+                "stock_sync_last_check": datetime.now(timezone.utc).isoformat(),
+            }, "$inc": {"stock_sync_attempts": 1}},
+        )
+        await add_log("warning", f"Sync rápido de estoque falhou para {sku}: {str(exc)[:160]}")
+
+
 async def _find_in_bling(sku: str) -> Optional[dict]:
     try:
         r = await bling_service.bling_request(
@@ -236,6 +296,21 @@ async def _tick() -> None:
                  "$inc": {"attempts": 1}},
             )
             continue
+
+        # Estoque/preço seguem um caminho rápido separado do enriquecimento.
+        # Assim que o SKU aparece no Bling, inicia uma busca direcionada na
+        # JohnDrop sem esperar imagens, descrição ou LLM.
+        stock_status = item.get("stock_sync_status")
+        stock_attempts = int(item.get("stock_sync_attempts") or 0)
+        if stock_status not in ("done", "syncing") and stock_attempts < 3:
+            await db.enrich_pending.update_one(
+                {"sku": sku},
+                {"$set": {
+                    "stock_sync_status": "syncing",
+                    "stock_sync_last_check": datetime.now(timezone.utc).isoformat(),
+                }},
+            )
+            asyncio.create_task(_sync_new_product_stock(sku))
 
         ready, reason = await _is_ready_for_enrichment(product)
         if not ready:

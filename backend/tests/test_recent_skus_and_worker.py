@@ -46,7 +46,7 @@ class TestEnrichWorker:
         assert "worker" in data
         worker = data["worker"]
         assert worker.get("running") is True, "enrich_worker is not running"
-        assert worker.get("poll_interval_s") == 90
+        assert worker.get("poll_interval_s") == 30
         # last_tick should be ISO string (worker has ticked at least once on startup)
         assert worker.get("last_tick") is not None
 
