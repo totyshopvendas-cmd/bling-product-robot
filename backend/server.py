@@ -477,16 +477,27 @@ async def bling_retry_llm_failed() -> dict:
 
 
 # ----- Stock Sync (JohnDrop → Bling) ---------------------------------------
-_STOCK_SYNC_STATE = {"running": False, "started_at": None, "last_summary": None}
+_STOCK_SYNC_STATE = {"running": False, "started_at": None, "last_summary": None, "mode": "full", "skus": []}
 
 
-async def _stock_sync_task() -> None:
+async def _stock_sync_task(skus: list[str] | None = None) -> None:
     try:
-        scrape = await stock_sync_bot.collect_supplier_items()
+        scrape = await stock_sync_bot.collect_supplier_items(skus=skus)
         items = scrape.get("items") or []
         summary = await stock_sync.run_sync(items)
         summary["catalog_count"] = scrape.get("catalog_count")
         summary["alerts_count"] = scrape.get("alerts_count")
+        summary["mode"] = "skus" if skus else "full"
+        summary["skus"] = skus or []
+        await db.stock_sync_runs.update_one(
+            {"run_id": summary["run_id"]},
+            {"$set": {
+                "catalog_count": scrape.get("catalog_count"),
+                "alerts_count": scrape.get("alerts_count"),
+                "mode": summary["mode"],
+                "skus": summary["skus"],
+            }},
+        )
         _STOCK_SYNC_STATE["last_summary"] = summary
     except Exception as e:
         logger.exception("stock_sync task failed: %s", e)
@@ -495,17 +506,62 @@ async def _stock_sync_task() -> None:
         _STOCK_SYNC_STATE["running"] = False
 
 
+async def _stock_sync_resume_task(run_id: str) -> None:
+    try:
+        existing = await db.stock_sync_runs.find_one({"run_id": run_id})
+        items = (existing or {}).get("items") or []
+        if not items:
+            raise RuntimeError("Nenhum item salvo para retomar")
+        summary = await stock_sync.run_sync(items, run_id=run_id, resume=True)
+        summary["catalog_count"] = (existing or {}).get("catalog_count")
+        summary["alerts_count"] = (existing or {}).get("alerts_count")
+        summary["mode"] = (existing or {}).get("mode") or "full"
+        summary["skus"] = (existing or {}).get("skus") or []
+        _STOCK_SYNC_STATE["last_summary"] = summary
+    except Exception as e:
+        logger.exception("stock_sync resume failed: %s", e)
+        _STOCK_SYNC_STATE["last_summary"] = {"error": str(e)[:200]}
+    finally:
+        _STOCK_SYNC_STATE["running"] = False
+
+
 @api.post("/stock-sync/run")
-async def stock_sync_run() -> dict:
+async def stock_sync_run(payload: dict = Body(default={})) -> dict:
     """Trigger a manual stock-sync run (JohnDrop catalog + alerts → Bling).
     Returns immediately; consult /stock-sync/status for progress."""
     if _STOCK_SYNC_STATE["running"]:
         return {"ok": False, "running": True, "message": "Sync já em execução"}
+    skus_raw = payload.get("skus") or []
+    if isinstance(skus_raw, str):
+        skus_raw = skus_raw.replace(",", "\n").replace(";", "\n").splitlines()
+    skus = []
+    for value in skus_raw:
+        sku = str(value).strip()
+        if sku and sku not in skus:
+            skus.append(sku)
     import asyncio as _aio
     _STOCK_SYNC_STATE["running"] = True
     _STOCK_SYNC_STATE["started_at"] = datetime.now(timezone.utc).isoformat()
-    _aio.create_task(_stock_sync_task())
+    _STOCK_SYNC_STATE["mode"] = "skus" if skus else "full"
+    _STOCK_SYNC_STATE["skus"] = skus
+    _aio.create_task(_stock_sync_task(skus if skus else None))
     return {"ok": True, "running": True, "started_at": _STOCK_SYNC_STATE["started_at"]}
+
+
+@api.post("/stock-sync/resume")
+async def stock_sync_resume() -> dict:
+    if _STOCK_SYNC_STATE["running"]:
+        return {"ok": False, "running": True, "message": "Sync já em execução"}
+    last = await stock_sync.get_last_run()
+    if not last or last.get("status") != "running":
+        return {"ok": False, "message": "Nenhuma execução interrompida para retomar"}
+    import asyncio as _aio
+    _STOCK_SYNC_STATE["running"] = True
+    _STOCK_SYNC_STATE["started_at"] = datetime.now(timezone.utc).isoformat()
+    _STOCK_SYNC_STATE["mode"] = last.get("mode") or "full"
+    _STOCK_SYNC_STATE["skus"] = last.get("skus") or []
+    _aio.create_task(_stock_sync_resume_task(last["run_id"]))
+    return {"ok": True, "running": True, "run_id": last["run_id"]}
 
 
 @api.get("/stock-sync/status")
@@ -516,6 +572,7 @@ async def stock_sync_status() -> dict:
         "started_at": _STOCK_SYNC_STATE["started_at"],
         "in_memory_summary": _STOCK_SYNC_STATE["last_summary"],
         "last_run": last,
+        "resumable": bool(last and last.get("status") == "running"),
     }
 
 

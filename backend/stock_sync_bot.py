@@ -47,6 +47,76 @@ def _parse_price(s: str | None) -> Optional[float]:
 
 
 # --------------------------------------------------------------- catalog ---
+async def _scrape_catalog_by_skus(page, skus: List[str]) -> List[dict]:
+    """Busca rapidamente SKUs informados no catálogo, sem varrer todas as páginas."""
+    items: List[dict] = []
+    for sku in skus:
+        try:
+            await page.goto(JOHNDROP_PRODUCTS_URL, wait_until="networkidle", timeout=60000)
+            searched = False
+
+            inputs = await page.query_selector_all(
+                'input[type="search"], input[name*="search" i], input[name*="sku" i], '
+                'input[placeholder*="buscar" i], input[placeholder*="pesquis" i], '
+                'input[placeholder*="sku" i], input[type="text"]'
+            )
+            for inp in inputs:
+                try:
+                    if await inp.is_visible():
+                        await inp.fill(sku)
+                        await inp.press("Enter")
+                        await page.wait_for_load_state("networkidle", timeout=15000)
+                        searched = True
+                        break
+                except Exception:
+                    continue
+
+            if not searched:
+                # Alguns catálogos usam busca por parâmetro na URL.
+                for param in ("sku", "search", "q"):
+                    try:
+                        separator = "&" if "?" in page.url else "?"
+                        await page.goto(
+                            f"{page.url}{separator}{param}={sku}",
+                            wait_until="domcontentloaded",
+                            timeout=30000,
+                        )
+                        await page.wait_for_timeout(800)
+                        searched = True
+                        break
+                    except Exception:
+                        continue
+
+            await page.wait_for_selector("table tbody tr", timeout=15000)
+            rows = await page.query_selector_all("table tbody tr")
+            found = False
+            for row in rows:
+                cells = await row.query_selector_all("td")
+                if len(cells) < 8:
+                    continue
+                sku_text = (await cells[5].inner_text() or "").strip()
+                sku_clean = re.split(
+                    r"\s*Cat[áa]logo\s*:", sku_text, maxsplit=1, flags=re.IGNORECASE
+                )[0].strip().split("\n")[0].strip()
+                if sku_clean.upper() != sku.strip().upper():
+                    continue
+                preco = _parse_price(await cells[6].inner_text())
+                est = _parse_int(await cells[7].inner_text())
+                items.append({
+                    "sku": sku_clean,
+                    "stock": est,
+                    "price": preco,
+                    "source": "catalog",
+                })
+                found = True
+                break
+            if not found:
+                await add_log("warning", f"SyncEstoque: SKU {sku} não encontrado no catálogo JohnDrop")
+        except Exception as e:
+            await add_log("warning", f"SyncEstoque: falha ao buscar SKU {sku}: {str(e)[:120]}")
+    return items
+
+
 async def _scrape_catalog(page) -> List[dict]:
     """Walk through every page of /dashboard/product extracting SKU + estoque
     + preço from the table.
@@ -307,7 +377,7 @@ async def _scrape_alerts(page) -> List[dict]:
 
 
 # --------------------------------------------------------------- runner ----
-async def collect_supplier_items() -> dict:
+async def collect_supplier_items(skus: List[str] | None = None) -> dict:
     """Open JohnDrop, login, scrape catalog + alerts. Returns
     {items: [...], catalog_count, alerts_count}."""
     creds = await get_johndrop_credentials()
@@ -335,11 +405,14 @@ async def collect_supplier_items() -> dict:
                 raise RuntimeError("Login JohnDrop falhou — credenciais inválidas")
             await add_log("success", "SyncEstoque: login JohnDrop OK")
 
-            catalog = await _scrape_catalog(page)
+            catalog = (
+                await _scrape_catalog_by_skus(page, skus)
+                if skus
+                else await _scrape_catalog(page)
+            )
             catalog_count = len(catalog)
             items.extend(catalog)
-
-            alerts = await _scrape_alerts(page)
+            alerts = [] if skus else await _scrape_alerts(page)
             alerts_count = len(alerts)
             items.extend(alerts)
 

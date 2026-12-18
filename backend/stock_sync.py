@@ -286,7 +286,11 @@ async def sync_one_sku(item: dict) -> dict:
 
 
 # ----------------------------------------------------------- orchestrator ----
-async def run_sync(items: List[dict], run_id: Optional[str] = None) -> dict:
+async def run_sync(
+    items: List[dict],
+    run_id: Optional[str] = None,
+    resume: bool = False,
+) -> dict:
     """Sync a batch of supplier items. Persists a run report in
     `stock_sync_runs` and returns the in-memory summary.
     """
@@ -308,22 +312,52 @@ async def run_sync(items: List[dict], run_id: Optional[str] = None) -> dict:
         merged.update({k: v for k, v in it.items() if v is not None})
         by_sku[sku] = merged
 
-    await db.stock_sync_runs.insert_one({
-        "run_id": run_id,
-        "started_at": started,
-        "status": "running",
-        "total": len(by_sku),
-    })
-
+    previous: dict = {}
     reports: List[dict] = []
-    success = 0
-    not_found = 0
-    errors = 0
-    price_updates = 0
-    stock_updates = 0
+    if resume:
+        existing = await db.stock_sync_runs.find_one({"run_id": run_id}, {"_id": 0})
+        if existing:
+            reports = existing.get("reports") or []
+            previous = {str(r.get("sku")).strip().upper(): r for r in reports if r.get("sku")}
+            started = existing.get("started_at") or started
+
+    await db.stock_sync_runs.update_one(
+        {"run_id": run_id},
+        {"$set": {
+            "run_id": run_id,
+            "started_at": started,
+            "status": "running",
+            "total": len(by_sku),
+            "items": list(by_sku.values()),
+            "reports": reports,
+        }},
+        upsert=True,
+    )
+
+    success = sum(
+        1 for r in reports
+        if not r.get("error") and (r.get("stock_applied") or r.get("price_applied"))
+    )
+    not_found = sum(1 for r in reports if r.get("error") == "not_in_bling")
+    errors = sum(1 for r in reports if r.get("error") and r.get("error") != "not_in_bling")
+    price_updates = sum(1 for r in reports if r.get("price_applied"))
+    stock_updates = sum(1 for r in reports if r.get("stock_applied"))
+    processed = 0
     for sku, item in by_sku.items():
+        normalized_sku = sku.strip().upper()
+        if normalized_sku in previous:
+            continue
+
         rep = await sync_one_sku(item)
+        if rep.get("error") and rep.get("error") != "not_in_bling":
+            # Transient failures get one short retry before being recorded.
+            await asyncio.sleep(0.25)
+            retry = await sync_one_sku(item)
+            if not retry.get("error") or retry.get("error") == "not_in_bling":
+                rep = retry
+
         reports.append(rep)
+        processed += 1
         if rep.get("error") == "not_in_bling":
             not_found += 1
         elif rep.get("error"):
@@ -339,6 +373,22 @@ async def run_sync(items: List[dict], run_id: Optional[str] = None) -> dict:
             f"SyncEstoque {sku}: stock={rep.get('stock_applied')} "
             f"price={rep.get('price_applied')} err={rep.get('error')}",
         )
+        await asyncio.sleep(0.05)
+
+        # Persist checkpoints so the sync can resume instead of losing progress.
+        if processed % 25 == 0:
+            await db.stock_sync_runs.update_one(
+                {"run_id": run_id},
+                {"$set": {
+                    "reports": reports,
+                    "success": success,
+                    "not_found": not_found,
+                    "errors": errors,
+                    "stock_updates": stock_updates,
+                    "price_updates": price_updates,
+                    "processed": len(reports),
+                }},
+            )
 
     finished = datetime.now(timezone.utc).isoformat()
     summary = {

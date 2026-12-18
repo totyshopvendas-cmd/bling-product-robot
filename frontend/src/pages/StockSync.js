@@ -14,6 +14,8 @@ export default function StockSyncPage() {
   const [running, setRunning] = useState(false);
   const [starting, setStarting] = useState(false);
   const [filter, setFilter] = useState("all"); // all | updated | not_found | errors
+  const [skuInput, setSkuInput] = useState("");
+  const [resuming, setResuming] = useState(false);
   const pollRef = useRef(null);
 
   const loadStatus = useCallback(async () => {
@@ -34,11 +36,11 @@ export default function StockSyncPage() {
     };
   }, [loadStatus]);
 
-  const runSync = async () => {
+  const runSync = async (skus = null) => {
     if (running) return;
     setStarting(true);
     try {
-      const { data } = await api.post("/stock-sync/run");
+      const { data } = await api.post("/stock-sync/run", skus ? { skus } : {});
       if (data?.ok) {
         toast.success("Sincronização iniciada — pode levar alguns minutos");
         setRunning(true);
@@ -51,6 +53,26 @@ export default function StockSyncPage() {
       toast.error("Falha ao iniciar sincronização");
     } finally {
       setStarting(false);
+    }
+  };
+
+  const resumeSync = async () => {
+    if (running || resuming) return;
+    setResuming(true);
+    try {
+      const { data } = await api.post("/stock-sync/resume");
+      if (data?.ok) {
+        toast.success("Sincronização retomada");
+        setRunning(true);
+        await loadStatus();
+      } else {
+        toast.info(data?.message || "Não há execução para retomar");
+      }
+    } catch (err) {
+      logger.error("stock-sync resume:", err);
+      toast.error("Falha ao retomar sincronização");
+    } finally {
+      setResuming(false);
     }
   };
 
@@ -111,6 +133,60 @@ export default function StockSyncPage() {
           )}
         </button>
       </div>
+
+      {/* Synchronize selected SKUs */}
+      <div className="border border-border bg-white p-4 space-y-3" data-testid="stock-sync-targeted">
+        <div>
+          <h2 className="text-sm font-semibold">Sincronizar SKUs selecionados</h2>
+          <p className="text-xs text-muted-foreground mt-1">
+            Informe um SKU ou vários separados por vírgula, ponto e vírgula ou quebra de linha.
+          </p>
+        </div>
+        <div className="flex flex-col sm:flex-row gap-2">
+          <textarea
+            data-testid="stock-sync-sku-input"
+            value={skuInput}
+            onChange={(e) => setSkuInput(e.target.value)}
+            placeholder={"Ex.: SKU123\nSKU456\nSKU789"}
+            rows={3}
+            className="flex-1 resize-y border border-border px-3 py-2 text-sm font-mono outline-none focus:border-orange-400"
+          />
+          <button
+            data-testid="run-stock-sync-skus"
+            onClick={() => {
+              const skus = skuInput
+                .split(/[\n;,]+/)
+                .map((sku) => sku.trim())
+                .filter((sku, index, all) => sku && all.indexOf(sku) === index);
+              if (!skus.length) {
+                toast.warning("Informe pelo menos um SKU");
+                return;
+              }
+              runSync(skus);
+            }}
+            disabled={running || starting}
+            className="sm:w-44 inline-flex items-center justify-center gap-2 border border-orange-300 bg-orange-50 text-orange-900 px-4 py-2 rounded-sm text-sm font-medium disabled:opacity-50"
+          >
+            {starting ? <Loader2 className="h-4 w-4 animate-spin" /> : <Play className="h-4 w-4" />}
+            Sincronizar SKUs
+          </button>
+        </div>
+      </div>
+
+      {status?.resumable && !running && (
+        <div className="border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-900 flex items-center justify-between gap-3">
+          <span>Uma sincronização foi interrompida. Os itens já processados serão preservados.</span>
+          <button
+            data-testid="resume-stock-sync"
+            onClick={resumeSync}
+            disabled={resuming}
+            className="inline-flex items-center gap-2 px-3 py-1.5 border border-amber-300 bg-white text-xs font-medium"
+          >
+            {resuming ? <Loader2 className="h-3 w-3 animate-spin" /> : <RefreshCw className="h-3 w-3" />}
+            Retomar
+          </button>
+        </div>
+      )}
 
       {/* Summary cards */}
       <div className="grid grid-cols-2 md:grid-cols-4 gap-3">
