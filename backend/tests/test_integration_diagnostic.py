@@ -103,6 +103,19 @@ def test_johndrop_diagnostic_endpoint_delegates_without_starting_robot(monkeypat
     assert asyncio.run(server.johndrop_integration_diagnostic()) == expected
 
 
+def test_johndrop_catalog_navigation_avoids_networkidle_and_has_direct_fallback():
+    login_source = inspect.getsource(johndrop_bot._login_johndrop)
+    catalog_source = inspect.getsource(johndrop_bot._open_catalog)
+    run_source = inspect.getsource(johndrop_bot._run_playwright)
+    open_product_source = inspect.getsource(johndrop_bot._process_one_product)
+
+    assert 'wait_until="domcontentloaded"' in login_source
+    assert 'wait_until="networkidle"' not in catalog_source
+    assert 'wait_until="domcontentloaded"' in catalog_source
+    assert "Tentando URL direta" in run_source
+    assert 'wait_until="domcontentloaded"' in open_product_source
+
+
 def test_trimpro_diagnostic_endpoint_delegates_without_starting_robot(monkeypatch):
     expected = {"ok": True, "supplier": "trimpro", "snapshot": {"controls": []}}
 

@@ -411,11 +411,19 @@ CATALOG_SOURCE_SELECTOR = (
 async def _login_johndrop(page, username: str, password: str) -> bool:
     """Login on JohnDrop. Returns True on success."""
     await add_log("info", "Abrindo página de login JohnDrop...")
-    await page.goto(JOHNDROP_LOGIN_URL, wait_until="networkidle", timeout=60000)
+    await page.goto(JOHNDROP_LOGIN_URL, wait_until="domcontentloaded", timeout=60000)
+    await page.wait_for_selector('input[type="email"], input[name="email"]', timeout=15000)
+    await page.wait_for_selector('input[type="password"]', timeout=15000)
     await page.fill('input[type="email"], input[name="email"]', username)
     await page.fill('input[type="password"], input[name="password"]', password)
-    async with page.expect_navigation(wait_until="networkidle", timeout=60000):
-        await page.click('button[type="submit"]')
+    try:
+        async with page.expect_navigation(wait_until="domcontentloaded", timeout=60000):
+            await page.click('button[type="submit"]')
+    except Exception as e:
+        await page.wait_for_timeout(1500)
+        if "login" in (page.url or "").lower():
+            await add_log("error", f"Falha no login JohnDrop: {str(e)[:160]}")
+            return False
     if "login" in page.url.lower():
         await add_log("error", "Falha no login JohnDrop — verifique credenciais")
         return False
@@ -472,13 +480,16 @@ async def _open_catalog(page) -> None:
             )
             if search_btn:
                 await search_btn.click()
-                await page.wait_for_load_state("networkidle", timeout=30000)
+                try:
+                    await page.wait_for_load_state("domcontentloaded", timeout=30000)
+                except Exception:
+                    await page.wait_for_timeout(1500)
                 await add_log("info", "Botão de busca (lupa) clicado")
     except Exception as e:
         await add_log("warning", f"Falha ao aplicar filtro via UI ({str(e)[:120]}). Usando URL.")
 
     if not applied_via_ui:
-        await page.goto(JOHNDROP_CATALOG_URL, wait_until="networkidle", timeout=60000)
+        await page.goto(JOHNDROP_CATALOG_URL, wait_until="domcontentloaded", timeout=60000)
 
     # Wait for product cards to render
     try:
@@ -544,7 +555,15 @@ async def diagnose_integration_controls() -> dict:
                 # JohnDrop only materializes the pending create links after its
                 # own catalog filter/search flow. _open_catalog changes that UI
                 # filter but never opens, fills, or submits a product form.
-                await _open_catalog(page)
+                try:
+                    await _open_catalog(page)
+                except Exception as e:
+                    await add_log(
+                        "warning",
+                        f"Falha ao carregar catálogo com filtro UI ({str(e)[:160]}). Tentando URL direta.",
+                    )
+                    await page.goto(JOHNDROP_CATALOG_URL, wait_until="domcontentloaded", timeout=60000)
+                    await page.wait_for_timeout(1500)
                 cards = await page.query_selector_all(CARD_SELECTOR)
                 if not cards:
                     return {"ok": False, "detail": "Nenhum controle de formulário JohnDrop foi encontrado"}
@@ -1100,13 +1119,14 @@ async def _process_one_product(page, dry_run: bool, seen_skus: set) -> bool:
         return False
 
     try:
-        async with page.expect_navigation(wait_until="networkidle", timeout=60000):
+        async with page.expect_navigation(wait_until="domcontentloaded", timeout=60000):
             await chosen.click()
     except Exception as e:
-        await add_log("error", f"Erro ao abrir produto: {e}")
-        robot.failed += 1
-        robot.processed += 1
-        return True
+        if "/createv2/" not in (page.url or ""):
+            await add_log("error", f"Erro ao abrir produto: {str(e)[:160]}")
+            robot.failed += 1
+            robot.processed += 1
+            return True
 
     # 1. Select the TotyShop-Bling integration. Do not submit a product unless
     # the selected state is visible; otherwise it cannot reach Bling.
@@ -1296,7 +1316,15 @@ async def _run_playwright(username: str, password: str, max_products: int, dry_r
                 robot.message = "Login falhou"
                 return
 
-            await _open_catalog(page)
+            try:
+                await _open_catalog(page)
+            except Exception as e:
+                await add_log(
+                    "warning",
+                    f"Falha ao carregar catálogo com filtro UI ({str(e)[:160]}). Tentando URL direta.",
+                )
+                await page.goto(JOHNDROP_CATALOG_URL, wait_until="domcontentloaded", timeout=60000)
+                await page.wait_for_timeout(1500)
 
             seen_skus: set = await _load_processed_keys()
             if seen_skus:
