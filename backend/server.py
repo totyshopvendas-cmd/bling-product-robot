@@ -909,11 +909,11 @@ async def bling_retry_llm_failed() -> dict:
 _STOCK_SYNC_STATE = {"running": False, "started_at": None, "last_summary": None}
 
 
-async def _stock_sync_task() -> None:
+async def _stock_sync_task(*, safe_mode: bool = False) -> None:
     try:
         scrape = await stock_sync_bot.collect_supplier_items()
         items = scrape.get("items") or []
-        summary = await stock_sync.run_sync(items)
+        summary = await stock_sync.run_sync(items, safe_mode=safe_mode)
         summary["catalog_count"] = scrape.get("catalog_count")
         summary["alerts_count"] = scrape.get("alerts_count")
         _STOCK_SYNC_STATE["last_summary"] = summary
@@ -925,9 +925,10 @@ async def _stock_sync_task() -> None:
 
 
 @api.post("/stock-sync/run")
-async def stock_sync_run() -> dict:
+async def stock_sync_run(safe_mode: bool = Query(True)) -> dict:
     """Trigger a manual stock-sync run (JohnDrop catalog + alerts → Bling).
-    Returns immediately; consult /stock-sync/status for progress."""
+    Returns immediately; consult /stock-sync/status for progress.
+    Safe mode is the default and only plans changes without writing to Bling."""
     if _STOCK_SYNC_STATE["running"]:
         return {"ok": False, "running": True, "message": "Sync já em execução"}
     jd = await johndrop_bot.get_johndrop_credentials()
@@ -939,8 +940,13 @@ async def stock_sync_run() -> dict:
     import asyncio as _aio
     _STOCK_SYNC_STATE["running"] = True
     _STOCK_SYNC_STATE["started_at"] = datetime.now(timezone.utc).isoformat()
-    _aio.create_task(_stock_sync_task())
-    return {"ok": True, "running": True, "started_at": _STOCK_SYNC_STATE["started_at"]}
+    _aio.create_task(_stock_sync_task(safe_mode=safe_mode))
+    return {
+        "ok": True,
+        "running": True,
+        "safe_mode": safe_mode,
+        "started_at": _STOCK_SYNC_STATE["started_at"],
+    }
 
 
 @api.get("/stock-sync/status")
@@ -963,13 +969,23 @@ _STOCK_SCHEDULE_KEY = "stock_sync_schedule"
 async def _get_stock_schedule() -> dict:
     doc = await db.settings.find_one({"key": _STOCK_SCHEDULE_KEY}, {"_id": 0})
     val = (doc or {}).get("value") or {}
-    return {"enabled": bool(val.get("enabled")), "time": val.get("time") or "07:00",
-            "last_auto_run": val.get("last_auto_run")}
+    return {
+        "enabled": bool(val.get("enabled")),
+        "time": val.get("time") or "07:00",
+        "continuous": bool(val.get("continuous")),
+        "interval_minutes": max(5, min(60, int(val.get("interval_minutes") or 10))),
+        "safe_mode": bool(val.get("safe_mode", True)),
+        "last_auto_run": val.get("last_auto_run"),
+        "last_auto_run_at": val.get("last_auto_run_at"),
+    }
 
 
 class StockScheduleRequest(BaseModel):
     enabled: bool
     time: str = "07:00"  # HH:MM, horário de Brasília
+    continuous: bool = False
+    interval_minutes: int = 10
+    safe_mode: bool = True
 
 
 @api.post("/stock-sync/schedule")
@@ -977,11 +993,20 @@ async def stock_sync_schedule(req: StockScheduleRequest) -> dict:
     import re as _re
     if not _re.fullmatch(r"([01]\d|2[0-3]):[0-5]\d", req.time or ""):
         raise HTTPException(400, "Horário inválido (use HH:MM)")
+    if req.interval_minutes < 5 or req.interval_minutes > 60:
+        raise HTTPException(400, "Intervalo inválido (use entre 5 e 60 minutos)")
     cur = await _get_stock_schedule()
     await db.settings.update_one(
         {"key": _STOCK_SCHEDULE_KEY},
         {"$set": {"key": _STOCK_SCHEDULE_KEY, "value": {
-            "enabled": req.enabled, "time": req.time, "last_auto_run": cur.get("last_auto_run")}}},
+            "enabled": req.enabled,
+            "time": req.time,
+            "continuous": req.continuous,
+            "interval_minutes": req.interval_minutes,
+            "safe_mode": req.safe_mode,
+            "last_auto_run": cur.get("last_auto_run"),
+            "last_auto_run_at": cur.get("last_auto_run_at"),
+        }}},
         upsert=True,
     )
     return await _get_stock_schedule()
@@ -1003,18 +1028,34 @@ async def _stock_schedule_loop() -> None:
         try:
             sch = await _get_stock_schedule()
             now = datetime.now(tz)
-            if sch["enabled"] and not _STOCK_SYNC_STATE["running"] and due_today(now, sch["time"], sch.get("last_auto_run")):
-                await db.settings.update_one(
-                    {"key": _STOCK_SCHEDULE_KEY},
-                    {"$set": {"value.last_auto_run": now.date().isoformat()}},
-                )
+            last_at = sch.get("last_auto_run_at")
+            interval_due = True
+            if last_at:
+                try:
+                    last_dt = datetime.fromisoformat(last_at)
+                    if last_dt.tzinfo is None:
+                        last_dt = last_dt.replace(tzinfo=timezone.utc)
+                    interval_due = (datetime.now(timezone.utc) - last_dt).total_seconds() >= sch["interval_minutes"] * 60
+                except (TypeError, ValueError):
+                    interval_due = True
+            due = interval_due if sch["continuous"] else due_today(
+                now, sch["time"], sch.get("last_auto_run"),
+            )
+            if sch["enabled"] and not _STOCK_SYNC_STATE["running"] and due:
                 jd = await johndrop_bot.get_johndrop_credentials()
                 st = await bling_service.status()
                 if jd and jd.get("username") and st.get("connected"):
+                    await db.settings.update_one(
+                        {"key": _STOCK_SCHEDULE_KEY},
+                        {"$set": {
+                            "value.last_auto_run": now.date().isoformat(),
+                            "value.last_auto_run_at": datetime.now(timezone.utc).isoformat(),
+                        }},
+                    )
                     await robot_service.add_log("info", f"Sync de estoque automático ({sch['time']}) iniciado")
                     _STOCK_SYNC_STATE["running"] = True
                     _STOCK_SYNC_STATE["started_at"] = datetime.now(timezone.utc).isoformat()
-                    _aio.create_task(_stock_sync_task())
+                    _aio.create_task(_stock_sync_task(safe_mode=sch["safe_mode"]))
                 else:
                     await robot_service.add_log("warning", "Sync automático pulado: JohnDrop ou Bling não conectados")
         except Exception as e:

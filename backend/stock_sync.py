@@ -25,6 +25,7 @@ from __future__ import annotations
 import asyncio
 import logging
 import uuid
+import unicodedata
 from datetime import datetime, timezone
 from typing import List, Optional
 
@@ -142,10 +143,28 @@ def _distribute_among_variations(
 
 
 def _norm(s: str) -> str:
-    return "".join(c.lower() for c in (s or "").strip() if c.isalnum())
+    raw = unicodedata.normalize("NFKD", s or "")
+    return "".join(
+        c.casefold() for c in raw
+        if not unicodedata.combining(c) and c.isalnum()
+    )
 
 
-async def _apply_to_variations(parent: dict, total: int, raw_desc: str) -> dict:
+def _stock_qty(product: Optional[dict]) -> Optional[int]:
+    """Read the virtual stock embedded in a Bling product response."""
+    stock = (product or {}).get("estoque") or {}
+    value = stock.get("saldoVirtualTotal")
+    if value is None:
+        value = stock.get("saldoFisicoTotal")
+    try:
+        return int(value) if value is not None else None
+    except (TypeError, ValueError):
+        return None
+
+
+async def _apply_to_variations(
+    parent: dict, total: int, raw_desc: str, *, safe_mode: bool = False,
+) -> dict:
     """Distribute `total` across the variations of `parent` based on `raw_desc`.
 
     Returns {"distributed": {sigla: qty}, "skipped": [], "applied": int}.
@@ -191,6 +210,8 @@ async def _apply_to_variations(parent: dict, total: int, raw_desc: str) -> dict:
 
     # Apply to each child (one POST /estoques per child)
     applied = 0
+    planned = 0
+    unchanged = 0
     distributed: dict = {}
     for name, qty in plan.items():
         child = child_map.get(_norm(name))
@@ -199,32 +220,49 @@ async def _apply_to_variations(parent: dict, total: int, raw_desc: str) -> dict:
         cid = child.get("id")
         if not cid:
             continue
-        await _set_children_stock([cid], qty)
-        applied += 1
+        current_qty = _stock_qty(child)
+        if current_qty == qty:
+            unchanged += 1
+            distributed[name] = qty
+            continue
+        if safe_mode:
+            planned += 1
+        else:
+            await _set_children_stock([cid], qty)
+            applied += 1
         distributed[name] = qty
 
     # Zero parent so dashboard total isn't double-counted
-    if total > 0 and parent_id:
-        dep_id = await _get_default_deposito_id()
-        if dep_id:
-            try:
-                await bling_service.bling_request(
-                    "POST", "/estoques",
-                    json={
-                        "produto": {"id": parent_id},
-                        "deposito": {"id": dep_id},
-                        "operacao": "B",
-                        "quantidade": 0,
-                        "observacoes": "Sync JohnDrop — pai zerado (estoque nas variações)",
-                    },
-                )
-            except Exception:
-                pass
-    return {"distributed": distributed, "applied": applied}
+    parent_needs_zero = parent_id and (_stock_qty(parent) or 0) != 0
+    if parent_needs_zero and (applied or planned or unchanged):
+        if safe_mode:
+            planned += 1
+        else:
+            dep_id = await _get_default_deposito_id()
+            if dep_id:
+                try:
+                    await bling_service.bling_request(
+                        "POST", "/estoques",
+                        json={
+                            "produto": {"id": parent_id},
+                            "deposito": {"id": dep_id},
+                            "operacao": "B",
+                            "quantidade": 0,
+                            "observacoes": "Sync JohnDrop — pai zerado (estoque nas variações)",
+                        },
+                    )
+                except Exception:
+                    pass
+    return {
+        "distributed": distributed,
+        "applied": applied,
+        "planned": planned,
+        "unchanged": unchanged,
+    }
 
 
 # ---------------------------------------------------------------- single ----
-async def sync_one_sku(item: dict) -> dict:
+async def sync_one_sku(item: dict, *, safe_mode: bool = False) -> dict:
     """Sync a single supplier item to Bling.
 
     `item` = {sku, stock, price, source}. Returns a report dict suitable for
@@ -243,6 +281,9 @@ async def sync_one_sku(item: dict) -> dict:
         "formato": None,
         "stock_applied": False,
         "price_applied": False,
+        "planned_updates": 0,
+        "unchanged": False,
+        "safe_mode": safe_mode,
         "distribution": None,
         "error": None,
     }
@@ -265,28 +306,47 @@ async def sync_one_sku(item: dict) -> dict:
             raw_doc = await db.product_raw.find_one({"sku": sku})
             raw_desc = (raw_doc or {}).get("raw_description") or ""
             try:
-                res = await _apply_to_variations(product, new_stock, raw_desc)
+                res = await _apply_to_variations(
+                    product, new_stock, raw_desc, safe_mode=safe_mode,
+                )
                 report["stock_applied"] = res.get("applied", 0) > 0
+                report["planned_updates"] += res.get("planned", 0)
+                report["unchanged"] = (
+                    res.get("applied", 0) == 0
+                    and res.get("planned", 0) == 0
+                    and res.get("unchanged", 0) > 0
+                )
                 report["distribution"] = res.get("distributed")
             except Exception as e:
                 report["error"] = f"vars_failed:{str(e)[:80]}"
         else:
-            ok = await _set_simple_stock(product["id"], new_stock)
-            report["stock_applied"] = ok
+            current_qty = _stock_qty(product)
+            if current_qty == new_stock:
+                report["unchanged"] = True
+            elif safe_mode:
+                report["planned_updates"] += 1
+            else:
+                ok = await _set_simple_stock(product["id"], new_stock)
+                report["stock_applied"] = ok
 
     # --- PRICE ---
     if isinstance(new_price, (int, float)) and float(new_price) > 0:
         current = float(product.get("preco") or 0)
         if abs(current - float(new_price)) > 0.001:
-            ok = await _patch_price(product["id"], float(new_price))
-            report["price_applied"] = ok
+            if safe_mode:
+                report["planned_updates"] += 1
+            else:
+                ok = await _patch_price(product["id"], float(new_price))
+                report["price_applied"] = ok
             report["price_was"] = current
 
     return report
 
 
 # ----------------------------------------------------------- orchestrator ----
-async def run_sync(items: List[dict], run_id: Optional[str] = None) -> dict:
+async def run_sync(
+    items: List[dict], run_id: Optional[str] = None, *, safe_mode: bool = False,
+) -> dict:
     """Sync a batch of supplier items. Persists a run report in
     `stock_sync_runs` and returns the in-memory summary.
     """
@@ -313,6 +373,7 @@ async def run_sync(items: List[dict], run_id: Optional[str] = None) -> dict:
         "started_at": started,
         "status": "running",
         "total": len(by_sku),
+        "safe_mode": safe_mode,
     })
 
     reports: List[dict] = []
@@ -321,8 +382,9 @@ async def run_sync(items: List[dict], run_id: Optional[str] = None) -> dict:
     errors = 0
     price_updates = 0
     stock_updates = 0
+    planned_updates = 0
     for sku, item in by_sku.items():
-        rep = await sync_one_sku(item)
+        rep = await sync_one_sku(item, safe_mode=safe_mode)
         reports.append(rep)
         if rep.get("error") == "not_in_bling":
             not_found += 1
@@ -334,10 +396,12 @@ async def run_sync(items: List[dict], run_id: Optional[str] = None) -> dict:
             stock_updates += 1
         if rep.get("price_applied"):
             price_updates += 1
+        planned_updates += int(rep.get("planned_updates") or 0)
         await add_log(
             "info" if not rep.get("error") else "warning",
             f"SyncEstoque {sku}: stock={rep.get('stock_applied')} "
-            f"price={rep.get('price_applied')} err={rep.get('error')}",
+            f"price={rep.get('price_applied')} planned={rep.get('planned_updates')} "
+            f"err={rep.get('error')}",
         )
 
     finished = datetime.now(timezone.utc).isoformat()
@@ -351,6 +415,8 @@ async def run_sync(items: List[dict], run_id: Optional[str] = None) -> dict:
         "errors": errors,
         "stock_updates": stock_updates,
         "price_updates": price_updates,
+        "planned_updates": planned_updates,
+        "safe_mode": safe_mode,
         "reports": reports,
     }
 
@@ -364,6 +430,8 @@ async def run_sync(items: List[dict], run_id: Optional[str] = None) -> dict:
             "errors": errors,
             "stock_updates": stock_updates,
             "price_updates": price_updates,
+            "planned_updates": planned_updates,
+            "safe_mode": safe_mode,
             "reports": reports,
         }},
     )

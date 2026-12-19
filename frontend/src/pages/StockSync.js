@@ -38,9 +38,9 @@ export default function StockSyncPage() {
     if (running) return;
     setStarting(true);
     try {
-      const { data } = await api.post("/stock-sync/run");
+      const { data } = await api.post("/stock-sync/run?safe_mode=true");
       if (data?.ok) {
-        toast.success("Sincronização iniciada — pode levar alguns minutos");
+        toast.success("Simulação segura iniciada — o Bling não será alterado");
         setRunning(true);
         await loadStatus();
       } else {
@@ -60,6 +60,7 @@ export default function StockSyncPage() {
 
   const counts = {
     updated: report.filter((r) => r.stock_applied || r.price_applied).length,
+    planned: Number(lastRun?.planned_updates ?? liveSummary?.planned_updates ?? 0),
     not_found: report.filter((r) => r.error === "not_in_bling").length,
     errors: report.filter((r) => r.error && r.error !== "not_in_bling").length,
     total: report.length,
@@ -106,7 +107,7 @@ export default function StockSyncPage() {
             </>
           ) : (
             <>
-              <Play className="h-4 w-4" /> Rodar agora
+              <Play className="h-4 w-4" /> Simular agora
             </>
           )}
         </button>
@@ -128,6 +129,13 @@ export default function StockSyncPage() {
           label="Atualizados"
           value={counts.updated}
           tone="emerald"
+        />
+        <Card
+          testid="sync-card-planned"
+          icon={<AlertTriangle className="h-4 w-4 text-amber-600" />}
+          label="Alterações planejadas"
+          value={counts.planned}
+          tone="amber"
         />
         <Card
           testid="sync-card-notfound"
@@ -330,6 +338,9 @@ function Card({ testid, icon, label, value, tone = "default" }) {
 function ScheduleCard({ schedule, onSaved }) {
   const [enabled, setEnabled] = useState(false);
   const [time, setTime] = useState("07:00");
+  const [continuous, setContinuous] = useState(false);
+  const [intervalMinutes, setIntervalMinutes] = useState(10);
+  const [safeMode, setSafeMode] = useState(true);
   const [saving, setSaving] = useState(false);
   const [dirty, setDirty] = useState(false);
 
@@ -337,14 +348,35 @@ function ScheduleCard({ schedule, onSaved }) {
     if (schedule && !dirty) {
       setEnabled(Boolean(schedule.enabled));
       setTime(schedule.time || "07:00");
+      setContinuous(Boolean(schedule.continuous));
+      setIntervalMinutes(Number(schedule.interval_minutes || 10));
+      setSafeMode(schedule.safe_mode !== false);
     }
   }, [schedule, dirty]);
 
-  const save = async (nextEnabled = enabled, nextTime = time) => {
+  const save = async (
+    nextEnabled = enabled,
+    nextTime = time,
+    nextContinuous = continuous,
+    nextInterval = intervalMinutes,
+    nextSafeMode = safeMode,
+  ) => {
     setSaving(true);
     try {
-      await api.post("/stock-sync/schedule", { enabled: nextEnabled, time: nextTime });
-      toast.success(nextEnabled ? `Sync automático todo dia às ${nextTime}` : "Sync automático desligado");
+      await api.post("/stock-sync/schedule", {
+        enabled: nextEnabled,
+        time: nextTime,
+        continuous: nextContinuous,
+        interval_minutes: Number(nextInterval),
+        safe_mode: nextSafeMode,
+      });
+      toast.success(
+        nextEnabled
+          ? nextContinuous
+            ? `Sync contínuo a cada ${nextInterval} minutos`
+            : `Sync automático todo dia às ${nextTime}`
+          : "Sync automático desligado",
+      );
       setDirty(false);
       onSaved && onSaved();
     } catch (err) {
@@ -361,20 +393,58 @@ function ScheduleCard({ schedule, onSaved }) {
         <input
           type="checkbox"
           checked={enabled}
-          onChange={(e) => { setEnabled(e.target.checked); setDirty(true); save(e.target.checked, time); }}
+          onChange={(e) => {
+            setEnabled(e.target.checked);
+            setDirty(true);
+            save(e.target.checked, time, continuous, intervalMinutes, safeMode);
+          }}
           className="h-4 w-4 accent-[#EE7B22]"
         />
-        <span className="font-medium">Rodar sozinho todo dia às</span>
+        <span className="font-medium">Rodar automaticamente</span>
       </label>
-      <input
-        type="time"
-        value={time}
-        onChange={(e) => { setTime(e.target.value); setDirty(true); }}
-        className="border border-border rounded-sm px-2 py-1 text-sm"
-      />
+      <label className="inline-flex items-center gap-2 cursor-pointer text-xs">
+        <input
+          type="checkbox"
+          checked={continuous}
+          onChange={(e) => { setContinuous(e.target.checked); setDirty(true); }}
+          className="h-4 w-4 accent-[#EE7B22]"
+        />
+        <span>Modo contínuo</span>
+      </label>
+      {continuous ? (
+        <label className="inline-flex items-center gap-2 text-xs">
+          A cada
+          <select
+            value={intervalMinutes}
+            onChange={(e) => { setIntervalMinutes(Number(e.target.value)); setDirty(true); }}
+            className="border border-border rounded-sm px-2 py-1 text-sm"
+          >
+            {[5, 10, 15, 30, 60].map((value) => <option key={value} value={value}>{value} min</option>)}
+          </select>
+        </label>
+      ) : (
+        <>
+          <span className="text-xs">todo dia às</span>
+          <input
+            type="time"
+            value={time}
+            onChange={(e) => { setTime(e.target.value); setDirty(true); }}
+            className="border border-border rounded-sm px-2 py-1 text-sm"
+          />
+        </>
+      )}
+      <label className="inline-flex items-center gap-2 text-xs text-emerald-800">
+        <input
+          type="checkbox"
+          checked={safeMode}
+          onChange={(e) => { setSafeMode(e.target.checked); setDirty(true); }}
+          className="h-4 w-4 accent-emerald-600"
+        />
+        Modo seguro (simula sem alterar o Bling)
+      </label>
       {dirty && (
         <button
-          onClick={() => save()}
+          onClick={() => save(enabled, time, continuous, intervalMinutes, safeMode)}
           disabled={saving}
           className="text-xs px-3 py-1.5 bg-zinc-900 text-white rounded-sm disabled:opacity-50"
         >
