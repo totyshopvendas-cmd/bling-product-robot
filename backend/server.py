@@ -1367,6 +1367,11 @@ async def bling_enrich_bulk(payload: BulkEnrichRequest) -> dict:
             seen_skus.add(sku_key)
             normalized.append(sku)
         sku_report["requested"] = len(normalized)
+        if not payload.enrich_all_not_enriched and not ids:
+            result = await bulk_enrichment.start_by_skus(normalized)
+            if not result.get("ok"):
+                raise HTTPException(409, result.get("reason", "falha"))
+            return {**result, "sku_report": sku_report}
         resolved = await bulk_enrichment.resolve_product_ids_by_skus(normalized)
         sku_report["found"] = resolved["found"]
         sku_report["not_found"] = resolved["not_found"]

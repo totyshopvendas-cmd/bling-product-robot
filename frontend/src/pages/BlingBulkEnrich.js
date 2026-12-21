@@ -142,9 +142,9 @@ export default function BlingBulkEnrichPage() {
       return;
     }
     try {
-      const { data } = await api.post("/bling/enrich-bulk", { skus }, { timeout: 180000 });
+      const { data } = await api.post("/bling/enrich-bulk", { skus }, { timeout: 30000 });
       setSkuReport(data.sku_report || null);
-      toast.success(`Lote iniciado: ${data.total} SKU(s) encontrados`);
+      toast.success("Consulta dos SKUs iniciada. Acompanhe o job acima.");
       refreshJob();
     } catch (err) {
       const detail = err?.response?.data?.detail;

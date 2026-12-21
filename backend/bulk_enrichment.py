@@ -420,6 +420,68 @@ async def start(product_ids: List[int]) -> dict:
     return {"ok": True, "job_id": job.id, "total": len(product_ids)}
 
 
+async def _run_sku_resolution_and_enrich(skus: List[str]) -> None:
+    """Resolve a user SKU list in the background, then runs the same job."""
+    job.state = "running"
+    job.total = 0
+    job.completed = 0
+    job.success = 0
+    job.errors = 0
+    job.skipped = 0
+    job.items = []
+    job.started_at = datetime.now(timezone.utc).isoformat()
+    job.finished_at = None
+    job.current_sku = "Consulta de SKUs"
+    job.current_name = "Localizando os produtos no catálogo Bling..."
+    await add_log("info", f"Enriquecimento por SKU iniciado: consultando {len(skus)} SKU(s) na Bling")
+
+    try:
+        resolved = await resolve_product_ids_by_skus(skus)
+        found = resolved.get("found") or []
+        not_found = resolved.get("not_found") or []
+        ids = [int(item["id"]) for item in found if item.get("id")]
+        if ids:
+            await _run_job(list(dict.fromkeys(ids)))
+        else:
+            job.state = "done"
+            job.finished_at = datetime.now(timezone.utc).isoformat()
+
+        # Keep unresolved SKUs visible in the same real job report. They are
+        # not sent to the enrichment flow because no Bling product was found.
+        for sku in not_found:
+            job.errors += 1
+            job.items.append({
+                "sku": sku,
+                "status": "error",
+                "message": "SKU não encontrado no Bling",
+            })
+        if not_found:
+            job.total += len(not_found)
+            await add_log("warning", f"Enriquecimento por SKU: {len(not_found)} SKU(s) não encontrado(s) na Bling")
+    except Exception as exc:
+        job.state = "error"
+        job.current_sku = None
+        job.current_name = None
+        job.finished_at = datetime.now(timezone.utc).isoformat()
+        await add_log("error", f"Consulta de SKUs para lote falhou: {exc}")
+    finally:
+        job.current_sku = None
+        job.current_name = None
+        if not job.finished_at:
+            job.finished_at = datetime.now(timezone.utc).isoformat()
+
+
+async def start_by_skus(skus: List[str]) -> dict:
+    if job.state == "running":
+        return {"ok": False, "reason": "job em execução"}
+    if not skus:
+        return {"ok": False, "reason": "lista de SKUs vazia"}
+    job.id = str(uuid.uuid4())
+    job._stop = False
+    job._task = asyncio.create_task(_run_sku_resolution_and_enrich(skus))
+    return {"ok": True, "job_id": job.id, "total": 0, "scanning": True}
+
+
 async def _run_scan_and_enrich(max_items: int, extra_ids: Optional[List[int]] = None) -> None:
     """Varre o catálogo Bling em segundo plano e enriquece os pendentes sem estourar timeout HTTP."""
     job.state = "running"
