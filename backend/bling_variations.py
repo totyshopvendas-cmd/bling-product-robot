@@ -11,6 +11,7 @@ Flow per the manual:
 Designed to FAIL SAFELY — main enrichment is never undone if this throws.
 """
 import re
+import unicodedata
 from typing import List, Optional
 
 import bling_service
@@ -49,6 +50,77 @@ def _variation_key(name: str) -> str:
     # contains just ``Branco``.
     label = (name or "").split(":", 1)[-1]
     return re.sub(r"\s+", " ", label).strip().casefold()
+
+
+_COLOR_URL_ALIASES = {
+    "preto": ("preto", "preta", "black", "negro", "negra"),
+    "preta": ("preto", "preta", "black", "negro", "negra"),
+    "branco": ("branco", "branca", "white", "offwhite"),
+    "branca": ("branco", "branca", "white", "offwhite"),
+    "azul": ("azul", "blue", "navy", "marinho"),
+    "vermelho": ("vermelho", "vermelha", "red", "rubi"),
+    "vermelha": ("vermelho", "vermelha", "red", "rubi"),
+    "verde": ("verde", "green", "oliva", "musgo", "menta"),
+    "amarelo": ("amarelo", "amarela", "yellow", "mostarda"),
+    "amarela": ("amarelo", "amarela", "yellow", "mostarda"),
+    "rosa": ("rosa", "pink", "rose"),
+    "roxo": ("roxo", "roxa", "purple", "violeta", "lilas"),
+    "roxa": ("roxo", "roxa", "purple", "violeta", "lilas"),
+    "lilas": ("lilas", "roxo", "roxa", "lavender"),
+    "laranja": ("laranja", "orange", "coral"),
+    "cinza": ("cinza", "gray", "grey", "chumbo", "grafite"),
+    "marrom": ("marrom", "brown", "cafe", "chocolate", "caramelo"),
+    "bege": ("bege", "beige", "nude", "areia", "creme"),
+    "dourado": ("dourado", "dourada", "gold", "ouro"),
+    "dourada": ("dourado", "dourada", "gold", "ouro"),
+    "prata": ("prata", "silver", "inox", "cromado"),
+    "vinho": ("vinho", "bordo", "burgundy", "marsala"),
+    "transparente": ("transparente", "clear", "cristal"),
+}
+
+
+def _ascii_tokens(text: str) -> List[str]:
+    folded = unicodedata.normalize("NFKD", text or "")
+    plain = "".join(ch for ch in folded if not unicodedata.combining(ch)).lower()
+    return [tok for tok in re.split(r"[^a-z0-9]+", plain) if tok]
+
+
+def _image_color_matches(variation_name: str, image_url: str) -> bool:
+    """Return True only when an image filename/path explicitly names the color."""
+    tokens = _ascii_tokens(_variation_key(variation_name))
+    if not tokens:
+        return False
+    path = (image_url or "").split("?", 1)[0].split("#", 1)[0]
+    url_tokens = set(_ascii_tokens(path.rsplit("/", 1)[-1]))
+    if not url_tokens:
+        return False
+    expanded = []
+    for token in tokens:
+        aliases = _COLOR_URL_ALIASES.get(token)
+        expanded.append(set(aliases) if aliases else {token})
+    return all(bool(url_tokens & group) for group in expanded)
+
+
+def _image_plan_for_variations(
+    variation_names: List[str], image_urls: List[str],
+) -> tuple[dict[str, List[str]], List[str]]:
+    """Build {variation name: matching URLs} without guessing or duplicating.
+
+    A generic filename is not enough evidence to associate a photo with a
+    variation. In that case the variation remains without a child gallery;
+    the parent remains the single source of the product gallery.
+    """
+    unique_urls = list(dict.fromkeys(u for u in (image_urls or []) if u))
+    plan: dict[str, List[str]] = {}
+    fallback: List[str] = []
+    for name in variation_names:
+        matched = [u for u in unique_urls if _image_color_matches(name, u)]
+        if matched:
+            plan[name] = matched[:12]
+        else:
+            plan[name] = []
+            fallback.append(name)
+    return plan, fallback
 
 
 def _build_stock_plan(
@@ -101,8 +173,9 @@ async def create_variations(
     verified total among the requested options: newly created children plus
     children that were already present before an idempotent retry.
 
-    If `parent_images` is given (URLs from JohnDrop), each child variation will
-    receive a copy of those images via a follow-up PATCH using `imagensURL`.
+    ``parent_images`` is retained only for API compatibility. Images must remain
+    exclusively on the parent or simple product, so this function never copies
+    or inherits the parent's gallery onto variation children.
 
     If `explicit_quantities` is given (e.g. {"Rosa": 5, "Azul": 3}), each variation
     receives its specified amount. Variations not in the dict receive the equal
@@ -124,6 +197,21 @@ async def create_variations(
     parent_price = parent_current.get("preco") or 0
     if not parent_sku:
         return {"created": 0, "skipped": 0, "ready": 0, "per_child_stock": 0}
+
+    # cloneInfo=False keeps the gallery only on the parent. Copy the remaining
+    # catalog fields explicitly so children do not lose the parent's details.
+    inherited_fields = (
+        "descricaoCurta", "descricaoComplementar", "marca", "condicao",
+        "tipoProducao", "gtin", "gtinEmbalagem", "categoria", "unidade",
+        "pesoLiquido", "pesoBruto", "larguraProduto", "alturaProduto",
+        "profundidadeProduto", "volumes", "itensPorCaixa", "garantia",
+        "origem",
+    )
+    parent_info = {
+        key: parent_current[key]
+        for key in inherited_fields
+        if key in parent_current and parent_current[key] not in (None, "", [])
+    }
 
     # READ parent's CURRENT stock so we can redistribute when total_stock isn't given.
     # Important: JohnDrop syncs the product to Bling in TWO phases — the product
@@ -170,6 +258,7 @@ async def create_variations(
         child_sku = f"{parent_sku}-{sigla}" if parent_sku else ""
         new_names.append(clean)
         new_vars.append({
+            **parent_info,
             "nome": f"{parent_name} {clean}"[:120],
             "codigo": child_sku,
             "preco": float(parent_price) if parent_price else 0.0,
@@ -178,9 +267,9 @@ async def create_variations(
             "formato": "S",
             "variacao": {
                 "nome": var_label,
-                # toggle "Utilizar informações do produto pai" ATIVO — herda imagens,
-                # descrição, categoria, marca, peso, dimensões do pai
-                "produtoPai": {"cloneInfo": True},
+                # cloneInfo=False keeps images only on the parent so Bling does
+                # not duplicate the gallery across every variation child.
+                "produtoPai": {"cloneInfo": False},
             },
         })
 
@@ -300,24 +389,9 @@ async def create_variations(
             except Exception:
                 pass
 
-    # Copy parent images onto each child variation so the Bling listing shows
-    # a thumbnail for each variation. We RE-FETCH the parent here so we can pull
-    # the freshly-hosted Bling URLs (after our PATCH uploaded them) instead of
-    # the original JohnDrop S3 presigned URLs (Bling rejects external URLs in
-    # variation children with HTTP 500).
-    if saved_ids:
-        urls_to_copy = parent_images or []
-        try:
-            r = await bling_service.bling_request("GET", f"/produtos/{parent_id}")
-            if r.status_code < 400:
-                refreshed = (r.json() or {}).get("data") or {}
-                imgs = (refreshed.get("midia") or {}).get("imagens") or {}
-                internal = [(i.get("link") or "") for i in (imgs.get("internas") or []) if i.get("link")]
-                if internal:
-                    urls_to_copy = internal[:12]
-        except Exception:
-            pass
-        await _copy_images_to_children(saved_ids, urls_to_copy)
+    # Keep images exclusively on the parent product. Copying or cloning the
+    # parent gallery onto every child caused repeated images in Bling.
+    _ = parent_images
 
     flat = ", ".join(variations[:6]) + ("…" if len(variations) > 6 else "")
     await add_log(
@@ -329,6 +403,7 @@ async def create_variations(
         "skipped": skipped,
         "ready": ready,
         "per_child_stock": per_child,
+        "child_ids": saved_ids,
     }
 
 
@@ -499,53 +574,74 @@ async def _set_children_stock(child_ids: List[int], qty: int) -> None:
         await add_log("info", f"Estoque definido: {ok}/{len(child_ids)} variações × {qty} unidades")
 
 
-async def _copy_images_to_children(child_ids: List[int], image_urls: List[str]) -> int:
-    """Push parent images onto each child variation so the Bling listing shows
-    a thumbnail per variation.
+async def _copy_images_to_children(
+    child_ids: List[int],
+    image_urls: List[str],
+    images_by_child: Optional[dict[int, List[str]]] = None,
+) -> int:
+    """Copy images only to children that are currently empty.
 
-    HISTÓRICO: testes anteriores indicaram que Bling com `cloneInfo=true`
-    silenciosamente ignora PATCHes em `midia.imagens` de filhos. Porém o
-    usuário relata que ANTES funcionava — provavelmente porque a versão
-    inicial usava `imagensURL` (URL list) e o Bling baixa o asset no momento
-    da chamada. Restauramos essa tentativa: se a Bling aceitar, ótimo
-    (variação fica com a mesma imagem do pai); se rejeitar, logamos.
-
-    Estratégia: replica TODAS as imagens do pai em CADA variação
-    (não específica por cor). O usuário escolhe depois qual é a "capa"
-    correta de cada cor manualmente no painel Bling.
+    This is intentionally append-free: a GET is performed before each PATCH,
+    and any child with at least one internal or external image is skipped.
     """
-    # Dedupe URLs pelo nome base do arquivo — evita passar a MESMA imagem
-    # do JohnDrop em duas fontes (meucatalogofacil.com vs jonhdrop.com.br/uploads)
-    seen: set = set()
-    dedup_urls: List[str] = []
-    for u in image_urls or []:
-        if not u or u.startswith(("data:", "blob:")):
-            continue
-        key = u.split("?")[0].split("#")[0].rsplit("/", 1)[-1]
-        if key not in seen:
-            seen.add(key)
-            dedup_urls.append(u)
-    if not dedup_urls or not child_ids:
+    def _dedupe_urls(urls: List[str]) -> List[str]:
+        seen: set = set()
+        out: List[str] = []
+        for u in urls or []:
+            if not u or u.startswith(("data:", "blob:")):
+                continue
+            key = u.split("?")[0].split("#")[0].rsplit("/", 1)[-1] or u
+            if key not in seen:
+                seen.add(key)
+                out.append(u)
+        return out[:12]
+
+    dedup_urls = _dedupe_urls(image_urls or [])
+    if not child_ids:
         return 0
-    payload_imgs = [{"link": u} for u in dedup_urls[:12]]
     ok = 0
+    skipped_existing = 0
     failures: List[str] = []
     for cid in child_ids:
         try:
-            # STEP 1: limpa imagens antigas do child (Bling acumula em vez de
-            # substituir quando se envia `imagensURL`). Sem esse clear, rodar
-            # o enrichment duas vezes duplica as imagens.
-            await bling_service.bling_request(
-                "PATCH", f"/produtos/{cid}",
-                json={"midia": {"imagens": {"imagensURL": [], "internas": [], "externas": []}}},
-            )
-            # STEP 2: aplica as novas
+            if images_by_child is not None:
+                raw_child_urls = images_by_child.get(cid) or []
+            else:
+                raw_child_urls = dedup_urls
+            child_urls = _dedupe_urls(raw_child_urls)
+            if not child_urls:
+                continue
+
+            # Idempotency guard: check whether the child already has images in
+            # Bling before sending PATCH, because Bling appends imagensURL.
+            check = await bling_service.bling_request("GET", f"/produtos/{cid}")
+            if check.status_code >= 400:
+                failures.append(f"{cid}:GET_HTTP{check.status_code}")
+                continue
+            existing_data = (check.json() or {}).get("data") or {}
+            existing_imgs = (existing_data.get("midia") or {}).get("imagens") or {}
+            existing_count = len(existing_imgs.get("internas") or []) + len(existing_imgs.get("externas") or [])
+            if existing_count > 0:
+                skipped_existing += 1
+                continue
+
+            child_payload_imgs = [{"link": u} for u in child_urls]
             r = await bling_service.bling_request(
                 "PATCH", f"/produtos/{cid}",
-                json={"midia": {"imagens": {"imagensURL": payload_imgs}}},
+                json={"midia": {"imagens": {"imagensURL": child_payload_imgs}}},
             )
             if r.status_code < 400:
-                ok += 1
+                verify = await bling_service.bling_request("GET", f"/produtos/{cid}")
+                if verify.status_code >= 400:
+                    failures.append(f"{cid}:VERIFY_HTTP{verify.status_code}")
+                    continue
+                verified_data = (verify.json() or {}).get("data") or {}
+                verified_imgs = (verified_data.get("midia") or {}).get("imagens") or {}
+                verified_count = len(verified_imgs.get("internas") or []) + len(verified_imgs.get("externas") or [])
+                if verified_count > 0:
+                    ok += 1
+                else:
+                    failures.append(f"{cid}:VERIFY_EMPTY")
             else:
                 failures.append(f"{cid}:HTTP{r.status_code}")
         except Exception as e:
@@ -553,16 +649,99 @@ async def _copy_images_to_children(child_ids: List[int], image_urls: List[str]) 
     if ok:
         await add_log(
             "info",
-            f"Imagens replicadas em {ok}/{len(child_ids)} variações "
-            f"({len(dedup_urls)} URLs únicas por variação)",
+            f"Imagens replicadas em {ok}/{len(child_ids)} variações (sem duplicação)",
+        )
+    if skipped_existing:
+        await add_log(
+            "info",
+            f"Replicação de imagens pulada em {skipped_existing}/{len(child_ids)} variações "
+            "que já possuem imagens no Bling (evita duplicação de armazenamento).",
         )
     if failures:
         await add_log(
             "warning",
-            f"Replicação de imagens falhou em {len(failures)} variações: "
-            f"{', '.join(failures[:5])}",
+            f"Replicação de imagens falhou em {len(failures)}/{len(child_ids)} "
+            f"variações: {', '.join(failures[:5])}",
         )
     return ok
+
+
+async def _sync_images_to_empty_children(
+    parent_id: int,
+    parent_current: Optional[dict],
+    child_name_to_id: dict[str, int],
+) -> int:
+    """Copy only color-matched parent images onto empty child variations."""
+    if not child_name_to_id:
+        return 0
+    urls_to_copy: List[str] = []
+    try:
+        r = await bling_service.bling_request("GET", f"/produtos/{parent_id}")
+        if r.status_code < 400:
+            refreshed = (r.json() or {}).get("data") or {}
+            imgs = (refreshed.get("midia") or {}).get("imagens") or {}
+            internal = [(i.get("link") or "") for i in (imgs.get("internas") or []) if i.get("link")]
+            external = [(i.get("link") or "") for i in (imgs.get("externas") or []) if i.get("link")]
+            if internal:
+                urls_to_copy = internal[:12]
+            elif external:
+                urls_to_copy = external[:12]
+    except Exception:
+        imgs = ((parent_current or {}).get("midia") or {}).get("imagens") or {}
+        internal = [(i.get("link") or "") for i in (imgs.get("internas") or []) if i.get("link")]
+        external = [(i.get("link") or "") for i in (imgs.get("externas") or []) if i.get("link")]
+        urls_to_copy = (internal or external)[:12]
+
+    if not urls_to_copy:
+        return 0
+
+    child_names = list(child_name_to_id.keys())
+    image_plan, fallback_names = _image_plan_for_variations(child_names, urls_to_copy)
+    by_child: dict[int, List[str]] = {}
+    ordered_ids: List[int] = []
+    for name in child_names:
+        cid = child_name_to_id.get(name)
+        plan_urls = image_plan.get(name) or []
+        if cid and plan_urls:
+            by_child[cid] = plan_urls
+            if cid not in ordered_ids:
+                ordered_ids.append(cid)
+
+    if fallback_names:
+        await add_log(
+            "info",
+            f"Imagem por cor não identificada para: {', '.join(fallback_names[:8])}. "
+            "Nenhuma imagem foi atribuída a essas variações para evitar repetição.",
+        )
+    if not ordered_ids:
+        return 0
+    return await _copy_images_to_children(ordered_ids, urls_to_copy, images_by_child=by_child)
+
+
+async def fill_empty_variation_images(
+    parent_id: int,
+    parent_current: Optional[dict] = None,
+    exclude_child_ids: Optional[set[int]] = None,
+) -> int:
+    """Fill only empty existing children with confidently matched Bling photos."""
+    cur = parent_current
+    if not cur or not cur.get("variacoes"):
+        try:
+            r = await bling_service.bling_request("GET", f"/produtos/{parent_id}")
+            if r.status_code < 400:
+                cur = (r.json() or {}).get("data") or {}
+        except Exception:
+            return 0
+    child_map: dict[str, int] = {}
+    excluded = {int(value) for value in (exclude_child_ids or set())}
+    for v in ((cur or {}).get("variacoes") or []):
+        vid = v.get("id")
+        vname = ((v.get("variacao") or {}).get("nome") or "").strip()
+        if vid and int(vid) not in excluded:
+            child_map[vname or str(vid)] = int(vid)
+    if not child_map:
+        return 0
+    return await _sync_images_to_empty_children(parent_id, cur, child_map)
 
 
 async def redistribute_all_variation_stocks(max_items: int = 100) -> dict:
