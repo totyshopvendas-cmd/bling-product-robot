@@ -44,7 +44,7 @@ if not exist "backend\.env" (
   > "backend\.env" echo # Criado automaticamente pelo INICIAR_TOTYSHOP.bat
   >> "backend\.env" echo # Client ID/Secret do Bling e chave de IA: preencha pelo painel em Configuracoes.
   >> "backend\.env" echo APP_BASE_URL=http://127.0.0.1:8000
-  >> "backend\.env" echo MONGO_URL=mongodb://127.0.0.1:27017
+  >> "backend\.env" echo MONGO_URL=memory://local
   >> "backend\.env" echo DB_NAME=totyshop
   >> "backend\.env" echo PLAYWRIGHT_BROWSERS_PATH=./tools/ms-playwright
   >> "backend\.env" echo APP_SECRET=totyshop-!RANDOM!-!RANDOM!-!RANDOM!-!RANDOM!
@@ -91,62 +91,11 @@ if errorlevel 1 (
 )
 
 rem ---------------------------------------------------------------
-rem  5) MongoDB local (portatil, sem instalacao no Windows)
-rem ---------------------------------------------------------------
-set "MONGO_URL_LOCAL=mongodb://127.0.0.1:27017"
-call :mongoport
-if not errorlevel 1 (
-  echo MongoDB local ja esta rodando.
-  goto mongo_ready
-)
-
-set "MONGOD="
-if exist "%ROOT%tools\mongodb" (
-  for /r "%ROOT%tools\mongodb" %%F in (mongod.exe) do (
-    if not defined MONGOD set "MONGOD=%%F"
-  )
-)
-if not defined MONGOD (
-  echo Baixando MongoDB portatil - so na primeira vez ^(aprox. 300 MB^)...
-  if not exist "%ROOT%tools" mkdir "%ROOT%tools"
-  powershell -NoProfile -ExecutionPolicy Bypass -Command "try { [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12; Invoke-WebRequest -Uri 'https://fastdl.mongodb.org/windows/mongodb-windows-x86_64-7.0.14.zip' -OutFile '%ROOT%tools\mongodb.zip' -UseBasicParsing; Expand-Archive -Path '%ROOT%tools\mongodb.zip' -DestinationPath '%ROOT%tools\mongodb' -Force; Remove-Item '%ROOT%tools\mongodb.zip' -Force -ErrorAction SilentlyContinue } catch { exit 1 }"
-  if exist "%ROOT%tools\mongodb" (
-    for /r "%ROOT%tools\mongodb" %%F in (mongod.exe) do (
-      if not defined MONGOD set "MONGOD=%%F"
-    )
-  )
-)
-
-if not defined MONGOD (
-  echo.
-  echo AVISO: nao consegui baixar o MongoDB portatil.
-  echo Vou iniciar no modo local em arquivo ^(os dados ficam em backend\data\local_db.json^).
-  set "MONGO_URL_LOCAL=memory://local"
-  goto mongo_ready
-)
-
-if not exist "%ROOT%data\db" mkdir "%ROOT%data\db"
-echo Iniciando MongoDB local...
-start "" /b powershell -NoProfile -ExecutionPolicy Bypass -Command "Start-Process -FilePath '%MONGOD%' -ArgumentList '--dbpath','%ROOT%data\db','--bind_ip','127.0.0.1','--port','27017','--logpath','%ROOT%data\mongod.log' -WindowStyle Hidden"
-
-set /a MWAIT=0
-:mongo_wait
-call :mongoport
-if not errorlevel 1 goto mongo_ready
-set /a MWAIT+=1
-if %MWAIT% GEQ 25 (
-  echo.
-  echo AVISO: MongoDB nao respondeu a tempo. Iniciando no modo local em arquivo.
-  set "MONGO_URL_LOCAL=memory://local"
-  goto mongo_ready
-)
-timeout /t 1 /nobreak >nul
-goto mongo_wait
-
-:mongo_ready
+rem  5) Banco de dados local em arquivo (sem MongoDB, sem instalar nada)
+rem     Os dados ficam salvos em backend\data\local_db.json e sobrevivem ao reinicio.
+set "MONGO_URL_LOCAL=memory://local"
 set "MONGO_URL=%MONGO_URL_LOCAL%"
 
-rem ---------------------------------------------------------------
 rem  6) Painel (React build)
 rem ---------------------------------------------------------------
 if not exist "frontend\node_modules" (
