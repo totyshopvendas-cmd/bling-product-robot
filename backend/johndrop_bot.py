@@ -55,28 +55,13 @@ _EXPECTED_VERSION_CACHE: dict = {"version": None, "checked": False}
 
 
 def _expected_chromium_version() -> Optional[str]:
-    """Run `playwright install chromium --dry-run` and parse the version Playwright expects.
-    Uses sys.executable (the SAME python the backend is running under) to avoid version
-    mismatch between /usr/local/bin/python and the venv python."""
-    if _EXPECTED_VERSION_CACHE["checked"]:
-        return _EXPECTED_VERSION_CACHE["version"]
-    import subprocess
-    import sys
-    try:
-        r = subprocess.run(
-            [sys.executable, "-m", "playwright", "install", "chromium", "--dry-run"],
-            env={**os.environ, "PLAYWRIGHT_BROWSERS_PATH": os.environ.get("PLAYWRIGHT_BROWSERS_PATH") or os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "tools", "ms-playwright")},
-            capture_output=True, text=True, timeout=20,
-        )
-        for line in (r.stdout or "").splitlines():
-            m = re.search(r"playwright chromium v(\d+)", line)
-            if m:
-                _EXPECTED_VERSION_CACHE["version"] = m.group(1)
-                _EXPECTED_VERSION_CACHE["checked"] = True
-                return m.group(1)
-    except Exception:
-        pass
+    """Não executa mais o CLI do Playwright (que travava no Windows).
+
+    O navegador é localizado por _find_chromium_binary(): primeiro Edge/Chrome
+    instalados no Windows, depois os diretórios do Playwright via glob.
+    """
     _EXPECTED_VERSION_CACHE["checked"] = True
+    _EXPECTED_VERSION_CACHE["version"] = None
     return None
 
 
