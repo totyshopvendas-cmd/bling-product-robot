@@ -205,6 +205,7 @@ async def _playwright_available() -> bool:
                 headless=True,
                 executable_path=_find_chromium_binary(),
                 args=["--no-sandbox", "--disable-dev-shm-usage"],
+                timeout=30000,
             )
             await browser.close()
         return True
@@ -242,36 +243,30 @@ async def run_bot(max_products: int = 10, dry_run: bool = True):
     robot.state = "running"
     robot.started_at = datetime.now(timezone.utc)
     await add_log("info", f"Robô iniciado (max={max_products}, dry_run={dry_run})")
-
-    creds = await _get_credentials()
-    if not creds:
-        robot.state = "error"
-        robot.message = "Credenciais JohnDrop não configuradas"
-        robot.finished_at = datetime.now(timezone.utc)
-        await add_log("error", "Credenciais JohnDrop ausentes. Configure em Configurações.")
-        return
-
-    if not await _playwright_available():
-        robot.state = "error"
-        robot.message = "Playwright/Chromium não instalado no servidor"
-        robot.finished_at = datetime.now(timezone.utc)
-        await add_log(
-            "error",
-            "Playwright não está instalado. Modo MOCKED ativo — gerando títulos sem cadastrar."
-        )
-        await _run_mock(max_products)
-        return
-
     try:
+        creds = await _get_credentials()
+        if not creds:
+            robot.state = "error"
+            robot.message = "Credenciais JohnDrop não configuradas"
+            await add_log("error", "Credenciais JohnDrop ausentes. Configure em Configurações.")
+            return
+
+        await add_log("info", "Verificando navegador (Edge/Chrome) e login...")
+        if not await _playwright_available():
+            robot.state = "error"
+            robot.message = "Navegador não disponível no PC"
+            await add_log(
+                "error",
+                "Navegador indisponível. Modo MOCKED ativo — gerando títulos sem cadastrar."
+            )
+            await _run_mock(max_products)
+            return
+
         await _run_playwright(creds["username"], creds["password"], max_products, dry_run)
     except Exception as e:
-        await add_log("error", f"Playwright falhou ({str(e)[:160]}) — caindo para modo MOCKED")
-        try:
-            await _run_mock(max_products)
-        except Exception as e2:
-            robot.state = "error"
-            robot.message = str(e2)
-            await add_log("error", f"Erro no fallback MOCKED: {e2}")
+        await add_log("error", f"Falha na execução do robô: {str(e)[:200]}")
+        robot.state = "error"
+        robot.message = str(e)[:200]
     finally:
         robot.finished_at = datetime.now(timezone.utc)
         if robot.state == "running":
@@ -322,10 +317,11 @@ CARD_SELECTOR = (
 async def _login_johndrop(page, username: str, password: str) -> bool:
     """Login on JohnDrop. Returns True on success."""
     await add_log("info", "Abrindo página de login JohnDrop...")
-    await page.goto(JOHNDROP_LOGIN_URL, wait_until="networkidle", timeout=60000)
+    await page.goto(JOHNDROP_LOGIN_URL, wait_until="domcontentloaded", timeout=60000)
+    await page.wait_for_timeout(1500)
     await page.fill('input[type="email"], input[name="email"]', username)
     await page.fill('input[type="password"], input[name="password"]', password)
-    async with page.expect_navigation(wait_until="networkidle", timeout=60000):
+    async with page.expect_navigation(wait_until="domcontentloaded", timeout=60000):
         await page.click('button[type="submit"]')
     if "login" in page.url.lower():
         await add_log("error", "Falha no login JohnDrop — verifique credenciais")
@@ -383,13 +379,15 @@ async def _open_catalog(page) -> None:
             )
             if search_btn:
                 await search_btn.click()
-                await page.wait_for_load_state("networkidle", timeout=30000)
+                await page.wait_for_load_state("domcontentloaded", timeout=15000)
+                await page.wait_for_timeout(1500)
                 await add_log("info", "Botão de busca (lupa) clicado")
     except Exception as e:
         await add_log("warning", f"Falha ao aplicar filtro via UI ({str(e)[:120]}). Usando URL.")
 
     if not applied_via_ui:
-        await page.goto(JOHNDROP_CATALOG_URL, wait_until="networkidle", timeout=60000)
+        await page.goto(JOHNDROP_CATALOG_URL, wait_until="domcontentloaded", timeout=60000)
+        await page.wait_for_timeout(1500)
 
     # Wait for product cards to render
     try:
@@ -911,7 +909,7 @@ async def _process_one_product(page, dry_run: bool, seen_skus: set) -> bool:
         return False
 
     try:
-        async with page.expect_navigation(wait_until="networkidle", timeout=60000):
+        async with page.expect_navigation(wait_until="domcontentloaded", timeout=60000):
             await chosen.click()
     except Exception as e:
         await add_log("error", f"Erro ao abrir produto: {e}")
