@@ -81,8 +81,8 @@ async def _llm_pick_best_match(
         return None
     try:
         import os
-        from emergentintegrations.llm.chat import LlmChat, UserMessage
-        key = os.environ.get("EMERGENT_LLM_KEY", "")
+        from ai_client import LlmChat, UserMessage, has_text_ai
+        key = has_text_ai()
         if not key:
             return {"id": shortlist[0].get("id"), "name": shortlist[0].get("name"),
                     "confidence": 0.5, "reason": "fallback (no LLM key)"}
@@ -100,7 +100,7 @@ async def _llm_pick_best_match(
             "Se nenhum for adequado responda: 0|0.0"
         )
         chat = LlmChat(
-            api_key=key, session_id=f"catmap-{marketplace}",
+            session_id=f"catmap-{marketplace}",
             system_message="Você é um especialista em taxonomia de e-commerce.",
         ).with_model("anthropic", "claude-haiku-4-5-20251001")
         reply = await chat.send_message(UserMessage(text=prompt))
@@ -594,8 +594,8 @@ async def _llm_pick_from_existing(
 
     try:
         import os
-        from emergentintegrations.llm.chat import LlmChat, UserMessage
-        key = os.environ.get("EMERGENT_LLM_KEY", "")
+        from ai_client import LlmChat, UserMessage, has_text_ai
+        key = has_text_ai()
         if not key:
             return None  # sem LLM não vale arriscar match por overlap
 
@@ -622,7 +622,7 @@ async def _llm_pick_from_existing(
             f"Ex: 5|0.85"
         )
         chat = LlmChat(
-            api_key=key, session_id=f"catmap-sem-{loja_name}",
+            session_id=f"catmap-sem-{loja_name}",
             system_message=(
                 "Você é especialista em taxonomia de e-commerce. Você entende "
                 "que barbeadores, aparadores de pelo, secadores de cabelo pertencem "

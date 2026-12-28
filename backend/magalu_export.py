@@ -22,7 +22,7 @@ from xml.sax.saxutils import escape
 import zipfile
 import xml.etree.ElementTree as ET
 
-from emergentintegrations.llm.chat import LlmChat, UserMessage
+from ai_client import LlmChat, UserMessage, has_text_ai
 from fastapi import APIRouter, HTTPException
 from fastapi.responses import StreamingResponse
 from openpyxl import load_workbook
@@ -287,8 +287,7 @@ def _regulatory_defaults(text: str) -> tuple[dict, list[str]]:
 
 
 async def _ai_enhance(product: dict, raw_text: str) -> dict:
-    api_key = os.environ.get("EMERGENT_LLM_KEY")
-    if not api_key or len(raw_text) < 40:
+    if not has_text_ai() or len(raw_text) < 40:
         return {}
     system = (
         "Você preenche dados comerciais para uma planilha de cadastro do marketplace Magazine Luiza. "
@@ -317,7 +316,6 @@ async def _ai_enhance(product: dict, raw_text: str) -> dict:
     }
     try:
         chat = LlmChat(
-            api_key=api_key,
             session_id=f"magalu-{uuid.uuid4()}",
             system_message=system,
         ).with_model(LLM_PROVIDER, LLM_MODEL)

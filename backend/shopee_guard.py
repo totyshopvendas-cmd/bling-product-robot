@@ -33,7 +33,7 @@ from social_service import _dec, _enc
 
 router = APIRouter(prefix="/shopee", tags=["shopee"])
 
-APP_BASE_URL = os.environ["APP_BASE_URL"].rstrip("/")
+APP_BASE_URL = (os.environ.get("APP_BASE_URL") or "http://127.0.0.1:8000").rstrip("/")
 
 SHOPEE_API_BASE_URL = os.environ.get("SHOPEE_API_BASE_URL", "https://openplatform.shopee.com.br").rstrip("/")
 SHOPEE_REDIRECT_URI = f"{APP_BASE_URL}/api/shopee/callback"

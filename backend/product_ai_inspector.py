@@ -15,7 +15,7 @@ import uuid
 from typing import Optional
 
 import httpx
-from emergentintegrations.llm.chat import FileContentWithMimeType, LlmChat, UserMessage
+from ai_client import FileContentWithMimeType, LlmChat, UserMessage, has_text_ai
 
 
 LLM_PROVIDER = "openai"
@@ -59,8 +59,7 @@ async def _download_image(url: str) -> Optional[tuple[str, str]]:
 
 
 async def inspect_product_images(title: str, description: str, image_urls: list[str], max_images: int = 3) -> dict:
-    api_key = os.environ.get("EMERGENT_LLM_KEY")
-    if not api_key or not image_urls:
+    if not has_text_ai() or not image_urls:
         return {"ok": False, "reason": "no_key_or_images"}
 
     files = []
@@ -99,7 +98,6 @@ async def inspect_product_images(title: str, description: str, image_urls: list[
     }
     try:
         chat = LlmChat(
-            api_key=api_key,
             session_id=f"product-image-{uuid.uuid4()}",
             system_message=system,
         ).with_model(LLM_PROVIDER, LLM_MODEL)

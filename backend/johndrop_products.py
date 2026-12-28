@@ -12,6 +12,10 @@ from typing import List, Optional
 
 if os.path.isdir("/pw-browsers") and not os.environ.get("PLAYWRIGHT_BROWSERS_PATH"):
     os.environ["PLAYWRIGHT_BROWSERS_PATH"] = "/pw-browsers"
+if not os.environ.get("PLAYWRIGHT_BROWSERS_PATH"):
+    os.environ["PLAYWRIGHT_BROWSERS_PATH"] = os.path.join(
+        os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "tools", "ms-playwright"
+    )
 
 from db import db
 from robot_service import add_log

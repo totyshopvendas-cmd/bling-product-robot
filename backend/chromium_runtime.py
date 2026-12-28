@@ -1,58 +1,112 @@
-"""Coordinate on-demand Chromium installation and launches; no supplier actions."""
+"""Coordinate on-demand Chromium installation and launches; no supplier actions.
+
+Funciona em Linux (containers) e Windows (PC local): o lock de instalação usa
+fcntl no Linux/macOS e msvcrt no Windows.
+"""
 import asyncio
 import errno
-import fcntl
 import os
-import signal
 import sys
 from contextlib import asynccontextmanager
 from pathlib import Path
 
+try:  # POSIX
+    import fcntl  # type: ignore
+except ImportError:  # Windows
+    fcntl = None
+
+try:  # Windows
+    import msvcrt  # type: ignore
+except ImportError:
+    msvcrt = None
+
 _install_task = None
+
+
+def browsers_path() -> str:
+    value = (os.environ.get("PLAYWRIGHT_BROWSERS_PATH") or "").strip()
+    if value:
+        return value
+    return str(Path(__file__).resolve().parent.parent / "tools" / "ms-playwright")
 
 
 def binary_ready(binary):
     if not binary:
         return False
     path = Path(binary)
-    return path.is_file() and os.access(path, os.X_OK) and (path.parent.parent / 'INSTALLATION_COMPLETE').is_file()
+    return path.is_file() and (path.parent.parent / "INSTALLATION_COMPLETE").is_file()
 
 
 def _lock_path():
-    return Path(os.environ['PLAYWRIGHT_BROWSERS_PATH']) / '.totyshop-chromium.lock'
+    return Path(browsers_path()) / ".totyshop-chromium.lock"
+
+
+def _try_lock(handle) -> bool:
+    """Tenta obter um lock exclusivo não-bloqueante no arquivo aberto."""
+    if fcntl is not None:
+        try:
+            fcntl.flock(handle, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            return True
+        except (BlockingIOError, OSError):
+            return False
+    if msvcrt is not None:
+        try:
+            handle.seek(0)
+            if not handle.read(1):
+                handle.write(b"0")
+                handle.flush()
+            handle.seek(0)
+            msvcrt.locking(handle.fileno(), msvcrt.LK_NBLCK, 1)
+            return True
+        except OSError:
+            return False
+    return True
+
+
+def _unlock(handle) -> None:
+    if fcntl is not None:
+        try:
+            fcntl.flock(handle, fcntl.LOCK_UN)
+        except OSError:
+            pass
+    elif msvcrt is not None:
+        try:
+            handle.seek(0)
+            msvcrt.locking(handle.fileno(), msvcrt.LK_UNLCK, 1)
+        except OSError:
+            pass
 
 
 def installation_in_progress():
     path = _lock_path()
     if not path.exists():
         return False
-    with path.open('r') as handle:
-        try:
-            fcntl.flock(handle, fcntl.LOCK_EX | fcntl.LOCK_NB)
-        except BlockingIOError:
+    try:
+        with path.open("r+b") as handle:
+            if _try_lock(handle):
+                _unlock(handle)
+                return False
             return True
-        fcntl.flock(handle, fcntl.LOCK_UN)
-    return False
+    except Exception:
+        return False
 
 
 @asynccontextmanager
 async def installation_guard():
     path = _lock_path()
     path.parent.mkdir(parents=True, exist_ok=True)
-    with path.open('a+') as handle:
+    with path.open("a+b") as handle:
         deadline = asyncio.get_running_loop().time() + 330
         while True:
-            try:
-                fcntl.flock(handle, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            if _try_lock(handle):
                 break
-            except BlockingIOError:
-                if asyncio.get_running_loop().time() >= deadline:
-                    raise RuntimeError('A preparação do Chromium ainda está em andamento; nenhuma captura foi iniciada.')
-                await asyncio.sleep(0.25)
+            if asyncio.get_running_loop().time() >= deadline:
+                raise RuntimeError("A preparação do Chromium ainda está em andamento; nenhuma captura foi iniciada.")
+            await asyncio.sleep(0.25)
         try:
             yield
         finally:
-            fcntl.flock(handle, fcntl.LOCK_UN)
+            _unlock(handle)
 
 
 def queue_installation(ensure):
@@ -68,47 +122,51 @@ async def ensure_installed(find_binary, expected_path, log):
             expected = expected_path()
             if binary_ready(expected or find_binary()):
                 return True
-            await log('warning', 'Preparando Chromium; a captura aguardará a instalação terminar.')
+            await log("warning", "Preparando Chromium; a captura aguardará a instalação terminar.")
+            env = {**os.environ, "PLAYWRIGHT_BROWSERS_PATH": browsers_path()}
+            kwargs = {}
+            if os.name == "nt":
+                kwargs["creationflags"] = getattr(asyncio.subprocess, "CREATE_NEW_PROCESS_GROUP", 0)
+            else:
+                kwargs["start_new_session"] = True
             proc = await asyncio.create_subprocess_exec(
-                sys.executable, '-m', 'playwright', 'install', 'chromium', '--only-shell',
-                env=dict(os.environ), stdout=asyncio.subprocess.PIPE,
-                stderr=asyncio.subprocess.PIPE, start_new_session=True,
+                sys.executable, "-m", "playwright", "install", "chromium",
+                env=env, stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE,
+                **kwargs,
             )
             try:
-                await asyncio.wait_for(proc.communicate(), timeout=300)
+                await asyncio.wait_for(proc.communicate(), timeout=600)
             finally:
                 if proc.returncode is None:
                     try:
-                        os.killpg(proc.pid, signal.SIGKILL)
-                    except ProcessLookupError:
+                        proc.kill()
+                    except Exception:
                         pass
-                    await proc.communicate()
+                    try:
+                        await proc.communicate()
+                    except Exception:
+                        pass
             if proc.returncode != 0 or not binary_ready(expected_path() or find_binary()):
-                raise RuntimeError('Instalação do Chromium não foi concluída; captura não iniciada.')
+                raise RuntimeError("Instalação do Chromium não foi concluída; captura não iniciada.")
             _cleanup_old_browsers(expected_path())
-            await log('success', 'Chromium preparado; captura liberada.')
+            await log("success", "Chromium preparado; captura liberada.")
             return True
     except Exception as exc:
-        await log('error', f'Falha ao preparar Chromium: {str(exc)[:180]}')
+        await log("error", f"Falha ao preparar Chromium: {str(exc)[:180]}")
         return False
 
 
 def _cleanup_old_browsers(keep_binary):
-    """Remove other installed chromium/chromium_headless_shell revisions so the
-    pod's ephemeral storage does not fill up with stale builds after a version
-    pin change (this previously caused pod evictions)."""
     if not keep_binary:
         return
     import shutil
-    base = Path(os.environ.get('PLAYWRIGHT_BROWSERS_PATH', '/pw-browsers'))
+    base = Path(browsers_path())
     keep_dir = Path(keep_binary).parent.parent.name
     try:
         for entry in base.iterdir():
-            if not entry.is_dir():
+            if not entry.is_dir() or entry.name == keep_dir:
                 continue
-            if entry.name == keep_dir:
-                continue
-            if entry.name.startswith('chromium-') or entry.name.startswith('chromium_headless_shell-'):
+            if entry.name.startswith("chromium-") or entry.name.startswith("chromium_headless_shell-"):
                 shutil.rmtree(entry, ignore_errors=True)
     except Exception:
         pass
@@ -117,17 +175,15 @@ def _cleanup_old_browsers(keep_binary):
 async def launch_chromium(playwright, **options):
     from johndrop_bot import _ensure_chromium_installed, _find_chromium_binary
     if not await _ensure_chromium_installed():
-        raise RuntimeError('Chromium não está pronto; nenhuma captura foi iniciada.')
-    # Protect the open/exec interval from our own installers. An external
-    # bootstrap writer can still be active, so retry ONLY the ETXTBSY launch.
+        raise RuntimeError("Chromium não está pronto; nenhuma captura foi iniciada.")
     async with installation_guard():
         for delay in (0, 0.5, 1, 2, 4, 8):
             if delay:
                 await asyncio.sleep(delay)
             try:
-                return await playwright.chromium.launch(**{**options, 'executable_path': _find_chromium_binary()})
+                return await playwright.chromium.launch(**{**options, "executable_path": _find_chromium_binary()})
             except Exception as exc:
-                if 'ETXTBSY' not in str(exc) and getattr(exc, 'errno', None) != errno.ETXTBSY:
+                if "ETXTBSY" not in str(exc) and getattr(exc, "errno", None) != errno.ETXTBSY:
                     raise
                 if delay == 8:
-                    raise RuntimeError('Chromium ainda está ocupado pela preparação; nenhuma captura foi iniciada.') from exc
+                    raise RuntimeError("Chromium ainda está ocupado pela preparação; nenhuma captura foi iniciada.") from exc

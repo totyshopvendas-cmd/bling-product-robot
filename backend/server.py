@@ -1,20 +1,31 @@
 """FastAPI server for TotyShop Automation."""
 import os
-os.environ.setdefault("PLAYWRIGHT_BROWSERS_PATH", "/pw-browsers")
-
 from typing import Optional
 import logging
 from pathlib import Path
 from datetime import datetime, timezone
 
-from fastapi import FastAPI, APIRouter, UploadFile, File, HTTPException, Body, Query
-from fastapi.responses import RedirectResponse
+from fastapi import FastAPI, APIRouter, UploadFile, File, HTTPException, Body, Query, Request
+from fastapi.responses import FileResponse, JSONResponse, RedirectResponse
+from fastapi.staticfiles import StaticFiles
 from starlette.middleware.cors import CORSMiddleware
 from dotenv import load_dotenv
 from pydantic import BaseModel
 
 ROOT_DIR = Path(__file__).parent
-load_dotenv(ROOT_DIR / ".env")
+PROJECT_ROOT = ROOT_DIR.parent
+# A raiz .env tem prioridade (compatível com a prévia original); backend/.env
+# completa valores ausentes. Uso local normal: tudo em backend/.env.
+load_dotenv(PROJECT_ROOT / ".env")
+load_dotenv(ROOT_DIR / ".env", override=False)
+
+# Chromium/Playwright fica dentro da pasta do projeto no uso local (Windows).
+_pw_path = (os.environ.get("PLAYWRIGHT_BROWSERS_PATH") or "").strip()
+if not _pw_path:
+    _pw_path = str(PROJECT_ROOT / "tools" / "ms-playwright")
+elif not os.path.isabs(_pw_path):
+    _pw_path = str((PROJECT_ROOT / _pw_path).resolve())
+os.environ["PLAYWRIGHT_BROWSERS_PATH"] = _pw_path
 
 from db import db, init_indexes
 from models import (
@@ -53,6 +64,7 @@ from bling_audit import router as bling_audit_router
 from variation_detector import router as variation_detector_router
 from export_audit import router as export_audit_router
 from product_exports import router as product_exports_router, initialize_exports
+import admin_service
 
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s - %(message)s")
@@ -65,6 +77,11 @@ api = APIRouter(prefix="/api")
 
 @app.on_event("shutdown")
 async def _shutdown() -> None:
+    try:
+        from db import stop_local_persistence
+        stop_local_persistence()
+    except Exception as e:
+        logger.warning(f"banco local (shutdown): {e}")
     # Processos filhos do Playwright podem travar o encerramento e impedir o
     # reload/restart de subir o novo servidor. Garante saída em até 5s.
     import threading
@@ -73,6 +90,13 @@ async def _shutdown() -> None:
 
 @app.on_event("startup")
 async def _startup() -> None:
+    try:
+        from db import start_local_persistence, local_db_info
+        start_local_persistence()
+        if local_db_info()["local_mode"]:
+            logger.info("Banco local (sem MongoDB): %s", local_db_info())
+    except Exception as e:
+        logger.warning(f"banco local: {e}")
     await initialize_exports()
     try:
         await init_indexes()
@@ -119,6 +143,14 @@ async def _startup() -> None:
 @api.get("/")
 async def root() -> dict:
     return {"app": "TotyShop Automation", "version": "0.1"}
+
+
+@app.get("/healthz", include_in_schema=False)
+async def healthz() -> JSONResponse:
+    return JSONResponse(
+        {"status": "ok", "service": "totyshop", "time": datetime.now(timezone.utc).isoformat()},
+        headers={"Cache-Control": "no-store"},
+    )
 
 
 @api.get("/system/chromium-status")
@@ -204,16 +236,33 @@ async def pricing_export():
 
 
 # ---------- Bling OAuth ----------
+def _public_base(request: Request, origin: Optional[str] = None) -> str:
+    if origin and origin.strip():
+        return origin.strip().rstrip("/")
+    env = (os.environ.get("APP_BASE_URL") or "").strip().rstrip("/")
+    if env:
+        return env
+    proto = request.headers.get("x-forwarded-proto") or request.url.scheme or "http"
+    host = request.headers.get("x-forwarded-host") or request.headers.get("host") or ""
+    host = host.split(",")[0].strip()
+    return f"{proto}://{host}".rstrip("/") if host else "http://127.0.0.1:8000"
+
+
 @api.get("/bling/authorize-url")
-async def bling_authorize_url(next: str = "/configuracoes") -> dict:
-    return {"url": bling_service.build_authorize_url(next)}
+async def bling_authorize_url(request: Request, next: str = "/configuracoes", origin: str | None = None) -> dict:
+    return {"url": await bling_service.build_authorize_url(next, _public_base(request, origin))}
+
+
+@api.get("/bling/oauth-config")
+async def bling_oauth_config(request: Request, origin: str | None = None) -> dict:
+    return await bling_service.oauth_config(_public_base(request, origin))
 
 
 @api.get("/bling/callback")
 async def bling_callback(
     code: str | None = None, state: str | None = None, error: str | None = None
 ) -> RedirectResponse:
-    app_base = os.environ["APP_BASE_URL"]
+    app_base = (os.environ.get("APP_BASE_URL") or "http://127.0.0.1:8000").rstrip("/")
     if error:
         return RedirectResponse(f"{app_base}/configuracoes?bling_error={error}")
     if not code or not state:
@@ -238,6 +287,21 @@ async def bling_status() -> dict:
 @api.get("/bling/credentials-check")
 async def bling_credentials_check() -> dict:
     return await bling_service.check_client_credentials()
+
+
+@api.get("/bling/ping")
+async def bling_ping() -> dict:
+    return await bling_service.ping()
+
+
+class BlingAppCreds(BaseModel):
+    client_id: str
+    client_secret: str = ""
+
+
+@api.post("/settings/bling-app")
+async def set_bling_app_creds(creds: BlingAppCreds) -> dict:
+    return await bling_service.save_bling_app_creds(creds.client_id, creds.client_secret)
 
 
 @api.post("/bling/disconnect")
@@ -917,12 +981,50 @@ api.include_router(bling_audit_router)
 api.include_router(variation_detector_router)
 api.include_router(export_audit_router)
 api.include_router(product_exports_router)
+# Recursos de app próprio: login opcional (APP_PASSWORD), chaves de IA e backup.
+admin_service.setup(app, api)
 app.include_router(api)
 
 app.add_middleware(
     CORSMiddleware,
-    allow_credentials=True,
-    allow_origins=os.environ.get("CORS_ORIGINS", "*").split(","),
+    allow_credentials=False,
+    allow_origins=[o.strip() for o in os.environ.get("CORS_ORIGINS", "*").split(",") if o.strip()],
     allow_methods=["*"],
     allow_headers=["*"],
 )
+
+# ---------- Frontend React buildado servido pelo próprio FastAPI ----------
+FRONTEND_BUILD = Path(os.environ.get("FRONTEND_BUILD") or (PROJECT_ROOT / "frontend" / "build"))
+_STATIC_DIR = FRONTEND_BUILD / "static"
+if _STATIC_DIR.is_dir():
+    app.mount("/static", StaticFiles(directory=_STATIC_DIR), name="frontend-static")
+
+
+def _index_html() -> FileResponse:
+    index = FRONTEND_BUILD / "index.html"
+    if not index.exists():
+        raise HTTPException(404, "frontend não compilado — rode INICIAR_TOTYSHOP.bat novamente")
+    return FileResponse(
+        index,
+        media_type="text/html; charset=utf-8",
+        headers={"Cache-Control": "no-store"},
+    )
+
+
+@app.get("/")
+async def spa_root():
+    return _index_html()
+
+
+@app.get("/{full_path:path}")
+async def spa_fallback(full_path: str):
+    """Serve o build do React para o painel funcionar em um único endereço local."""
+    if full_path.startswith("api/"):
+        raise HTTPException(404, "Not Found")
+    if not FRONTEND_BUILD.exists():
+        raise HTTPException(404, "frontend não compilado")
+    candidate = (FRONTEND_BUILD / full_path).resolve()
+    build_root = FRONTEND_BUILD.resolve()
+    if str(candidate).startswith(str(build_root)) and candidate.is_file():
+        return FileResponse(candidate)
+    return _index_html()

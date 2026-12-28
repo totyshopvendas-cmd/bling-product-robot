@@ -87,3 +87,17 @@ credentials.json
 *.key
 .credentials
 frontend/node_modules/.cache/default-development/0.pack
+
+# --- Uso local (Windows) ---
+!backend/.env.example
+!frontend/.env.example
+backend/.secrets/
+backend/data/
+backend/.venv/
+backend/exports/
+tools/
+data/db/
+data/*.log
+frontend/build/.stamp-*
+*.pyc
+__pycache__/

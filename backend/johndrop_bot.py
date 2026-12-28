@@ -8,10 +8,16 @@ Designed to fail gracefully if Playwright/Chromium is not installed.
 import asyncio
 import os
 import re
+import sys
 
-# Use shared browser cache if container has one (Emergent provides /pw-browsers)
+# Cache local do Chromium: usa PLAYWRIGHT_BROWSERS_PATH (definido no .env/.bat)
+# ou, por padrão, a pasta tools/ms-playwright dentro do projeto.
 if os.path.isdir("/pw-browsers") and not os.environ.get("PLAYWRIGHT_BROWSERS_PATH"):
     os.environ["PLAYWRIGHT_BROWSERS_PATH"] = "/pw-browsers"
+if not os.environ.get("PLAYWRIGHT_BROWSERS_PATH"):
+    os.environ["PLAYWRIGHT_BROWSERS_PATH"] = os.path.join(
+        os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "tools", "ms-playwright"
+    )
 
 from datetime import datetime, timezone
 from typing import Optional, Tuple
@@ -59,7 +65,7 @@ def _expected_chromium_version() -> Optional[str]:
     try:
         r = subprocess.run(
             [sys.executable, "-m", "playwright", "install", "chromium", "--dry-run"],
-            env={**os.environ, "PLAYWRIGHT_BROWSERS_PATH": "/pw-browsers"},
+            env={**os.environ, "PLAYWRIGHT_BROWSERS_PATH": os.environ.get("PLAYWRIGHT_BROWSERS_PATH") or os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "tools", "ms-playwright")},
             capture_output=True, text=True, timeout=20,
         )
         for line in (r.stdout or "").splitlines():
@@ -74,29 +80,58 @@ def _expected_chromium_version() -> Optional[str]:
     return None
 
 
+def _browser_platform_dirs() -> tuple:
+    """Subpastas possíveis do Chromium conforme o sistema operacional."""
+    if os.name == "nt":
+        return (
+            ("chrome-win", "headless_shell.exe"),
+            ("chrome-win64", "headless_shell.exe"),
+            ("chrome-win", "chrome.exe"),
+            ("chrome-win64", "chrome.exe"),
+        )
+    if sys.platform == "darwin":
+        return (
+            ("chrome-mac", "headless_shell"),
+            ("chrome-mac", "Chromium"),
+            ("chrome-mac-arm64", "Chromium"),
+        )
+    return (
+        ("chrome-linux", "headless_shell"),
+        ("chrome-linux64", "headless_shell"),
+        ("chrome-linux", "chrome"),
+        ("chrome-linux64", "chrome"),
+    )
+
+
 def _expected_chromium_path() -> Optional[str]:
     """Return the exact headless_shell path the current Playwright version expects."""
     version = _expected_chromium_version()
     if not version:
         return None
-    base = os.environ.get("PLAYWRIGHT_BROWSERS_PATH", "/pw-browsers")
-    return os.path.join(base, f"chromium_headless_shell-{version}", "chrome-linux", "headless_shell")
+    base = os.environ.get("PLAYWRIGHT_BROWSERS_PATH") or os.path.join(
+        os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "tools", "ms-playwright"
+    )
+    for subdir, exe in _browser_platform_dirs():
+        candidate = os.path.join(base, f"chromium_headless_shell-{version}", subdir, exe)
+        if os.path.isfile(candidate):
+            return candidate
+    subdir, exe = _browser_platform_dirs()[0]
+    return os.path.join(base, f"chromium_headless_shell-{version}", subdir, exe)
 
 
 def _find_chromium_binary() -> Optional[str]:
-    """Locate a usable chromium binary. Preference order:
-       1. The EXACT path the current Playwright version expects (ground truth).
-       2. Glob fallback for any installed version (covers edge cases)."""
+    """Locate a usable chromium binary for Linux, Windows or macOS."""
     expected = _expected_chromium_path()
     if expected and os.path.isfile(expected):
         return expected
     import glob
-    base = os.environ.get("PLAYWRIGHT_BROWSERS_PATH", "/pw-browsers")
-    patterns = [
-        os.path.join(base, "chromium_headless_shell-*/chrome-linux/headless_shell"),
-        os.path.join(base, "chromium-*/chrome-linux/headless_shell"),
-        os.path.join(base, "chromium-*/chrome-linux/chrome"),
-    ]
+    base = os.environ.get("PLAYWRIGHT_BROWSERS_PATH") or os.path.join(
+        os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "tools", "ms-playwright"
+    )
+    patterns = []
+    for subdir, exe in _browser_platform_dirs():
+        patterns.append(os.path.join(base, "chromium_headless_shell-*", subdir, exe))
+        patterns.append(os.path.join(base, "chromium-*", subdir, exe))
     for pat in patterns:
         for m in glob.glob(pat):
             if os.path.isfile(m):
@@ -122,7 +157,9 @@ def chromium_status() -> dict:
         "path": found,
         "expected": expected,
         "matches_expected": bool(expected) and bool(found) and (found == expected),
-        "browsers_path": os.environ.get("PLAYWRIGHT_BROWSERS_PATH", "/pw-browsers"),
+        "browsers_path": os.environ.get("PLAYWRIGHT_BROWSERS_PATH") or os.path.join(
+            os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "tools", "ms-playwright"
+        ),
     }
 
 
@@ -992,8 +1029,8 @@ async def _run_playwright(username: str, password: str, max_products: int, dry_r
                 if robot.llm_budget_exhausted:
                     await add_log(
                         "warning",
-                        "🛑 Saldo da Universal Key esgotado — robô parado para evitar gastos extras. "
-                        "Recarregue em Profile → Universal Key e use 'Enriquecer em Lote' para reprocessar.",
+                        "🛑 Saldo/limite da chave de IA esgotado — robô parado para evitar gastos extras. "
+                        "Verifique o provedor em Configurações → Inteligência Artificial e use 'Enriquecer em Lote' para reprocessar.",
                     )
                     break
                 if not await _process_one_product(page, dry_run, seen_skus):
