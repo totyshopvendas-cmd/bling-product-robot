@@ -98,20 +98,27 @@ set "MONGO_URL=%MONGO_URL_LOCAL%"
 
 rem  6) Painel (React build)
 rem ---------------------------------------------------------------
-if not exist "frontend\node_modules" (
+if exist "frontend\build\index.html" goto afterbuild
+
+if not exist "frontend\node_modules\@craco\craco\bin\craco.js" (
   echo Instalando dependencias do painel - so na primeira vez...
   pushd frontend
-  call npm install --legacy-peer-deps --no-audit --no-fund
+  call npm install --legacy-peer-deps --include=dev --no-audit --no-fund
+  if errorlevel 1 (
+    echo.
+    echo ERRO ao instalar dependencias do painel. Verifique sua internet e tente novamente.
+    pause
+    exit /b 1
+  )
   popd
 )
 
-if exist "frontend\build\index.html" if exist "frontend\build\.stamp-local-v1" goto afterbuild
 echo Montando o painel...
 pushd frontend
 set CI=false
 set DISABLE_ESLINT_PLUGIN=true
 set GENERATE_SOURCEMAP=false
-call npm run build
+call node node_modules\@craco\craco\bin\craco.js build
 popd
 if not exist "frontend\build\index.html" (
   echo.
