@@ -97,3 +97,23 @@ def test_queue_reports_waiting_ai_separately_from_completed_items():
 
     queue = asyncio.run(run())
     assert queue["summary"]["waiting_ai"] >= 1
+
+
+def test_short_description_is_not_truncated(monkeypatch):
+    """Long supplier descriptions must keep their full reformatted text."""
+    import bling_enrichment
+
+    long_text = "<b>Características:</b>\n\n" + ("Texto técnico do fornecedor. " * 120)
+    seen = {}
+
+    async def fake_llm_call(system, user_prompt, max_tokens=None):
+        seen["max_tokens"] = max_tokens
+        return long_text
+
+    monkeypatch.setattr(bling_enrichment, "_llm_call", fake_llm_call)
+
+    result = asyncio.run(bling_enrichment.generate_short_description("Produto", "Descrição original"))
+
+    assert result == long_text.strip()
+    assert len(result) > 2000
+    assert seen["max_tokens"] == 8192

@@ -732,13 +732,15 @@ async def _find_supplier_id(supplier_name: str = "JONH VARIEDADES") -> Optional[
     return None
 
 
-async def _llm_call(system: str, user_prompt: str) -> str:
+async def _llm_call(system: str, user_prompt: str, max_tokens: Optional[int] = None) -> str:
     if not has_text_ai():
         raise RuntimeError("Nenhuma chave de IA configurada (Configurações → Inteligência Artificial)")
     chat = LlmChat(
         session_id=f"bling-enrich-{uuid.uuid4()}",
         system_message=system,
     ).with_model(LLM_PROVIDER, LLM_MODEL)
+    if max_tokens:
+        chat = chat.with_params(max_tokens=max_tokens)
     response = await chat.send_message(UserMessage(text=user_prompt))
     return str(response).strip().strip('"').strip("'")
 
@@ -750,10 +752,13 @@ async def generate_short_description(raw_title: str, raw_description: str) -> st
         "Gere a descrição curta seguindo TODAS as regras do sistema. "
         "LEMBRE: separe os 3 a 5 parágrafos com duas quebras de linha (uma linha em branco entre eles)."
     )
-    text = await _llm_call(SHORT_DESC_SYSTEM, user)
+    # A descrição curta deve ser uma reformatação fiel do texto do fornecedor.
+    # Não truncar o resultado (o corte em 2000 chars removia o final da
+    # descrição) e reservar tokens suficientes para descrições longas.
+    text = await _llm_call(SHORT_DESC_SYSTEM, user, max_tokens=8192)
     text = _sanitize(text, preserve_newlines=True)
     text = _strip_emojis_and_special(text)
-    return text[:2000]
+    return text
 
 
 def _plain_description_text(value: str) -> str:

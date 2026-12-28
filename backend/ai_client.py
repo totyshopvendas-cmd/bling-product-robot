@@ -344,8 +344,13 @@ async def _gemini_text(model, system, history, msg, params) -> str:
     body: Dict[str, Any] = {"contents": contents}
     if system:
         body["systemInstruction"] = {"parts": [{"text": system}]}
+    generation_config: Dict[str, Any] = {}
     if "temperature" in params:
-        body["generationConfig"] = {"temperature": params["temperature"]}
+        generation_config["temperature"] = params["temperature"]
+    if "max_tokens" in params:
+        generation_config["maxOutputTokens"] = int(params["max_tokens"])
+    if generation_config:
+        body["generationConfig"] = generation_config
     data = await _gemini_call(model, body)
     out = []
     for cand in data.get("candidates", [])[:1]:
