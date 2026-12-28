@@ -79,15 +79,24 @@ if not exist "backend\.venv\.req-ok-local-v1" (
 
 set "PLAYWRIGHT_BROWSERS_PATH=%ROOT%tools\ms-playwright"
 if not exist "%PLAYWRIGHT_BROWSERS_PATH%" mkdir "%PLAYWRIGHT_BROWSERS_PATH%"
-dir /b "%PLAYWRIGHT_BROWSERS_PATH%\chromium*" >nul 2>&1
-if errorlevel 1 (
-  echo Baixando o navegador do robo ^(Chromium^) - so na primeira vez...
-  python -m playwright install chromium
-  if errorlevel 1 (
-    echo Aviso: nao consegui baixar o Chromium agora. O painel abre, mas o robo pode pedir para tentar de novo.
-  )
+set "SYS_BROWSER="
+if exist "%ProgramFiles(x86)%\Microsoft\Edge\Application\msedge.exe" set "SYS_BROWSER=1"
+if exist "%ProgramFiles%\Microsoft\Edge\Application\msedge.exe" set "SYS_BROWSER=1"
+if exist "%ProgramFiles%\Google\Chrome\Application\chrome.exe" set "SYS_BROWSER=1"
+if exist "%LOCALAPPDATA%\Google\Chrome\Application\chrome.exe" set "SYS_BROWSER=1"
+if defined SYS_BROWSER (
+  echo Navegador do Windows ^(Edge/Chrome^) detectado: robo pronto para usar.
 ) else (
-  echo Navegador do robo ja instalado.
+  dir /b "%PLAYWRIGHT_BROWSERS_PATH%\chromium*" >nul 2>&1
+  if errorlevel 1 (
+    echo Baixando o navegador do robo ^(Chromium^) - so na primeira vez...
+    python -m playwright install chromium
+    if errorlevel 1 (
+      echo Aviso: nao consegui baixar o Chromium agora. O painel abre, mas o robo pode pedir para tentar de novo.
+    )
+  ) else (
+    echo Navegador do robo ja instalado.
+  )
 )
 
 rem ---------------------------------------------------------------

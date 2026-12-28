@@ -34,7 +34,13 @@ def binary_ready(binary):
     if not binary:
         return False
     path = Path(binary)
-    return path.is_file() and (path.parent.parent / "INSTALLATION_COMPLETE").is_file()
+    if not path.is_file():
+        return False
+    if (path.parent.parent / "INSTALLATION_COMPLETE").is_file():
+        return True
+    # Navegadores já instalados no Windows (Edge/Chrome) não têm o marcador
+    # do Playwright, mas funcionam normalmente com executable_path.
+    return "ms-playwright" not in str(path).replace("\\", "/").lower()
 
 
 def _lock_path():
@@ -120,7 +126,7 @@ async def ensure_installed(find_binary, expected_path, log):
     try:
         async with installation_guard():
             expected = expected_path()
-            if binary_ready(expected or find_binary()):
+            if binary_ready(find_binary() or expected):
                 return True
             await log("warning", "Preparando Chromium; a captura aguardará a instalação terminar.")
             env = {**os.environ, "PLAYWRIGHT_BROWSERS_PATH": browsers_path()}
@@ -146,7 +152,7 @@ async def ensure_installed(find_binary, expected_path, log):
                         await proc.communicate()
                     except Exception:
                         pass
-            if proc.returncode != 0 or not binary_ready(expected_path() or find_binary()):
+            if proc.returncode != 0 or not binary_ready(find_binary() or expected_path()):
                 raise RuntimeError("Instalação do Chromium não foi concluída; captura não iniciada.")
             _cleanup_old_browsers(expected_path())
             await log("success", "Chromium preparado; captura liberada.")

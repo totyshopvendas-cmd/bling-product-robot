@@ -119,8 +119,34 @@ def _expected_chromium_path() -> Optional[str]:
     return os.path.join(base, f"chromium_headless_shell-{version}", subdir, exe)
 
 
+def _system_browser_binary() -> Optional[str]:
+    """No Windows, usa Edge ou Chrome já instalados (evita baixar o Chromium)."""
+    if os.name != "nt":
+        return None
+    bases = [
+        os.environ.get("PROGRAMFILES", r"C:\Program Files"),
+        os.environ.get("PROGRAMFILES(X86)", r"C:\Program Files (x86)"),
+        os.environ.get("LOCALAPPDATA", ""),
+    ]
+    rels = [
+        r"Microsoft\Edge\Application\msedge.exe",
+        r"Google\Chrome\Application\chrome.exe",
+    ]
+    for base in bases:
+        if not base:
+            continue
+        for rel in rels:
+            candidate = os.path.join(base, rel)
+            if os.path.isfile(candidate):
+                return candidate
+    return None
+
+
 def _find_chromium_binary() -> Optional[str]:
     """Locate a usable chromium binary for Linux, Windows or macOS."""
+    system = _system_browser_binary()
+    if system:
+        return system
     expected = _expected_chromium_path()
     if expected and os.path.isfile(expected):
         return expected
@@ -152,7 +178,7 @@ def chromium_status() -> dict:
     found = _find_chromium_binary()
     installing = installation_in_progress()
     return {
-        "installed": binary_ready(expected or found) and not installing,
+        "installed": binary_ready(found or expected) and not installing,
         "installing": installing,
         "path": found,
         "expected": expected,
