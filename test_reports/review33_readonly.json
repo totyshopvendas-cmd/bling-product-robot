@@ -1,0 +1,471 @@
+{
+  "historical_counts": {
+    "dropper_runs": {
+      "actual": 17,
+      "expected": 17,
+      "match": true
+    },
+    "dropper_products": {
+      "actual": 26,
+      "expected": 26,
+      "match": true
+    },
+    "dropper_captures": {
+      "actual": 6,
+      "expected": 6,
+      "match": true
+    },
+    "dropper_access": {
+      "actual": 1,
+      "expected": 1,
+      "match": true
+    },
+    "dropper_content": {
+      "actual": 11,
+      "expected": 11,
+      "match": true
+    },
+    "dropper_before_changes": {
+      "actual": 95,
+      "expected": 95,
+      "match": true
+    }
+  },
+  "products": {
+    "R36S": {
+      "raw_exists": true,
+      "description_length": 1795,
+      "plan_status": "ready",
+      "analysis": {
+        "ok": true,
+        "should_create_any": true,
+        "summary": "Criar variações em: Cor.",
+        "axes": [
+          {
+            "axis": "Cor",
+            "should_create": true,
+            "blocked": false,
+            "block_scope": "none",
+            "block_reason": "",
+            "decision_reason": "Criar Cor: 3 opções escolhíveis listadas.",
+            "options": [
+              {
+                "value": "Branco",
+                "stock": null,
+                "stock_status": "unknown",
+                "evidence": "Branco"
+              },
+              {
+                "value": "Roxo Transparente",
+                "stock": null,
+                "stock_status": "unknown",
+                "evidence": "Roxo Transparente"
+              },
+              {
+                "value": "Preto Transparente",
+                "stock": null,
+                "stock_status": "unknown",
+                "evidence": "Preto Transparente"
+              }
+            ],
+            "ignored": []
+          },
+          {
+            "axis": "Tamanho",
+            "should_create": false,
+            "blocked": false,
+            "block_scope": "none",
+            "block_reason": "",
+            "decision_reason": "Não criar Tamanho: nenhuma lista clara de 2+ opções escolhíveis.",
+            "options": [],
+            "ignored": []
+          },
+          {
+            "axis": "Modelo",
+            "should_create": false,
+            "blocked": false,
+            "block_scope": "none",
+            "block_reason": "",
+            "decision_reason": "Não criar Modelo: nenhuma lista clara de 2+ opções escolhíveis.",
+            "options": [],
+            "ignored": [
+              "R36S Professional: parece SKU/código, não variação"
+            ]
+          },
+          {
+            "axis": "Medida",
+            "should_create": false,
+            "blocked": false,
+            "block_scope": "none",
+            "block_reason": "",
+            "decision_reason": "Não criar Medida: nenhuma lista clara de 2+ opções escolhíveis.",
+            "options": [],
+            "ignored": []
+          }
+        ],
+        "blockers": []
+      }
+    },
+    "AL-8297": {
+      "raw_exists": true,
+      "description_length": 1557,
+      "plan_status": "ready",
+      "analysis": {
+        "ok": true,
+        "should_create_any": true,
+        "summary": "Criar variações em: Cor.",
+        "axes": [
+          {
+            "axis": "Cor",
+            "should_create": true,
+            "blocked": false,
+            "block_scope": "none",
+            "block_reason": "",
+            "decision_reason": "Criar Cor: 6 opções escolhíveis listadas.",
+            "options": [
+              {
+                "value": "Preto",
+                "stock": null,
+                "stock_status": "unknown",
+                "evidence": "Preto"
+              },
+              {
+                "value": "Azul",
+                "stock": null,
+                "stock_status": "unknown",
+                "evidence": "Azul"
+              },
+              {
+                "value": "Ciano",
+                "stock": null,
+                "stock_status": "unknown",
+                "evidence": "Ciano"
+              },
+              {
+                "value": "Verde",
+                "stock": null,
+                "stock_status": "unknown",
+                "evidence": "Verde"
+              },
+              {
+                "value": "Rosa",
+                "stock": null,
+                "stock_status": "unknown",
+                "evidence": "Rosa"
+              },
+              {
+                "value": "Laranja",
+                "stock": null,
+                "stock_status": "unknown",
+                "evidence": "Laranja"
+              }
+            ],
+            "ignored": []
+          },
+          {
+            "axis": "Tamanho",
+            "should_create": false,
+            "blocked": false,
+            "block_scope": "none",
+            "block_reason": "",
+            "decision_reason": "Não criar Tamanho: nenhuma lista clara de 2+ opções escolhíveis.",
+            "options": [],
+            "ignored": []
+          },
+          {
+            "axis": "Modelo",
+            "should_create": false,
+            "blocked": false,
+            "block_scope": "none",
+            "block_reason": "",
+            "decision_reason": "Não criar Modelo: nenhuma lista clara de 2+ opções escolhíveis.",
+            "options": [],
+            "ignored": []
+          },
+          {
+            "axis": "Medida",
+            "should_create": false,
+            "blocked": false,
+            "block_scope": "none",
+            "block_reason": "",
+            "decision_reason": "Não criar Medida: nenhuma lista clara de 2+ opções escolhíveis.",
+            "options": [],
+            "ignored": []
+          }
+        ],
+        "blockers": []
+      }
+    },
+    "CELL-11068LR44": {
+      "raw_exists": true,
+      "description_length": 1020,
+      "plan_status": "no_variations",
+      "analysis": {
+        "ok": true,
+        "should_create_any": false,
+        "summary": "Não criar variações com as regras atuais.",
+        "axes": [
+          {
+            "axis": "Cor",
+            "should_create": false,
+            "blocked": false,
+            "block_scope": "none",
+            "block_reason": "",
+            "decision_reason": "Não criar Cor: nenhuma lista clara de 2+ opções escolhíveis.",
+            "options": [],
+            "ignored": []
+          },
+          {
+            "axis": "Tamanho",
+            "should_create": false,
+            "blocked": false,
+            "block_scope": "none",
+            "block_reason": "",
+            "decision_reason": "Não criar Tamanho: nenhuma lista clara de 2+ opções escolhíveis.",
+            "options": [],
+            "ignored": []
+          },
+          {
+            "axis": "Modelo",
+            "should_create": false,
+            "blocked": false,
+            "block_scope": "none",
+            "block_reason": "",
+            "decision_reason": "Não criar Modelo: nenhuma lista clara de 2+ opções escolhíveis.",
+            "options": [],
+            "ignored": [
+              "CELL-11068: parece SKU/código, não variação"
+            ]
+          },
+          {
+            "axis": "Medida",
+            "should_create": false,
+            "blocked": false,
+            "block_scope": "none",
+            "block_reason": "",
+            "decision_reason": "Não criar Medida: nenhuma lista clara de 2+ opções escolhíveis.",
+            "options": [],
+            "ignored": []
+          }
+        ],
+        "blockers": []
+      }
+    },
+    "B125A-P18Sortido": {
+      "raw_exists": true,
+      "description_length": 1594,
+      "plan_status": "no_variations",
+      "analysis": {
+        "ok": true,
+        "should_create_any": false,
+        "summary": "Não criar variações com as regras atuais.",
+        "axes": [
+          {
+            "axis": "Cor",
+            "should_create": false,
+            "blocked": true,
+            "block_scope": "axis",
+            "block_reason": "sortido/sortida no código do produto",
+            "decision_reason": "Não criar Cor: sortido/sortida no código do produto.",
+            "options": [
+              {
+                "value": "Preto",
+                "stock": null,
+                "stock_status": "unknown",
+                "evidence": "Preto"
+              },
+              {
+                "value": "Branco",
+                "stock": null,
+                "stock_status": "unknown",
+                "evidence": "Branco"
+              },
+              {
+                "value": "Vermelho",
+                "stock": null,
+                "stock_status": "unknown",
+                "evidence": "Vermelho"
+              },
+              {
+                "value": "Azul",
+                "stock": null,
+                "stock_status": "unknown",
+                "evidence": "Azul"
+              },
+              {
+                "value": "Rosa",
+                "stock": null,
+                "stock_status": "unknown",
+                "evidence": "Rosa"
+              },
+              {
+                "value": "Roxo",
+                "stock": null,
+                "stock_status": "unknown",
+                "evidence": "Roxo"
+              },
+              {
+                "value": "Verde",
+                "stock": null,
+                "stock_status": "unknown",
+                "evidence": "Verde"
+              },
+              {
+                "value": "Laranja",
+                "stock": null,
+                "stock_status": "unknown",
+                "evidence": "Laranja"
+              }
+            ],
+            "ignored": [
+              "As cores são enviadas aleatoriamente conforme disponibilidade em estoque: frase longa/descritiva",
+              "As cores são enviadas aleatoriamente conforme disponibilidade em estoque: frase longa/descritiva"
+            ]
+          },
+          {
+            "axis": "Tamanho",
+            "should_create": false,
+            "blocked": true,
+            "block_scope": "axis",
+            "block_reason": "sortido/sortida no código do produto",
+            "decision_reason": "Não criar Tamanho: sortido/sortida no código do produto.",
+            "options": [],
+            "ignored": []
+          },
+          {
+            "axis": "Modelo",
+            "should_create": false,
+            "blocked": true,
+            "block_scope": "axis",
+            "block_reason": "sortido/sortida no código do produto",
+            "decision_reason": "Não criar Modelo: sortido/sortida no código do produto.",
+            "options": [],
+            "ignored": []
+          },
+          {
+            "axis": "Medida",
+            "should_create": false,
+            "blocked": true,
+            "block_scope": "axis",
+            "block_reason": "sortido/sortida no código do produto",
+            "decision_reason": "Não criar Medida: sortido/sortida no código do produto.",
+            "options": [],
+            "ignored": []
+          }
+        ],
+        "blockers": [
+          {
+            "axis": "Cor",
+            "scope": "axis",
+            "reason": "envio conforme disponibilidade do estoque"
+          },
+          {
+            "axis": "Cor",
+            "scope": "axis",
+            "reason": "envio aleatório"
+          },
+          {
+            "axis": "Cor",
+            "scope": "axis",
+            "reason": "envio aleatório"
+          },
+          {
+            "axis": "Todos",
+            "scope": "all",
+            "reason": "sortido/sortida no código do produto"
+          }
+        ]
+      }
+    },
+    "KA-8705": {
+      "raw_exists": false,
+      "description_length": 0,
+      "plan_status": "review",
+      "analysis": {
+        "ok": true,
+        "should_create_any": false,
+        "summary": "Não criar variações com as regras atuais.",
+        "axes": [
+          {
+            "axis": "Cor",
+            "should_create": false,
+            "blocked": false,
+            "block_scope": "none",
+            "block_reason": "",
+            "decision_reason": "Não criar Cor: nenhuma lista clara de 2+ opções escolhíveis.",
+            "options": [],
+            "ignored": []
+          },
+          {
+            "axis": "Tamanho",
+            "should_create": false,
+            "blocked": false,
+            "block_scope": "none",
+            "block_reason": "",
+            "decision_reason": "Não criar Tamanho: nenhuma lista clara de 2+ opções escolhíveis.",
+            "options": [],
+            "ignored": []
+          },
+          {
+            "axis": "Modelo",
+            "should_create": false,
+            "blocked": false,
+            "block_scope": "none",
+            "block_reason": "",
+            "decision_reason": "Não criar Modelo: nenhuma lista clara de 2+ opções escolhíveis.",
+            "options": [],
+            "ignored": []
+          },
+          {
+            "axis": "Medida",
+            "should_create": false,
+            "blocked": false,
+            "block_scope": "none",
+            "block_reason": "",
+            "decision_reason": "Não criar Medida: nenhuma lista clara de 2+ opções escolhíveis.",
+            "options": [],
+            "ignored": []
+          }
+        ],
+        "blockers": []
+      }
+    }
+  },
+  "public_gets": {
+    "/api/": {
+      "status": 200,
+      "data": {
+        "app": "TotyShop Automation",
+        "version": "0.1"
+      }
+    },
+    "/api/trimpro/status": {
+      "status": 200,
+      "data": {
+        "configured": true,
+        "authenticated": false,
+        "execution_enabled": false,
+        "message": "Aguardando validação do acesso ao catálogo TRIMPRO.",
+        "checked_at": null
+      }
+    },
+    "/api/dropper/status": {
+      "status": 404,
+      "data": {
+        "detail": "Not Found"
+      }
+    },
+    "/api/dropper/products": {
+      "status": 404,
+      "data": {
+        "detail": "Not Found"
+      }
+    },
+    "/api/dropper/source-cache": {
+      "status": 404,
+      "data": {
+        "detail": "Not Found"
+      }
+    }
+  }
+}

@@ -48,7 +48,7 @@ import category_mapping
 import category_mapping_bot
 from shopee_guard import router as shopee_router
 from magalu_export import router as magalu_router
-from dropper_bot import router as dropper_router
+from supplier_audits import router as supplier_audits_router
 from bling_audit import router as bling_audit_router
 from variation_detector import router as variation_detector_router
 from export_audit import router as export_audit_router
@@ -912,7 +912,7 @@ api.include_router(diag_router)
 api.include_router(shopee_router)
 api.include_router(activity_center.router)
 api.include_router(magalu_router)
-api.include_router(dropper_router)
+api.include_router(supplier_audits_router)
 api.include_router(bling_audit_router)
 api.include_router(variation_detector_router)
 api.include_router(export_audit_router)

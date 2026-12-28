@@ -23,7 +23,7 @@ class ExportRequest(BaseModel):
     destinations: list[str] = Field(default_factory=list, max_length=500)
     all_stores: bool = False
     skus: list[str] = Field(default_factory=list, max_length=20)
-    source: Literal["all", "johndrop", "dropper"] = "all"
+    source: Literal["all", "johndrop"] = "all"
     in_stock_only: bool = False
     limit: int = Field(default=5, ge=1, le=20)
 
@@ -137,12 +137,12 @@ async def create_job(req: ExportRequest) -> dict:
         if req.source == "all":
             skus = await exporter._recent_skus(req.limit)
         else:
-            query = {"source": "dropper"} if req.source == "dropper" else {"source": {"$ne": "dropper"}}
+            query = {"source": {"$in": ["johndrop", None]}}
             docs = await db.product_raw.find(query, {"_id": 0, "sku": 1}).sort("updated_at", -1).limit(req.limit).to_list(req.limit)
             skus = list(dict.fromkeys(d["sku"] for d in docs if d.get("sku")))
     elif req.source != "all":
         docs = await db.product_raw.find({"sku": {"$in": skus}}, {"_id": 0, "sku": 1, "source": 1}).to_list(100)
-        matches = {d["sku"] for d in docs if (d.get("source") == "dropper") == (req.source == "dropper")}
+        matches = {d["sku"] for d in docs if (d.get("source") or "johndrop") == req.source}
         skus = [s for s in skus if s in matches]
     skus = skus[:req.limit]
     if not skus:

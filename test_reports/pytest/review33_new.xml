@@ -1,0 +1,31 @@
+<?xml version="1.0" encoding="utf-8"?><testsuites name="pytest tests"><testsuite name="pytest" errors="0" failures="2" skipped="0" tests="17" time="2.590" timestamp="2026-12-24T14:04:17.519869+00:00" hostname="agent-env-58fd3142-7fe5-4f7e-89e5-10de698b90d1"><testcase classname="backend.tests.test_trimpro_variations_review33" name="test_new_blockers_and_axis_scope" time="0.015" /><testcase classname="backend.tests.test_trimpro_variations_review33" name="test_restricted_model_warning_preserves_color" time="0.003" /><testcase classname="backend.tests.test_trimpro_variations_review33" name="test_existing_label_divergence_and_matching" time="0.003" /><testcase classname="backend.tests.test_trimpro_variations_review33" name="test_non_ready_plans_never_contact_bling" time="0.004" /><testcase classname="backend.tests.test_trimpro_variations_review33" name="test_reread_new_variations_prevents_mutation" time="0.003" /><testcase classname="backend.tests.test_trimpro_variations_review33" name="test_bling_nested_child_is_preserved_before_mutation" time="0.004"><failure message="AssertionError: Child reached create_variations with preserve_existing=True but unrecognized produtoPai.id&#10;assert not True&#10; +  where True = &lt;AsyncMock id='274500124817872'&gt;.called">backend/tests/test_trimpro_variations_review33.py:123: in test_bling_nested_child_is_preserved_before_mutation
+    assert not creator.called, 'Child reached create_variations with preserve_existing=True but unrecognized produtoPai.id'
+E   AssertionError: Child reached create_variations with preserve_existing=True but unrecognized produtoPai.id
+E   assert not True
+E    +  where True = &lt;AsyncMock id='274500124817872'&gt;.called</failure></testcase><testcase classname="backend.tests.test_trimpro_variations_review33" name="test_trimpro_success_exactly_one_submit" time="0.003" /><testcase classname="backend.tests.test_trimpro_variations_review33" name="test_trimpro_rejected_exactly_one_submit" time="0.003" /><testcase classname="backend.tests.test_trimpro_variations_review33" name="test_trimpro_missing_credentials_never_navigates" time="0.001" /><testcase classname="backend.tests.test_trimpro_variations_review33" name="test_trimpro_captcha_never_submits" time="0.002" /><testcase classname="backend.tests.test_trimpro_variations_review33" name="test_trimpro_navigation_error_redacted" time="0.002" /><testcase classname="backend.tests.test_trimpro_variations_review33" name="test_trimpro_unreadable_page_error_redacted" time="0.002"><failure message="RuntimeError: TEST_PASSWORD https://private.invalid/token">backend/tests/test_trimpro_variations_review33.py:45: in goto
+    raise RuntimeError('TEST_PASSWORD https://private.invalid/token')
+E   RuntimeError: TEST_PASSWORD https://private.invalid/token
+
+During handling of the above exception, another exception occurred:
+backend/tests/test_trimpro_variations_review33.py:164: in test_trimpro_unreadable_page_error_redacted
+    run(login.authenticate(Page('unreadable')))
+backend/tests/test_delivery28_isolated.py:23: in run
+    return asyncio.run(coro)
+           ^^^^^^^^^^^^^^^^^
+/usr/local/lib/python3.11/asyncio/runners.py:190: in run
+    return runner.run(main)
+           ^^^^^^^^^^^^^^^^
+/usr/local/lib/python3.11/asyncio/runners.py:118: in run
+    return self._loop.run_until_complete(task)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+/usr/local/lib/python3.11/asyncio/base_events.py:654: in run_until_complete
+    return future.result()
+           ^^^^^^^^^^^^^^^
+backend/trimpro_login.py:51: in authenticate
+    await reject_challenge(page)
+backend/trimpro_login.py:17: in reject_challenge
+    body = (await page.locator("body").inner_text()).lower()
+            ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+backend/tests/test_trimpro_variations_review33.py:51: in body
+    raise RuntimeError('TEST_PASSWORD https://private.invalid/token')
+E   RuntimeError: TEST_PASSWORD https://private.invalid/token</failure></testcase><testcase classname="backend.tests.test_trimpro_variations_review33" name="test_trimpro_status_schema_no_document_or_secrets" time="0.002" /><testcase classname="backend.tests.test_trimpro_variations_review33" name="test_trimpro_api_valid_rejected_generic_error" time="0.002" /><testcase classname="backend.tests.test_trimpro_variations_review33" name="test_trimpro_mutex_and_cooldown" time="0.002" /><testcase classname="backend.tests.test_trimpro_variations_review33" name="test_export_sources_automatic_and_explicit" time="0.002" /><testcase classname="backend.tests.test_trimpro_variations_review33" name="test_export_rejects_new_dropper_filter" time="0.001" /></testsuite></testsuites>

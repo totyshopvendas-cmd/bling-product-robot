@@ -15,7 +15,6 @@ from io import BytesIO
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 import robot_variations as rv
 import bling_variations as bv
-import dropper_bot as dp
 import product_exports as pe
 import export_audit as ea
 import export_profiles as ep
@@ -67,7 +66,7 @@ def isolated(monkeypatch):
     db = SimpleNamespace(robot_variation_decisions=Collection(), product_export_jobs=Collection(),
                          product_export_snapshots=Collection(), product_raw=Collection())
     for mod in (rv, pe): monkeypatch.setattr(mod,'db',db)
-    for mod in (rv,bv,dp): monkeypatch.setattr(mod,'add_log',AsyncMock())
+    for mod in (rv,bv): monkeypatch.setattr(mod,'add_log',AsyncMock())
     guard = AsyncMock(side_effect=AssertionError('Unexpected Bling IO'))
     monkeypatch.setattr(rv.bling_service,'bling_request',guard)
     monkeypatch.setattr(pe.exporter,'db',db)
@@ -85,13 +84,11 @@ def test_plan_no_cartesian_and_preserve(isolated):
         assert rv.build_variation_plan('Cores: Azul, Verde',current=current)['status']=='preserved'
     assert rv.build_variation_plan('Cores: Azul, Verde',allow_create=False)['status']=='preview'
 
-def test_proddp2089_single_model_no_prose(isolated):
-    product=dp._normalize_product({'sku':'TEST_PRODDP2089','title':'Suporte para monitor notebook',
-        'description':'Modelo: Sentado Quantidade: 1\nSuporte ideal para monitor, notebook e computador.', 'price':12})
-    axis=next(a for a in product['variation_plan']['analysis']['axes'] if a['axis']=='Modelo')
+def test_single_model_no_prose(isolated):
+    plan=rv.build_variation_plan('Modelo: Sentado Quantidade: 1\nSuporte ideal para monitor, notebook e computador.')
+    axis=next(a for a in plan['analysis']['axes'] if a['axis']=='Modelo')
     assert [o['value'] for o in axis['options']]==['Sentado']
-    assert not axis['should_create'] and product['variations']==[]
-    assert '\n' in product['raw_description']
+    assert not axis['should_create'] and plan['entries']==[]
 
 def test_ensure_returns_tuple_no_image_override(isolated,monkeypatch):
     import bling_enrichment as be
@@ -222,38 +219,6 @@ def test_snapshot_more_than_50_and_openable(isolated,platform):
 def test_new_model_measure_axes_preserved_in_export(isolated):
     assert pe.exporter._variation_value({'variacao':{'nome':'Modelo:Sentado'}})==('Modelo','Sentado')
     assert pe.exporter._variation_value({'variacao':{'nome':'Medida:500 ml'}})==('Medida','500 ml')
-
-@pytest.mark.parametrize('mode',['dry','failed_read','existing','new'])
-def test_dropper_safe_import_modes(isolated,monkeypatch,mode):
-    products=Collection([{'sku':'TEST_DROP','raw_title':'TEST Produto','raw_description':'Cores: Azul, Verde',
-                         'price':5,'stock':10}])
-    class FakeDB:
-        def __getitem__(self,key): return products
-    monkeypatch.setattr(dp,'db',FakeDB())
-    monkeypatch.setattr(dp,'dropper_state',SimpleNamespace(stop_flag=False,current=None,processed=0,failed=0,success=0))
-    monkeypatch.setattr(dp,'scrape_and_save',AsyncMock(side_effect=AssertionError('Scrape forbidden')))
-    supplier=AsyncMock(return_value={'id':99})
-    monkeypatch.setattr(dp,'ensure_dropper_supplier',supplier)
-    monkeypatch.setattr(dp,'_link_dropper_supplier',AsyncMock(return_value='created'))
-    apply=AsyncMock(return_value={'status':'applied','applied':True})
-    monkeypatch.setattr(dp,'apply_variation_plan',apply)
-    async def request(method,path,**kwargs):
-        if method=='GET':
-            if mode=='failed_read': return response(503)
-            return response(data=[{'id':1,'codigo':'TEST_DROP'}] if mode=='existing' else [])
-        assert mode=='new' and method=='POST' and path=='/produtos'
-        return response(data={'id':2})
-    bling=AsyncMock(side_effect=request); monkeypatch.setattr(dp.bling_service,'bling_request',bling)
-    if mode=='failed_read':
-        with pytest.raises(RuntimeError): run(dp.prepare_or_create_bling_products(1,False))
-    else:
-        result=run(dp.prepare_or_create_bling_products(1,mode=='dry'))
-        assert result['items'][0]['action']=={'dry':'would_create','existing':'exists','new':'created'}[mode]
-    if mode=='new': assert apply.await_count==1
-    else:
-        assert apply.await_count==0
-        assert all(c.args[0]=='GET' for c in bling.call_args_list)
-    if mode=='dry': assert supplier.await_count==0
 
 def test_snapshot_download_does_not_query_bling(isolated,monkeypatch):
     async def scenario():

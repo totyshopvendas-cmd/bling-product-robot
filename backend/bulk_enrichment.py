@@ -283,7 +283,7 @@ async def _enrich_one(product_id: int, mode: str = "full") -> dict:
         return res
     if _has_content(full):
         return await bling_enrichment.complete_existing_product(product_id, sku, full)
-    return await bling_enrichment.enrich_product_by_sku(sku, name, raw_desc)
+    return await bling_enrichment.enrich_product_by_sku(sku, name, raw_desc, allow_variations=True)
 
 
 def _result_message(result: dict) -> str:

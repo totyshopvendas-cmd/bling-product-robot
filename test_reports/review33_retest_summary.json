@@ -1,0 +1,19 @@
+{
+  "status": "passed_for_implemented_scope",
+  "backend_isolated_passed": 98,
+  "frontend_checks_passed": 8,
+  "fixed": [
+    "Nested Bling children preserved in planning and creation",
+    "Caixa/Bisel colors and explicitly selectable voltage list restored",
+    "Unreadable login page cannot leak browser exception content",
+    "Failed status loading resolves with read-only retry"
+  ],
+  "responsive_widths": [320, 768, 1024, 1440],
+  "external_services_in_tests": "MOCKED and network-blocked for isolated backend cases; UI TRIMPRO endpoints MOCKED; analyzer API real/read-only",
+  "live_supplier_logins_in_retest": 0,
+  "real_bling_mutations": 0,
+  "paid_ai_calls": 0,
+  "not_implemented": ["TRIMPRO catalog capture", "TRIMPRO registration", "TRIMPRO enrichment and stock flow"],
+  "blocker": "TRIMPRO access refused during earlier real login; awaiting credentials correction through secure card",
+  "environment": "preview"
+}

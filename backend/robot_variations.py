@@ -1,10 +1,13 @@
 """One decision contract for supplier robots; never invent child combinations."""
 from datetime import datetime, timezone
+import re
+import unicodedata
 
 import bling_service
 from db import db
 from robot_service import add_log
 from variation_detector import analyze_variations
+from product_shape import is_variation_child
 
 
 def build_variation_plan(description: str, title: str = "", current: dict = None,
@@ -15,13 +18,24 @@ def build_variation_plan(description: str, title: str = "", current: dict = None
     status, reason = "no_variations", analysis["summary"]
     if axes:
         status, reason = "ready", analysis["summary"]
+    if not (description or "").strip():
+        status, reason = "review", "Descrição original ausente: não é possível concluir se existem variações."
     if len(axes) > 1:
         status = "review"
         reason = "Mais de um eixo: revisar combinações do fornecedor antes de criar filhos."
     elif len(entries) > 20:
         status, reason = "review", "Mais de 20 opções: revisão necessária antes de criar variações."
-    if (current or {}).get("variacoes") or (current or {}).get("formato") == "V" or (current or {}).get("idProdutoPai"):
+    if (current or {}).get("variacoes") or (current or {}).get("formato") == "V" or is_variation_child(current):
         status, reason = "preserved", "Produto com variações ou produto filho: cadastro e estoques preservados."
+        if not is_variation_child(current):
+            def normalized(value):
+                value = unicodedata.normalize("NFKD", value).encode("ascii", "ignore").decode().lower()
+                return re.sub(r"\s+", "", value)
+            existing = [(child.get("variacao") or {}).get("nome") for child in (current or {}).get("variacoes", [])]
+            expected = {normalized(f"{entry['axis']}:{entry['value']}") for entry in entries}
+            if not (description or "").strip() or (existing and all(existing) and {normalized(x) for x in existing} != expected):
+                status = "review"
+                reason = "Variações existentes precisam de conferência com a descrição original; nenhuma foi excluída ou alterada."
     elif status == "ready" and not allow_create:
         status, reason = "preview", "Somente análise neste fluxo; nenhuma variação será alterada."
     return {"status": status, "reason": reason, "analysis": analysis, "entries": entries,

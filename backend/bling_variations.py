@@ -62,8 +62,7 @@ async def create_variations(
 
     Returns {created, per_child_stock}.
 
-    If `parent_images` is given (URLs from JohnDrop), each child variation will
-    receive a copy of those images via a follow-up PATCH using `imagensURL`.
+    Child media is inherited by cloneInfo; subsequent media checks are read-only.
 
     If `explicit_quantities` is given (e.g. {"Rosa": 5, "Azul": 3}), each variation
     receives its specified amount. Variations not in the dict receive the equal
@@ -80,7 +79,8 @@ async def create_variations(
             return {"created": 0, "per_child_stock": 0}
         parent_current = (r.json() or {}).get("data") or {}
 
-    if preserve_existing and (parent_current.get("variacoes") or parent_current.get("formato") == "V" or parent_current.get("idProdutoPai")):
+    from product_shape import is_variation_child
+    if is_variation_child(parent_current) or (preserve_existing and (parent_current.get("variacoes") or parent_current.get("formato") == "V")):
         return {"created": 0, "per_child_stock": 0, "preserved": True}
 
     parent_name = (parent_current.get("nome") or "").strip()
@@ -539,69 +539,26 @@ async def _set_children_stock(child_ids: List[int], qty: int) -> dict:
 
 
 async def _copy_images_to_children(child_ids: List[int], image_urls: List[str]) -> int:
-    """Push parent images onto each child variation so the Bling listing shows
-    a thumbnail per variation.
+    """Verify inherited media only; never clear/re-upload a child's gallery.
 
-    HISTÓRICO: testes anteriores indicaram que Bling com `cloneInfo=true`
-    silenciosamente ignora PATCHes em `midia.imagens` de filhos. Porém o
-    usuário relata que ANTES funcionava — provavelmente porque a versão
-    inicial usava `imagensURL` (URL list) e o Bling baixa o asset no momento
-    da chamada. Restauramos essa tentativa: se a Bling aceitar, ótimo
-    (variação fica com a mesma imagem do pai); se rejeitar, logamos.
-
-    Estratégia: replica TODAS as imagens do pai em CADA variação
-    (não específica por cor). O usuário escolhe depois qual é a "capa"
-    correta de cada cor manualmente no painel Bling.
+    Called after cloneInfo. Bling may append imagensURL even when a preceding
+    empty PATCH returned success. Re-uploading inherited photos is not safe,
+    and a pending supplier sync is not evidence that images are missing forever.
     """
-    # Dedupe URLs pelo nome base do arquivo — evita passar a MESMA imagem
-    # do JohnDrop em duas fontes (meucatalogofacil.com vs jonhdrop.com.br/uploads)
-    seen: set = set()
-    dedup_urls: List[str] = []
-    for u in image_urls or []:
-        if not u or u.startswith(("data:", "blob:")):
-            continue
-        key = u.split("?")[0].split("#")[0].rsplit("/", 1)[-1]
-        if key not in seen:
-            seen.add(key)
-            dedup_urls.append(u)
-    if not dedup_urls or not child_ids:
-        return 0
-    payload_imgs = [{"link": u} for u in dedup_urls[:12]]
-    ok = 0
-    failures: List[str] = []
-    for cid in child_ids:
+    from image_identity import gallery
+    confirmed = 0
+    for cid in dict.fromkeys(child_ids):
         try:
-            # STEP 1: limpa imagens antigas do child (Bling acumula em vez de
-            # substituir quando se envia `imagensURL`). Sem esse clear, rodar
-            # o enrichment duas vezes duplica as imagens.
-            await bling_service.bling_request(
-                "PATCH", f"/produtos/{cid}",
-                json={"midia": {"imagens": {"imagensURL": [], "internas": [], "externas": []}}},
-            )
-            # STEP 2: aplica as novas
-            r = await bling_service.bling_request(
-                "PATCH", f"/produtos/{cid}",
-                json={"midia": {"imagens": {"imagensURL": payload_imgs}}},
-            )
-            if r.status_code < 400:
-                ok += 1
-            else:
-                failures.append(f"{cid}:HTTP{r.status_code}")
-        except Exception as e:
-            failures.append(f"{cid}:{type(e).__name__}")
-    if ok:
-        await add_log(
-            "info",
-            f"Imagens replicadas em {ok}/{len(child_ids)} variações "
-            f"({len(dedup_urls)} URLs únicas por variação)",
-        )
-    if failures:
-        await add_log(
-            "warning",
-            f"Replicação de imagens falhou em {len(failures)} variações: "
-            f"{', '.join(failures[:5])}",
-        )
-    return ok
+            response = await bling_service.bling_request("GET", f"/produtos/{cid}")
+            if response.status_code < 400 and gallery((response.json() or {}).get("data") or {}):
+                confirmed += 1
+                continue
+        except Exception:
+            pass
+        await add_log("warning", f"Imagens da variação {cid} não confirmadas; galeria preservada, sem reenvio automático.")
+    if confirmed:
+        await add_log("info", f"Imagens já presentes em {confirmed}/{len(set(child_ids))} variações; nenhum reenvio realizado.")
+    return confirmed
 
 
 async def redistribute_all_variation_stocks(max_items: int = 100) -> dict:

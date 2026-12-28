@@ -20,7 +20,7 @@ import Onboarding from "@/pages/Onboarding";
 import EnrichmentProgress from "@/pages/EnrichmentProgress";
 import ShopeeExportGuard from "@/pages/ShopeeExportGuard";
 import MagaluExport from "@/pages/MagaluExport";
-import DropperRobot from "@/pages/DropperRobot";
+import SupplierAudit from "@/pages/SupplierAudit";
 import BlingAudit from "@/pages/BlingAudit";
 import VariationAnalyzer from "@/pages/VariationAnalyzer";
 import ExportAudit from "@/pages/ExportAudit";
@@ -47,7 +47,8 @@ function App() {
           <Route path="/setup-redes" element={<Onboarding />} />
           <Route path="/progresso" element={<EnrichmentProgress />} />
           <Route path="/magalu" element={<MagaluExport />} />
-          <Route path="/dropper" element={<DropperRobot />} />
+          <Route path="/estoque-zero" element={<SupplierAudit key="stock" kind="stock" />} />
+          <Route path="/imagens-repetidas" element={<SupplierAudit key="images" kind="images" />} />
           <Route path="/auditoria-bling" element={<BlingAudit />} />
           <Route path="/variacoes" element={<VariationAnalyzer />} />
           <Route path="/auditoria-exportacao" element={<ExportAudit />} />

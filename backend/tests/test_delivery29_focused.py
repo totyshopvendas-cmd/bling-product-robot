@@ -13,7 +13,6 @@ import bling_variations as bv
 import robot_variations as rv
 import bling_enrichment as be
 import enrich_worker as worker
-import dropper_bot as dp
 import export_audit as ea
 import product_exports as pe
 import magalu_export as me
@@ -25,7 +24,7 @@ def safe(monkeypatch):
     db = SimpleNamespace(product_raw=Collection(), robot_variation_decisions=Collection(),
                          product_export_jobs=Collection(), product_export_snapshots=Collection(),
                          enrich_pending=Collection())
-    for mod in (bv, rv, be, worker, dp, ea, pe, me):
+    for mod in (bv, rv, be, worker, ea, pe, me):
         if hasattr(mod, 'db'): monkeypatch.setattr(mod, 'db', db)
         if hasattr(mod, 'add_log'): monkeypatch.setattr(mod, 'add_log', AsyncMock())
     monkeypatch.setattr(bv.bling_service, 'bling_request', AsyncMock(side_effect=AssertionError('Unmocked Bling IO')))
@@ -102,28 +101,6 @@ def test_worker_needs_review_does_not_retry(safe,monkeypatch):
     assert enrich.await_count==1 and enrich.call_args.kwargs['allow_variations'] is True
     assert safe.enrich_pending.docs[0]['status']=='needs_review'
     assert safe.enrich_pending.docs[0]['variation_plan']==plan
-
-
-def test_dropper_partial_plan_and_warning(safe,monkeypatch):
-    products=Collection([{'sku':'TEST_DROP','raw_title':'TEST','raw_description':'Cores: Azul, Verde','price':5,'stock':5}])
-    class DB:
-        def __getitem__(self,key): return products
-    monkeypatch.setattr(dp,'db',DB())
-    monkeypatch.setattr(dp,'dropper_state',SimpleNamespace(stop_flag=False,current=None,processed=0,failed=0,success=0))
-    monkeypatch.setattr(dp,'scrape_and_save',AsyncMock(side_effect=AssertionError('Scrape forbidden')))
-    monkeypatch.setattr(dp,'ensure_dropper_supplier',AsyncMock(return_value={'id':99}))
-    monkeypatch.setattr(dp,'_link_dropper_supplier',AsyncMock(return_value='created'))
-    monkeypatch.setattr(bv,'_get_default_deposito_id',AsyncMock(return_value=99))
-    def request(method,path,**kwargs):
-        if method=='GET' and path=='/produtos': return response(data=[])
-        if method=='POST' and path=='/produtos': return response(data={'id':1})
-        return patch_response(method,path,**kwargs)
-    monkeypatch.setattr(bv.bling_service,'bling_request',AsyncMock(side_effect=request))
-    result=run(dp.prepare_or_create_bling_products(1,False))['items'][0]
-    assert result['action']=='partial' and result['variation_plan']['status']=='review'
-    assert result['variation_plan']['created']==2 and result['variation_plan']['stock_errors']
-    assert dp.dropper_state.success==0 and dp.dropper_state.failed==1
-    assert any(call.args[0]=='warning' for call in rv.add_log.call_args_list)
 
 
 @pytest.mark.parametrize('fetch',[False,True])

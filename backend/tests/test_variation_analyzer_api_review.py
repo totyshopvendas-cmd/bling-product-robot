@@ -31,8 +31,7 @@ def analyze(description):
     ('Modelos disponíveis: ABC-123, TZ-002, Preto', {}),
     ('Cores disponíveis: Preto, Branco. Tamanhos disponíveis: P, M, G', {'Cor':{'Preto':None,'Branco':None},'Tamanho':{'P':None,'M':None,'G':None}}),
     ('Disponível nas cores:\n-Roxo (08 und)\n-Pink (03 und)\n-Azul (02 und)\n-Amarelo (esgotado)\n-Preto (esgotado)\nMedidas do Produto: L: 10,5 x C: 10,5 x A: 26,5cm\nPeso: 650g', {'Cor':{'Roxo':8,'Pink':3,'Azul':2,'Amarelo':0,'Preto':0}}),
-    ('Esse anúncio sai com 3 variações inclusas: ROSA — SKU ProdDP2024 141 un AZUL — SKU ProdDP2025 144 un LILÁS — SKU ProdDP2026 142 un', {'Cor': {'Rosa':141,'Azul':144,'Lilás':142}}),
-], ids=['stocks','unique_size','technical','capacity','single','models','sizes','skus','multi_axis','TZ002','Dropper'])
+], ids=['stocks','unique_size','technical','capacity','single','models','sizes','skus','multi_axis','TZ002'])
 def test_core_api(description, expected):
     result, axes = analyze(description)
     assert {a['axis'] for a in result['axes'] if a['should_create']} == set(expected)

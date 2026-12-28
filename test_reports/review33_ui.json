@@ -1,0 +1,38 @@
+{
+  "results": [
+    {
+      "name": "TRIMPRO load, incomplete-flow warning and replaced navigation",
+      "passed": true
+    },
+    {
+      "name": "MOCKED verification sends once, disables while loading, keeps execution blocked",
+      "passed": true
+    },
+    {
+      "name": "MOCKED 429 error and recovery",
+      "passed": true
+    },
+    {
+      "name": "MOCKED missing credentials disables login",
+      "passed": true
+    },
+    {
+      "name": "MOCKED initial status failure is visible and prevents login",
+      "passed": true
+    },
+    {
+      "name": "REAL read-only analyzer API: quantity, exhausted stock, blockers, stale-result clearing",
+      "passed": true
+    },
+    {
+      "name": "Both screens no horizontal overflow at 320/768/1024/1440",
+      "passed": true
+    },
+    {
+      "name": "Mobile navigation closes sidebar and form remains editable",
+      "passed": true
+    }
+  ],
+  "page_errors": [],
+  "mocked": "TRIMPRO/robot/activity APIs; only analyzer uses real API"
+}

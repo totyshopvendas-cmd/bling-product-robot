@@ -71,7 +71,7 @@ export default function ProductExports() {
     </section>
     <section className="grid gap-4 sm:grid-cols-2">
       <label className="text-sm">SKUs específicos<textarea data-testid="export-skus" rows={4} className="mt-2 w-full border p-3" value={text} onChange={e => setText(e.target.value)} placeholder="Vazio: produtos recentes do fornecedor selecionado" /></label>
-      <div className="grid grid-cols-2 gap-3"><label className="text-sm">Fornecedor<select data-testid="export-source" className="mt-2 w-full border p-2" value={source} onChange={e => setSource(e.target.value)}><option value="all">Todos</option><option value="johndrop">JohnDrop</option><option value="dropper">Dropper</option></select></label>
+      <div className="grid grid-cols-2 gap-3"><label className="text-sm">Fornecedor<select data-testid="export-source" className="mt-2 w-full border p-2" value={source} onChange={e => setSource(e.target.value)}><option value="all">Todos (inclui histórico)</option><option value="johndrop">JohnDrop</option></select></label>
         <label className="text-sm">Limite (1–20)<input type="number" min={1} max={20} data-testid="export-limit" className="mt-2 w-full border p-2" value={limit} onChange={e => setLimit(e.target.value)} /></label>
         <label className="text-sm flex gap-2 col-span-2"><input type="checkbox" data-testid="export-stock-only" checked={stock} onChange={e => setStock(e.target.checked)} />Somente com estoque confirmado</label></div>
     </section>

@@ -130,21 +130,6 @@ def test_real_tz002_quantidades():
     assert axis(r, "Medida").should_create is False
 
 
-def test_real_dropper_variacoes_inclusas():
-    raw = "Esse anúncio sai com 3 variações inclusas: ROSA — SKU ProdDP2024 141 un AZUL — SKU ProdDP2025 144 un LILÁS — SKU ProdDP2026 142 un"
-    r = analyze_variations(raw)
-    assert axis(r, "Cor").should_create is True
-    assert values(r, "Cor") == ["Rosa", "Azul", "Lilás"]
-    assert {o.value: o.stock for o in axis(r, "Cor").options} == {"Rosa": 141, "Azul": 144, "Lilás": 142}
-
-
-def test_real_dropper_conforme_estoque_bloqueia_mesmo_com_lista():
-    raw = "Variações inclusas: ROSA — SKU ProdDP1 10 un AZUL — SKU ProdDP2 20 un. Cores enviadas conforme disponibilidade do estoque."
-    r = analyze_variations(raw)
-    assert axis(r, "Cor").should_create is False
-    assert axis(r, "Cor").blocked is True
-
-
 def test_inline_headers_abreviados_todos_eixos():
     raw = "Cores: Preto, Branco. Tamanhos: P, M. Modelos: Flor, Coração. Capacidades: 500ml, 750ml, 1L"
     r = analyze_variations(raw)

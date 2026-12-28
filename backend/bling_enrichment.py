@@ -280,153 +280,12 @@ _STATUS_SUFFIX_RE = re.compile(
 
 
 def _parse_variations(raw_description: str) -> List[str]:
-    """Extract variation names from descriptions following strict TotyShop rules:
-
-    1. Must contain the trigger word "Disponível" / "Disponíveis" together with
-       "cores" / "tamanhos" / "modelos". Without "Disponível", NO variations are
-       extracted (avoids descriptive text being mistaken for variations).
-    2. If the description says "conforme disponibilidade do estoque" / "seguindo
-       a disponibilidade" / "de acordo com o estoque" anywhere, the seller doesn't
-       let the buyer choose → NO variations extracted.
-    3. Variations are STRICT: only single-word color/size/model names. Multi-word
-       phrases (> 3 words) or descriptive sentences are filtered out.
-    """
-    if not raw_description:
+    """Legacy consumers use the robot's detector; never flatten ambiguous axes."""
+    from variation_detector import analyze_variations
+    axes = [a for a in analyze_variations(raw_description).axes if a.should_create]
+    if len(axes) != 1 or len(axes[0].options) > 20:
         return []
-
-    if _variation_choice_blocked(raw_description):
-        return []
-
-    # GATE 1b: disclaimers ESPECÍFICOS por tipo — "cor única" só bloqueia
-    # variações de COR; "tamanho único" só bloqueia TAMANHO; etc.
-    # Um produto pode ter "tamanho único" para adultos MAS ter 5 cores.
-    blocked_kinds: set = set()
-    if re.search(r"\bcor\s+(?:[úu]nica|do\s+produto|fixa|principal)\b", raw_description, re.IGNORECASE):
-        blocked_kinds.add("cores")
-    if re.search(r"\btamanho\s+(?:[úu]nico|fixo|padr[ãa]o)\b", raw_description, re.IGNORECASE):
-        blocked_kinds.add("tamanhos")
-    if re.search(r"\bmodelo\s+(?:[úu]nico|fixo|padr[ãa]o)\b", raw_description, re.IGNORECASE):
-        blocked_kinds.add("modelos")
-
-    # GATE 2: localiza o GATILHO da lista de variações. Ordem = prioridade:
-    # frases explícitas primeiro, cabeçalhos genéricos ("Cores:") depois,
-    # singular por último (só vale com 2+ itens — regra >= 2 no final).
-    trigger_patterns = [
-        r"dispon[ií]ve[il]s?\s+(?:nas?\s+seguintes|nas?|nos?|em)?\s*(cores|tamanhos|modelos)\s*:?",
-        r"(cores|tamanhos|modelos)\s+dispon[ií]ve[il]s?\s*:?",
-        r"op[çc][õo]es?\s+de\s+(cores?|tamanhos?|modelos?)\s*:?",
-        r"escolha\s+(?:entre\s+)?(?:[ao]s?\s+)?(cores?|tamanhos?|modelos?)\s*:?",
-        r"vendid[oa]s?\s+(?:nas?|nos?|em)\s+(cores|tamanhos|modelos)\s*:?",
-        r"varia[çc][õo]es(?:\s+dispon[ií]veis)?\s*:",
-        r"^[ \t]*(cores|tamanhos|modelos)\s*:",
-        r"dispon[ií]ve[il]s?\s+(?:nas?|nos?|em)\s*(cor|tamanho|modelo)\s*:?",
-        r"^[ \t]*(cor|tamanho|modelo)\s*:",
-    ]
-    m = None
-    kind = ""
-    for pat in trigger_patterns:
-        m = re.search(pat, raw_description, re.IGNORECASE | re.MULTILINE)
-        if m:
-            kind = (m.group(1) or "").lower() if m.groups() else ""
-            break
-    if not m:
-        return []
-    # Normaliza kind singular → plural para bater com blocked_kinds
-    kind_normalized = {"cor": "cores", "tamanho": "tamanhos", "modelo": "modelos"}.get(kind, kind)
-    if kind_normalized in blocked_kinds:
-        return []
-
-    # Extrai o corpo LINHA A LINHA a partir do gatilho. Suporta:
-    #   - itens com linhas em branco ENTRE eles ("\n\n-Rosa Claro\n\n-Rosa Escuro")
-    #   - itens sem marcador em linhas contíguas ("Preto\nRosa - Esgotado.")
-    #   - itens inline ("Disponível nas cores: Azul, Verde, Vermelho")
-    rest = raw_description[m.end():]
-    lines = rest.split("\n")
-    stop_line = re.compile(
-        r"^(medidas?|dimens|peso|conte[úu]do|especifica|caracter[íi]st|garantia|"
-        r"observa|informa|itens?\b|acompanha|inclui|obs\b|como\s+usar|modo\s+de)",
-        re.IGNORECASE,
-    )
-    bullet_re = re.compile(r"^[-–—•*▪●✔→]+\s*(\S.*)$")
-    item_lines: List[str] = []
-    inline = lines[0].split(".")[0].lstrip(":").strip() if lines else ""
-    if inline:
-        item_lines.append(inline)
-    blank_seen = False
-    for line in lines[1:60]:
-        stripped = line.strip()
-        if not stripped:
-            blank_seen = True
-            continue
-        bm = bullet_re.match(stripped)
-        if bm:
-            item_lines.append(bm.group(1).strip())
-            blank_seen = False
-            continue
-        # Linha sem marcador: só é item se contígua, curta e sem cara de seção
-        no_dot = stripped.rstrip(".").strip()
-        if (blank_seen or ":" in no_dot or "." in no_dot
-                or len(no_dot) > 30 or stop_line.match(no_dot)):
-            break
-        item_lines.append(no_dot)
-    body = "\n".join(item_lines)
-    body = re.sub(r"\b[A-Z]{2,}[-_][A-Z]{2,}\b", "", body)
-    body = re.sub(r"\b[A-Z]{1,8}[-_ ]?\d{2,}[A-Z0-9-]*\b", "", body)
-    if not body:
-        return []
-
-    # Split by hyphens, commas, semicolons, line breaks, AND coordinating conjunctions
-    parts = re.split(r"\s*(?:[-,;\n]|\s+(?:e|ou)\s+)\s*", body, flags=re.IGNORECASE)
-    out: List[str] = []
-    for p in parts:
-        p = p.strip(" -")
-        if not p or len(p) > 30:
-            continue
-        # NOTE: we KEEP items marked as "(esgotado)" — variations with 0 stock should be
-        # created in Bling with quantity=0 (per TotyShop manual). The status info is
-        # extracted later by _parse_variation_quantities.
-        # Remove parenthetical content (e.g. "(esgotado)" or "(5)") for the name itself
-        p_clean = re.sub(r"\([^)]*\)", "", p).strip()
-        # Remove sufixo de status ("Rosa Esgotado", "Azul: sem estoque") — o
-        # status em si é extraído depois por _parse_variation_quantities.
-        p_clean = _STATUS_SUFFIX_RE.sub("", p_clean).strip(" -–:.")
-        if not p_clean or p_clean.lower() in _NON_VARIATION_WORDS:
-            continue
-        if _is_sku_like_variation(p_clean):
-            continue
-        if ":" in p_clean:
-            continue
-        # FILTER: descriptive phrases ("Ideal Para Setups Temáticos" has 4 words)
-        # Allow up to 3 words to keep compound colors ("Cinza com preto",
-        # "Verde escuro", "Azul claro"). The descriptive_starts filter below
-        # still catches "Ideal Para X", "Compatível com X" etc.
-        words = p_clean.split()
-        if len(words) > 3:
-            continue
-        # FILTER: phrases that start with descriptive adjectives
-        descriptive_starts = {
-            "ideal", "para", "perfeito", "indicado", "recomendado", "compatível",
-            "compatíve", "com", "sem", "voltado", "destinado",
-        }
-        if words and words[0].lower() in descriptive_starts:
-            continue
-        # Normalize case
-        p_clean = " ".join(w.capitalize() for w in words)
-        out.append(p_clean)
-    seen = set()
-    deduped = []
-    for v in out:
-        kl = v.lower()
-        if kl not in seen:
-            seen.add(kl)
-            deduped.append(v)
-    # If only ONE option was extracted, it's a single-color/size product — not a variation
-    if len(deduped) <= 1:
-        return []
-    # Se o padrão original usava singular ("Disponível na cor"), só aceita
-    # quando de fato há múltiplas opções listadas (o que a regra acima já
-    # garante, pois exige >= 2). Ok, retorna.
-    return deduped[:10]
+    return [option.value for option in axes[0].options]
 
 
 async def _find_jonh_supplier_id() -> Optional[int]:
@@ -882,7 +741,8 @@ async def _wait_for_johndrop_sync(
     it's safe to convert to formato=V (which zeros simple stock) and to PATCH
     images onto variation children.
 
-    Default budget: 12 × 15s = 180s (3 minutes), enough for most syncs.
+    Default polling budget: 20 × 15s = 300s, plus API latency.
+    An image signals partial synchronization, not confirmation of stock.
     Returns the latest full product dict regardless of timeout.
     """
     import asyncio as _asyncio
@@ -924,7 +784,8 @@ async def _wait_for_johndrop_sync(
     if saldo > 0 or imgs > 0:
         await add_log(
             "info",
-            f"Sync JohnDrop→Bling completo para {sku}: estoque={saldo}, imagens={imgs}",
+            f"Sinal de sync JohnDrop→Bling para {sku}: estoque={saldo}, imagens={imgs}. "
+            "A presença de imagens não confirma a conclusão do estoque.",
         )
         return full or {}
 
@@ -943,8 +804,8 @@ async def _wait_for_johndrop_sync(
         if saldo > 0 or imgs > 0:
             await add_log(
                 "success",
-                f"Sync JohnDrop→Bling completou para {sku} após {attempt * delay_s:.0f}s: "
-                f"estoque={saldo}, imagens={imgs}",
+                f"Sinal de sync JohnDrop→Bling para {sku} após {attempt * delay_s:.0f}s: "
+                f"estoque={saldo}, imagens={imgs}. A presença de imagens não confirma a conclusão do estoque.",
             )
             return full or {}
 
@@ -1210,7 +1071,7 @@ async def complete_existing_product(product_id: int, sku: str, full: dict) -> di
     variation_plan = {}
     variations, variations_created = await _ensure_variations_from_raw(
         product_id, full, raw_description, images, sku, image_inspection=image_inspection,
-        raw_title=raw_doc.get("raw_title") or full.get("nome") or "", decision=variation_plan,
+        raw_title=raw_doc.get("raw_title") or full.get("nome") or "", allow_create=True, decision=variation_plan,
     )
     multistore = await apply_supplier_and_stores(product_id, sku, full, johndrop_id, cost)
     await _upsert_enriched_cache(product_id, sku)

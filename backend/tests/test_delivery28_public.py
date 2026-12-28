@@ -21,16 +21,12 @@ def get(path):
     assert response.status_code==200,response.text[:400]
     return response
 
-def test_public_destinations_history_dropper():
+def test_public_destinations_history():
     choices=get('/product-exports/destinations').json()
     assert {p['id'] for p in choices['platforms']}=={'shopee','amazon','kwai','magalu'}
     assert choices['publication_supported'] is False and choices['stores']
     assert len({s['id'] for s in choices['stores']})==len(choices['stores'])
     assert isinstance(get('/product-exports/jobs').json(),list)
-    products=get('/dropper/products?limit=3').json()
-    assert isinstance(products,list)
-    assert all('variation_plan' in p for p in products)
-    assert isinstance(get('/dropper/status').json()['cached_products'],int)
     assert isinstance(get('/bling/enrichment/logs?limit=3').json(),list)
 
 @pytest.mark.parametrize('marketplace',['shopee','amazon','magalu'])
@@ -56,7 +52,7 @@ def test_public_invalid_audit_and_export_filters():
         assert r.status_code==422 and 'detail' in r.json()
     r=requests.post(BASE+'/product-exports/jobs',json={'destinations':['TEST_INVALID'],'skus':[SKUS[0]]},timeout=30)
     assert r.status_code==422 and 'detail' in r.json()
-    r=requests.post(BASE+'/product-exports/jobs',json={'destinations':['kwai'],'source':'dropper','skus':['TEST_NO_MATCH']},timeout=30)
+    r=requests.post(BASE+'/product-exports/jobs',json={'destinations':['kwai'],'source':'johndrop','skus':['TEST_NO_MATCH']},timeout=30)
     assert r.status_code==422 and 'Nenhum SKU' in r.json()['detail']
 
 def test_public_export_all_stores_files_immutable():

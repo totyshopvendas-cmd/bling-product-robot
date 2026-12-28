@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="utf-8"?><testsuites name="pytest tests"><testsuite name="pytest" errors="0" failures="2" skipped="0" tests="2" time="1.892" timestamp="2026-12-24T14:04:20.945708+00:00" hostname="agent-env-58fd3142-7fe5-4f7e-89e5-10de698b90d1"><testcase classname="backend.tests.test_worker_gate_and_parser" name="test_parse_singular_cor_com_multiplos_itens" time="0.015"><failure message="AssertionError: esperava 3, achei []&#10;assert 0 == 3&#10; +  where 0 = len([])">backend/tests/test_worker_gate_and_parser.py:153: in test_parse_singular_cor_com_multiplos_itens
+    assert len(out) == 3, f"esperava 3, achei {out}"
+E   AssertionError: esperava 3, achei []
+E   assert 0 == 3
+E    +  where 0 = len([])</failure></testcase><testcase classname="backend.tests.test_worker_gate_and_parser" name="test_parse_trigger_variacoes" time="0.001"><failure message="AssertionError: []&#10;assert set() == {'110v', '220v'}&#10;  &#10;  Extra items in the right set:&#10;  '220v'&#10;  '110v'&#10;  Use -v to get more diff">backend/tests/test_worker_gate_and_parser.py:216: in test_parse_trigger_variacoes
+    assert set(out) == {"110v", "220v"}, out
+E   AssertionError: []
+E   assert set() == {'110v', '220v'}
+E     
+E     Extra items in the right set:
+E     '220v'
+E     '110v'
+E     Use -v to get more diff</failure></testcase></testsuite></testsuites>

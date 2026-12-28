@@ -98,7 +98,7 @@ def _source_name(raw: Optional[dict], dropper: Optional[dict]) -> str:
     if dropper or (raw or {}).get("source") == "dropper":
         return "dropper"
     if raw:
-        return "johndrop"
+        return raw.get("source") or "johndrop"
     return "unknown"
 
 

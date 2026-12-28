@@ -64,7 +64,7 @@ export default function VariationAnalyzer() {
   return (
     <div className="space-y-6" data-testid="variation-analyzer-page">
       <div>
-        <div className="label-overline mb-1">JohnDrop + Dropper</div>
+        <div className="label-overline mb-1">Regras dos fornecedores</div>
         <h1 className="font-display text-3xl font-bold tracking-tighter">Detector de Variações</h1>
         <p className="text-sm text-muted-foreground mt-1 max-w-3xl">
           Cole uma descrição para ver se o robô criaria variações por Cor, Tamanho, Modelo ou Medida. Esta tela só analisa; não cadastra produto.

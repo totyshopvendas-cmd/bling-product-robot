@@ -1,4 +1,4 @@
-"""Smart variation detector for JohnDrop and Dropper descriptions.
+"""Smart variation detector for supplier descriptions.
 
 Read-only analyzer used by /api/variations/analyze. It does not create or edit
 products; it only explains whether each axis should become Bling variations.
@@ -52,7 +52,7 @@ COLOR_WORDS = {
     "vermelho", "vermelha", "cinza", "ciano", "roxo", "roxa", "lilás", "lilas", "laranja",
     "marrom", "bege", "dourado", "dourada", "prata", "prateado", "prateada", "vinho", "caramelo",
     "castor", "turquesa", "grafite", "transparente", "colorido", "colorida", "neon", "militar",
-    "claro", "clara", "escuro", "escura", "marinho", "bebê", "bebe", "fluorescente",
+    "claro", "clara", "escuro", "escura", "marinho", "bebê", "bebe", "fluorescente", "rose", "rosé",
 }
 
 SIZE_WORDS = {
@@ -62,21 +62,25 @@ SIZE_WORDS = {
 }
 
 GENERIC_BLOCKERS = [
-    (r"conforme\s+(?:a\s+)?disponibilidade\s+(?:do\s+|de\s+)?estoque", "envio conforme disponibilidade do estoque"),
+    (r"conforme\s+(?:a\s+)?disponibilidade\s+(?:do\s+|de\s+|em\s+)?estoque", "envio conforme disponibilidade do estoque"),
     (r"de\s+acordo\s+com\s+(?:o\s+|a\s+)?(?:estoque|disponibilidade)", "envio de acordo com estoque/disponibilidade"),
     (r"a\s+escolha\s+fica\s+a\s+crit[eé]rio\s+da\s+loja", "a escolha fica a critério da loja"),
     (r"n[aã]o\s+(?:é|e)\s+poss[ií]vel\s+escolher", "não é possível escolher"),
     (r"sem\s+op[cç][aã]o\s+de\s+escolha", "sem opção de escolha"),
     (r"envio\s+aleat[óo]rio", "envio aleatório"),
     (r"escolha\s+aleat[óo]ria", "escolha aleatória"),
+    (r"enviad[oa]s?\s+(?:de\s+forma\s+)?aleatoriamente", "envio aleatório"),
+    (r"enviad[oa]s?\s+(?:de\s+forma\s+)?aleat[óo]ri[ao]s?", "envio aleatório"),
+    (r"(?:cores?|modelos?|tamanhos?|estampas?)\s+(?:(?:s[aã]o|ser[aã]o)\s+)?aleat[óo]ri[ao]s?", "opções aleatórias"),
     (r"\bsortid[ao]s?\b", "sortido/sortida"),
+    (r"(?<=\d)sortid[ao]s?\b", "sortido/sortida no código do produto"),
 ]
 
 AXIS_ALIASES = {
     "Cor": ["cor", "cores", "color", "colorido", "colorida"],
     "Tamanho": ["tamanho", "tamanhos", "tam"],
     "Modelo": ["modelo", "modelos", "tema", "temas", "estampa", "estampas", "versão", "versao", "versões", "versoes"],
-    "Medida": ["medida", "medidas", "capacidade", "capacidades", "volume", "volumes", "comprimento", "comprimentos"],
+    "Medida": ["medida", "medidas", "capacidade", "capacidades", "volume", "volumes", "comprimento", "comprimentos", "voltagem", "voltagens", "tensão", "tensões"],
 }
 
 TRIGGERS = {
@@ -100,6 +104,8 @@ TRIGGERS = {
         r"\b(?:modelos?|temas?|estampas?)\s*: ?",
     ],
     "Medida": [
+        r"\bvaria[cç][õo]es\s+dispon[ií]veis\s*: ?",
+        r"\b(?:voltagens|tens[õo]es)\s+dispon[ií]veis\s*: ?",
         r"(?:dispon[ií]ve(?:l|is)|vendid[oa]s?|op[çc][õo]es?)\s+(?:nas?|em|de)?\s*(?:medidas?|capacidades?|volumes?)\s*: ?",
         r"(?:medidas?|capacidades?|volumes?)\s+(?:dispon[ií]ve(?:l|is)|inclusas?)\s*: ?",
         r"^\s*(?:medidas?|capacidades?|volumes?)\s*: ?",
@@ -164,10 +170,12 @@ def _detect_blockers(text: str) -> tuple[dict[str, str], list[dict]]:
     for pat, reason in blocker_patterns:
         for match in re.finditer(pat, low, re.IGNORECASE):
             sentence = _sentence_around(low, match.start(), match.end())
-            axis = _axis_from_context(sentence)
-            if axis:
-                axis_blocks[axis] = reason
-                found.append({"axis": axis, "scope": "axis", "reason": reason})
+            axes = [axis for axis, aliases in AXIS_ALIASES.items()
+                    if any(re.search(rf"\b{re.escape(alias)}\b", sentence, re.IGNORECASE) for alias in aliases)]
+            if axes:
+                for axis in axes:
+                    axis_blocks[axis] = reason
+                    found.append({"axis": axis, "scope": "axis", "reason": reason})
             else:
                 for ax in AXIS_ALIASES:
                     axis_blocks[ax] = reason
@@ -188,7 +196,7 @@ def _is_sku_like(value: str) -> bool:
     if re.search(r"\b(?:sku|c[oó]digo|ref\.?|proddp\d+)\b", value, re.IGNORECASE):
         return True
     stripped = value.strip()
-    if re.search(r"\d", stripped) and re.search(r"[A-Za-z]", stripped) and not re.fullmatch(r"\d+(?:[,.]\d+)?\s*(?:ml|l|cm|m|kg|g|mm)", stripped, re.IGNORECASE):
+    if re.search(r"\d", stripped) and re.search(r"[A-Za-z]", stripped) and not re.fullmatch(r"\d+(?:[,.]\d+)?\s*(?:ml|l|cm|m|kg|g|mm|v)", stripped, re.IGNORECASE):
         return True
     return False
 
@@ -216,7 +224,7 @@ def _looks_like_measure_option(value: str) -> bool:
     low = value.lower().strip()
     if _is_dimension_technical(low):
         return False
-    return bool(re.fullmatch(r"\d+(?:[,.]\d+)?\s*(?:ml|l|litros?|cm|m|metros?|mm|kg|g|gramas?)", low, re.IGNORECASE))
+    return bool(re.fullmatch(r"\d+(?:[,.]\d+)?\s*(?:ml|l|litros?|cm|m|metros?|mm|kg|g|gramas?|v)", low, re.IGNORECASE))
 
 
 def _clean_candidate(value: str) -> str:
@@ -234,6 +242,8 @@ def _base_option_name(value: str) -> str:
 
 
 def _split_options(body: str) -> list[str]:
+    # Watch descriptions label the color of the case/bezel, not two options.
+    body = re.sub(r"\bcaixa\s*/\s*bisel\s+", "", body, flags=re.IGNORECASE)
     chunks = re.split(r"\s*(?:(?<!\d),|,(?!\d)|;|\n|/|\s+\|\s+|\s+e\s+|\s+ou\s+)\s*", body, flags=re.IGNORECASE)
     out = []
     for chunk in chunks:
@@ -250,11 +260,15 @@ def _extract_body_after_trigger(text: str, axis: str) -> list[tuple[str, str]]:
             rest = text[m.end():]
             lines = rest.splitlines()
             item_lines = []
+            first_raw = (lines[0] if lines else "").strip(" :")
             first = _cut_at_boundary(lines[0] if lines else "", axis).strip(" :")
             if first:
                 item_lines.append(first)
-            # If the same line already ended the list, do not consume later prose.
-            following = lines[1:40] if first == (lines[0] if lines else "").strip(" :") else []
+            # Only look at later lines when the trigger label had nothing after it
+            # on its own line (e.g. "Cores disponiveis:\n- Preto\n- Branco"). A bare
+            # single value right after the label (e.g. "Modelo: AL-2992") is a spec
+            # field, not the start of a list, so it must never pull in later prose.
+            following = lines[1:40] if not first_raw else []
             for line in following:
                 stripped = line.strip()
                 if not stripped:
@@ -271,6 +285,10 @@ def _extract_body_after_trigger(text: str, axis: str) -> list[tuple[str, str]]:
 
 
 def _is_boundary_line(line: str, current_axis: str) -> bool:
+    line = re.sub(r"^[\s\-–—•*▪●✔→]+", "", line)
+    # Technical fields and paragraphs never extend an empty variation heading.
+    if ":" in line and not re.match(r"^[^:]+:\s*(?:\d+\s*(?:un|und|unds|unid|unids|unidades?)?|esgotad[oa]|sem\s+estoque|indispon[ií]vel)\.?$", line, re.IGNORECASE):
+        return True
     boundary = r"^(garantia|validade|medidas?|dimens|peso|descri[cç][aã]o|caracter[íi]sticas?|conte[úu]do|informa[cç][õo]es?|marca|fabricante|ean|ncm)\b"
     if re.match(boundary, line, re.IGNORECASE):
         return True
@@ -303,20 +321,6 @@ def _cut_at_boundary(text: str, current_axis: str) -> str:
     return text[:cut].rstrip(" .;\n")
 
 
-def _extract_dropper_structured(text: str) -> list[tuple[str, str]]:
-    out = []
-    if "variações inclusas" not in text.lower():
-        return out
-    start = re.search(r"varia[cç][õo]es\s+inclusas\s*:", text, re.IGNORECASE)
-    section = text[start.end():] if start else text
-    section = re.split(r"\b(?:Anunciar|DESCRI[ÇC][ÃA]O|Informa[cç][õo]es\s+do\s+produto)\b", section, flags=re.IGNORECASE)[0]
-    for name, amount in re.findall(r"(?:^|\s)([A-Za-zÀ-ÿ ]{2,32}?)\s+[—–-]\s+SKU\s+ProdDP\d+\s+(\d+)\s+un", section, flags=re.IGNORECASE):
-        clean = _clean_candidate(name)
-        if clean:
-            out.append((clean, f"{clean} ({amount} un)"))
-    return out
-
-
 def _stock_for_option(name: str, evidence: str, full_text: str) -> tuple[Optional[int], str]:
     name_re = re.escape(name)
     # Evidence belongs to this exact option. Scanning the entire description with
@@ -343,8 +347,12 @@ def _valid_for_axis(axis: str, value: str) -> tuple[bool, str]:
         return False, "vazio após limpeza"
     if _is_sku_like(base):
         return False, "parece SKU/código, não variação"
+    if ":" in base or re.fullmatch(r"[\d\s.,]+", base) and axis == "Modelo":
+        return False, "campo técnico, não opção escolhível"
     if axis == "Medida" and _is_dimension_technical(base):
         return False, "medida técnica/dimensão do produto"
+    if axis == "Modelo" and _looks_like_measure_option(base):
+        return False, "valor técnico, não modelo escolhível"
     if len(base.split()) > 4:
         return False, "frase longa/descritiva"
     if axis == "Cor" and not _looks_like_color(base):
@@ -361,6 +369,8 @@ def _valid_for_axis(axis: str, value: str) -> tuple[bool, str]:
 def _format_option(axis: str, value: str) -> str:
     display = _title_case(value)
     if axis == "Medida":
+        if re.fullmatch(r"\d+\s*v", value, re.IGNORECASE):
+            return re.sub(r"\s+", "", value).lower()
         display = re.sub(r"\b(\d+(?:[,.]\d+)?)\s*l\b", lambda m: f"{m.group(1)} L" if " " in m.group(0) else f"{m.group(1)}L", display, flags=re.IGNORECASE)
         display = re.sub(r"\b(\d+(?:[,.]\d+)?)\s*ml\b", lambda m: f"{m.group(1)}ml" if " " not in m.group(0) else f"{m.group(1)} ml", display, flags=re.IGNORECASE)
     return display
@@ -368,8 +378,6 @@ def _format_option(axis: str, value: str) -> str:
 
 def _analyze_axis(axis: str, text: str, axis_blocks: dict[str, str]) -> AxisAnalysis:
     candidates = _extract_body_after_trigger(text, axis)
-    if axis == "Cor":
-        candidates.extend(_extract_dropper_structured(text))
     options: list[VariationOption] = []
     ignored = []
     seen = set()

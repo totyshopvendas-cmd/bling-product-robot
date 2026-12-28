@@ -70,7 +70,7 @@ async def ensure_installed(find_binary, expected_path, log):
                 return True
             await log('warning', 'Preparando Chromium; a captura aguardará a instalação terminar.')
             proc = await asyncio.create_subprocess_exec(
-                sys.executable, '-m', 'playwright', 'install', 'chromium',
+                sys.executable, '-m', 'playwright', 'install', 'chromium', '--only-shell',
                 env=dict(os.environ), stdout=asyncio.subprocess.PIPE,
                 stderr=asyncio.subprocess.PIPE, start_new_session=True,
             )
@@ -85,11 +85,33 @@ async def ensure_installed(find_binary, expected_path, log):
                     await proc.communicate()
             if proc.returncode != 0 or not binary_ready(expected_path() or find_binary()):
                 raise RuntimeError('Instalação do Chromium não foi concluída; captura não iniciada.')
+            _cleanup_old_browsers(expected_path())
             await log('success', 'Chromium preparado; captura liberada.')
             return True
     except Exception as exc:
         await log('error', f'Falha ao preparar Chromium: {str(exc)[:180]}')
         return False
+
+
+def _cleanup_old_browsers(keep_binary):
+    """Remove other installed chromium/chromium_headless_shell revisions so the
+    pod's ephemeral storage does not fill up with stale builds after a version
+    pin change (this previously caused pod evictions)."""
+    if not keep_binary:
+        return
+    import shutil
+    base = Path(os.environ.get('PLAYWRIGHT_BROWSERS_PATH', '/pw-browsers'))
+    keep_dir = Path(keep_binary).parent.parent.name
+    try:
+        for entry in base.iterdir():
+            if not entry.is_dir():
+                continue
+            if entry.name == keep_dir:
+                continue
+            if entry.name.startswith('chromium-') or entry.name.startswith('chromium_headless_shell-'):
+                shutil.rmtree(entry, ignore_errors=True)
+    except Exception:
+        pass
 
 
 async def launch_chromium(playwright, **options):
