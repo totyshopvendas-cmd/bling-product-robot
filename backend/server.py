@@ -225,9 +225,9 @@ async def pricing_export():
 
     async def gen():
         yield "Custo do Catálogo;Preço da Loja;Preço de Venda\n"
-        async for r in db.pricing.find({}, {"_id": 0}).sort("cost_cents", 1):
-            cost = f"{r['cost_cents'] / 100:.2f}".replace(".", ",")
-            yield f"{cost};{r.get('store_price_brl', '')};{r.get('sale_price_int', '')}\n"
+        for cost_cents, store_price, sale_price in pricing_service.export_rows():
+            cost = f"{cost_cents / 100:.2f}".replace(".", ",")
+            yield f"{cost};{store_price};{sale_price}\n"
 
     return StreamingResponse(
         gen(), media_type="text/csv",
@@ -946,7 +946,7 @@ async def bling_bulk_job_stop() -> dict:
 # ---------- Dashboard ----------
 @api.get("/dashboard/stats", response_model=DashboardStats)
 async def dashboard_stats() -> DashboardStats:
-    pricing_count = await db.pricing.count_documents({})
+    pricing_count = pricing_service.count()
     bling = await bling_service.status()
     jd = await johndrop_bot.get_johndrop_credentials()
     processed = await robot_service.count_logs_today()
