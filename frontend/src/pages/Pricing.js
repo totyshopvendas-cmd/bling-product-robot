@@ -58,7 +58,7 @@ export default function PricingPage() {
         <div className="label-overline mb-1">Precificação</div>
         <h1 className="font-display text-3xl font-bold tracking-tighter">Tabela de Preços</h1>
         <p className="text-sm text-muted-foreground mt-1 max-w-3xl">
-          Importe o CSV de precificação. O robô consulta o custo do produto JohnDrop e copia o "Preço de Venda" (formato inteiro, sem pontuação).
+          Importe o CSV ou a planilha Excel (.xlsx) de precificação. O robô consulta o custo do produto JohnDrop e copia o "Preço de Venda" (formato inteiro, sem pontuação).
         </p>
       </div>
 
@@ -75,15 +75,15 @@ export default function PricingPage() {
         </div>
 
         <div className="border border-border bg-white p-6 lg:col-span-2">
-          <div className="label-overline mb-2">Importar CSV</div>
+          <div className="label-overline mb-2">Importar CSV ou Excel</div>
           <p className="text-xs text-muted-foreground mb-3">
-            Formato: <span className="font-mono">Custo do Catálogo;Preço da Loja;Preço de Venda</span> (separador <span className="font-mono">;</span>)
+            Formatos aceitos: <span className="font-mono">.csv</span> (separado por <span className="font-mono">;</span>) ou <span className="font-mono">.xlsx</span>
           </p>
           <input
             ref={fileRef}
             data-testid="pricing-upload"
             type="file"
-            accept=".csv"
+            accept=".csv,.xlsx,.xls"
             onChange={onUpload}
             className="hidden"
           />
@@ -94,7 +94,7 @@ export default function PricingPage() {
             className="bg-[#EE7B22] text-white text-sm font-medium px-4 py-2.5 rounded-sm hover:bg-[#C9651A] disabled:opacity-50 inline-flex items-center gap-2"
           >
             <Upload className="h-4 w-4" />
-            {uploading ? "Importando…" : "Selecionar CSV"}
+            {uploading ? "Importando…" : "Selecionar CSV ou Excel"}
           </button>
         </div>
       </div>

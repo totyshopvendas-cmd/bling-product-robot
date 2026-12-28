@@ -11,32 +11,83 @@ from db import db
 from models import PriceLookupResponse
 
 
-def _to_cents(value: str) -> int:
-    value = value.strip().replace(".", "").replace(",", ".")
+def _to_cents(value) -> int:
+    if isinstance(value, (int, float)):
+        return int(round(float(value) * 100))
+    value = str(value).strip()
+    # Número com ponto decimal vindo do Excel (ex.: "1.01") ou formato BR (ex.: "21,99")
+    if "," in value:
+        value = value.replace(".", "").replace(",", ".")
     return int(round(float(value) * 100))
 
 
+def _to_store_price(value) -> str:
+    if value is None:
+        return ""
+    if isinstance(value, (int, float)):
+        return f"{float(value):.2f}".replace(".", ",")
+    return str(value).strip()
+
+
+def _to_sale_int(value) -> int:
+    if isinstance(value, (int, float)):
+        return int(round(float(value)))
+    text = str(value).strip()
+    if "," in text:
+        text = text.replace(".", "").replace(",", ".")
+    return int(round(float(text)))
+
+
+def _read_xlsx_rows(content: bytes):
+    """Lê a primeira aba (ou 'Tabela de Preços') de um arquivo .xlsx."""
+    import openpyxl
+    wb = openpyxl.load_workbook(io.BytesIO(content), read_only=True, data_only=True)
+    try:
+        ws = None
+        for name in wb.sheetnames:
+            if "tabela" in name.lower() and "pre" in name.lower():
+                ws = wb[name]
+                break
+        if ws is None:
+            ws = wb[wb.sheetnames[0]]
+        return [list(row) for row in ws.iter_rows(values_only=True)]
+    finally:
+        try:
+            wb.close()
+        except Exception:
+            pass
+
+
 async def import_csv(content: bytes) -> dict:
-    """Parse CSV bytes, store all rows in MongoDB. Returns stats."""
-    text = content.decode("utf-8-sig", errors="replace")
-    reader = csv.reader(io.StringIO(text), delimiter=";")
-    rows = list(reader)
+    """Parse CSV or XLSX bytes, store all rows in MongoDB. Returns stats."""
+    if content[:2] == b"PK":
+        try:
+            rows = _read_xlsx_rows(content)
+        except Exception as exc:
+            return {"imported": 0, "errors": [f"Erro ao ler Excel: {exc}"]}
+    else:
+        text = content.decode("utf-8-sig", errors="replace")
+        reader = csv.reader(io.StringIO(text), delimiter=";")
+        rows = list(reader)
     if not rows:
         return {"imported": 0, "errors": ["Arquivo vazio"]}
 
     # Detect header
-    start = 1 if any(c.lower().startswith("custo") for c in rows[0]) else 0
+    first = [str(c or "").strip().lower() for c in rows[0]]
+    start = 1 if any(c.startswith("custo") for c in first) else 0
 
     docs = []
     errors = []
     for i, row in enumerate(rows[start:], start=start + 1):
+        if row is None or len([c for c in row if c is not None and str(c).strip() != ""]) == 0:
+            continue
         if len(row) < 3:
             errors.append(f"L{i}: colunas insuficientes")
             continue
         try:
             cost_cents = _to_cents(row[0])
-            store_price = row[1].strip()
-            sale_price_int = int(row[2].strip())
+            store_price = _to_store_price(row[1])
+            sale_price_int = _to_sale_int(row[2])
             docs.append({
                 "cost_cents": cost_cents,
                 "store_price_brl": store_price,
