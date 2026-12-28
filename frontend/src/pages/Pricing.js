@@ -24,16 +24,27 @@ export default function PricingPage() {
   const onUpload = async (e) => {
     const file = e.target.files?.[0];
     if (!file) return;
+    const lower = (file.name || "").toLowerCase();
+    if (lower.endsWith(".xls")) {
+      toast.error("Arquivo .xls antigo não é suportado. Salve a planilha como .xlsx ou .csv.");
+      e.target.value = "";
+      return;
+    }
     setUploading(true);
     try {
       const { data } = await endpoints.uploadPricing(file);
-      toast.success(`${data.imported.toLocaleString("pt-BR")} linhas importadas`);
-      if (data.errors?.length) {
-        toast.warning(`${data.errors.length} avisos`);
+      const imported = Number(data?.imported || 0);
+      const errors = data?.errors || [];
+      if (imported > 0) {
+        toast.success(`${imported.toLocaleString("pt-BR")} linhas importadas`);
+        if (errors.length) toast.warning(`${errors.length} avisos (linhas ignoradas)`);
+      } else {
+        toast.error(errors[0] || "Nenhuma linha válida encontrada no arquivo");
       }
       await load();
     } catch (e) {
-      toast.error("Falha no upload: " + (e?.response?.data?.detail || e.message));
+      const detail = e?.response?.data?.detail;
+      toast.error("Falha no upload: " + (typeof detail === "string" ? detail : e.message));
     } finally {
       setUploading(false);
       e.target.value = "";
@@ -42,12 +53,19 @@ export default function PricingPage() {
 
   const onLookup = async (e) => {
     e?.preventDefault?.();
+    const raw = String(lookup.cost ?? "").replace(",", ".").trim();
+    const cost = Number(raw);
+    if (!raw || !Number.isFinite(cost) || cost < 0) {
+      toast.error("Informe um custo válido (ex: 21.99)");
+      return;
+    }
     setLookup(l => ({ ...l, loading: true }));
     try {
-      const { data } = await endpoints.lookupPrice(parseFloat(lookup.cost));
+      const { data } = await endpoints.lookupPrice(cost);
       setLookup(l => ({ ...l, result: data, loading: false }));
     } catch (err) {
-      toast.error(err.message);
+      const detail = err?.response?.data?.detail;
+      toast.error(typeof detail === "string" ? detail : err.message);
       setLookup(l => ({ ...l, loading: false }));
     }
   };
@@ -77,13 +95,13 @@ export default function PricingPage() {
         <div className="border border-border bg-white p-6 lg:col-span-2">
           <div className="label-overline mb-2">Importar CSV ou Excel</div>
           <p className="text-xs text-muted-foreground mb-3">
-            Formatos aceitos: <span className="font-mono">.csv</span> (separado por <span className="font-mono">;</span>) ou <span className="font-mono">.xlsx</span>
+            Formatos aceitos: <span className="font-mono">.csv</span> (separado por <span className="font-mono">;</span>) ou <span className="font-mono">.xlsx</span> (aba "Tabela de Preços")
           </p>
           <input
             ref={fileRef}
             data-testid="pricing-upload"
             type="file"
-            accept=".csv,.xlsx,.xls"
+            accept=".csv,.xlsx"
             onChange={onUpload}
             className="hidden"
           />

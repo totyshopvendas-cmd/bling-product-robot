@@ -1,4 +1,5 @@
 """FastAPI server for TotyShop Automation."""
+import math
 import os
 from typing import Optional
 import logging
@@ -97,17 +98,31 @@ async def _startup() -> None:
             logger.info("Banco local (sem MongoDB): %s", local_db_info())
     except Exception as e:
         logger.warning(f"banco local: {e}")
-    await initialize_exports()
+    try:
+        await initialize_exports()
+    except Exception as e:
+        logger.warning(f"exports init: {e}")
     try:
         await init_indexes()
     except Exception as e:
         logger.warning(f"index init: {e}")
+    try:
+        pricing_count = pricing_service.count()
+        if pricing_count:
+            logger.info("Tabela de preços carregada: %s linhas", pricing_count)
+        else:
+            logger.warning("Tabela de preços vazia/ausente — importe o CSV/XLSX em Tabela de Preços")
+    except Exception as e:
+        logger.warning(f"tabela de preços: {e}")
     # Auto-install Chromium if missing (container may be reset between deploys).
     # Uses dynamic version detection — works with any playwright version.
     try:
         if not johndrop_bot.chromium_status()["installed"]:
-            logger.warning("Chromium ausente — instalando em background...")
-            queue_installation(johndrop_bot._ensure_chromium_installed)
+            if os.environ.get("TOTYSHOP_DISABLE_CHROMIUM_AUTOINSTALL", "").strip().lower() in ("1", "true", "yes", "sim"):
+                logger.info("Chromium ausente — auto-instalação desativada por ambiente")
+            else:
+                logger.warning("Chromium ausente — instalando em background...")
+                queue_installation(johndrop_bot._ensure_chromium_installed)
         else:
             logger.info(f"Chromium pronto: {johndrop_bot._find_chromium_binary()}")
     except Exception as e:
@@ -201,15 +216,27 @@ async def clean_titles_batch(payload: BatchTitleRequest) -> dict:
 # ---------- Pricing ----------
 @api.post("/pricing/upload")
 async def upload_pricing(file: UploadFile = File(...)) -> dict:
-    content = await file.read()
+    try:
+        content = await file.read()
+    except Exception as e:
+        return {"imported": 0, "errors": [f"Falha ao ler o arquivo: {e}"]}
     if len(content) > 50 * 1024 * 1024:
         raise HTTPException(413, "Arquivo muito grande (>50MB)")
-    res = await pricing_service.import_csv(content)
+    name = (file.filename or "").lower()
+    if name.endswith(".xls"):
+        return {"imported": 0, "errors": ["Arquivo .xls antigo não é suportado. Salve como .xlsx ou .csv e importe de novo."]}
+    try:
+        res = await pricing_service.import_csv(content)
+    except Exception as e:
+        logger.exception("pricing upload failed: %s", e)
+        return {"imported": 0, "errors": [f"Falha ao importar a tabela: {e}"]}
     return res
 
 
 @api.get("/pricing/lookup", response_model=PriceLookupResponse)
 async def lookup_price_endpoint(cost: float = Query(...)) -> PriceLookupResponse:
+    if not math.isfinite(cost) or cost < 0:
+        raise HTTPException(400, "Informe um custo válido (número maior ou igual a zero)")
     return await pricing_service.lookup_price(cost)
 
 
@@ -562,8 +589,8 @@ _STOCK_SYNC_STATE = {"running": False, "started_at": None, "last_summary": None}
 async def _stock_sync_task() -> None:
     import uuid as _uuid
     run_id = str(_uuid.uuid4())
-    await stock_sync.start_run(run_id)
     try:
+        await stock_sync.start_run(run_id)
         scrape = await stock_sync_bot.collect_supplier_items(
             on_phase=lambda phase: stock_sync.set_phase(run_id, phase),
         )
@@ -1019,12 +1046,16 @@ async def spa_root():
 @app.get("/{full_path:path}")
 async def spa_fallback(full_path: str):
     """Serve o build do React para o painel funcionar em um único endereço local."""
-    if full_path.startswith("api/"):
+    if full_path == "api" or full_path.startswith("api/"):
         raise HTTPException(404, "Not Found")
     if not FRONTEND_BUILD.exists():
         raise HTTPException(404, "frontend não compilado")
-    candidate = (FRONTEND_BUILD / full_path).resolve()
     build_root = FRONTEND_BUILD.resolve()
-    if str(candidate).startswith(str(build_root)) and candidate.is_file():
+    candidate = (FRONTEND_BUILD / full_path).resolve()
+    try:
+        inside = candidate.is_relative_to(build_root)
+    except AttributeError:  # Python < 3.9 (não é o caso do pacote, mas mantém compatível)
+        inside = str(candidate).startswith(str(build_root) + os.sep)
+    if inside and candidate.is_file():
         return FileResponse(candidate)
     return _index_html()

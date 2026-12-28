@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { useSearchParams } from "react-router-dom";
 import { endpoints } from "@/lib/api";
+import { logger } from "@/lib/logger";
 import { ShopeeMappingPicker } from "@/components/ShopeeMappingPicker";
 import { toast } from "sonner";
 import {
@@ -23,23 +24,28 @@ export default function ShopeeExportGuardPage() {
 
   const load = useCallback(async () => {
     try {
-      const [s, b, m] = await Promise.all([
+      const [sRes, bRes, mRes] = await Promise.allSettled([
         endpoints.shopeeStatus(),
         endpoints.shopeeValidationProducts("BLOCKED", 50),
         endpoints.shopeeMappings("", 300),
       ]);
-      setStatus(s.data);
-      setBlocked(b.data.items || []);
-      setMappings(m.data.items || []);
-      if (s.data?.partner_id_masked && !form.partner_id) {
-        setForm((prev) => ({ ...prev, partner_id: s.data.partner_id_masked }));
+      if (sRes.status === "fulfilled") {
+        setStatus(sRes.value.data);
+        const masked = sRes.value.data?.partner_id_masked;
+        if (masked) {
+          setForm((prev) => (prev.partner_id ? prev : { ...prev, partner_id: masked }));
+        }
       }
+      if (bRes.status === "fulfilled") setBlocked(bRes.value.data.items || []);
+      if (mRes.status === "fulfilled") setMappings(mRes.value.data.items || []);
+      const failed = [sRes, bRes, mRes].find((r) => r.status === "rejected");
+      if (failed) logger.error("shopee guard load", failed.reason);
     } finally {
       setRefreshing(false);
       setBusySync(false);
       setBusyValidation(false);
     }
-  }, [form.partner_id]);
+  }, []);
 
   useEffect(() => {
     const connected = searchParams.get("shopee");

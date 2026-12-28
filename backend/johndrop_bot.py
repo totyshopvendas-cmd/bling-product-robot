@@ -36,6 +36,19 @@ SKU_ALLOWED_RE = re.compile(r"[^A-Za-z0-9\-]")
 DELAY_BETWEEN_PRODUCTS_S = 25  # pause após cadastrar com sucesso (evita rate-limit do JohnDrop)
 
 
+async def _interruptible_sleep(seconds: float) -> None:
+    """Dorme em passos curtos para que o botão Parar funcione rápido."""
+    remaining = max(0.0, float(seconds or 0))
+    while remaining > 0 and not robot.stop_flag:
+        step = min(0.25, remaining)
+        await asyncio.sleep(step)
+        remaining -= step
+
+
+def _stopped() -> bool:
+    return bool(robot.stop_flag)
+
+
 async def _save_credentials(username: str, password: str):
     await db.settings.update_one(
         {"key": "johndrop_creds"},
@@ -185,14 +198,15 @@ async def _playwright_available() -> bool:
         return False
     # Probe: try a quick launch+close. If it fails, fall back to mock.
     try:
+        from chromium_runtime import launch_chromium
         async with async_playwright() as pw:
-            browser = await pw.chromium.launch(
-                headless=True,
-                executable_path=_find_chromium_binary(),
-                args=["--no-sandbox", "--disable-dev-shm-usage"],
-                timeout=30000,
+            browser = await launch_chromium(
+                pw, headless=True, args=["--no-sandbox", "--disable-dev-shm-usage"], timeout=30000,
             )
-            await browser.close()
+            try:
+                await asyncio.wait_for(browser.close(), timeout=15)
+            except Exception:
+                pass
         return True
     except Exception as e:
         await add_log("warning", f"Playwright indisponível — modo MOCKED ativo. ({str(e)[:120]})")
@@ -224,16 +238,20 @@ async def _safe_enrich_bling(sku: str, cleaned_title: str, raw_description: str,
 
 async def run_bot(max_products: int = 10, dry_run: bool = True):
     """Main bot loop. Set robot.state during execution."""
-    robot.reset()
-    robot.state = "running"
-    robot.started_at = datetime.now(timezone.utc)
-    await add_log("info", f"Robô iniciado (max={max_products}, dry_run={dry_run})")
+    if robot.state != "running":
+        robot.state = "running"
+    if robot.started_at is None:
+        robot.started_at = datetime.now(timezone.utc)
     try:
+        await add_log("info", f"Robô iniciado (max={max_products}, dry_run={dry_run})")
         creds = await _get_credentials()
         if not creds:
             robot.state = "error"
             robot.message = "Credenciais JohnDrop não configuradas"
             await add_log("error", "Credenciais JohnDrop ausentes. Configure em Configurações.")
+            return
+        if _stopped():
+            await add_log("warning", "Robô interrompido antes de iniciar")
             return
 
         await add_log("info", "Verificando navegador (Edge/Chrome) e login...")
@@ -248,11 +266,16 @@ async def run_bot(max_products: int = 10, dry_run: bool = True):
             return
 
         await _run_playwright(creds["username"], creds["password"], max_products, dry_run)
+    except asyncio.CancelledError:
+        robot.message = robot.message or "Robô interrompido pelo usuário"
+        await add_log("warning", "Execução do robô cancelada")
+        raise
     except Exception as e:
         await add_log("error", f"Falha na execução do robô: {str(e)[:200]}")
         robot.state = "error"
         robot.message = str(e)[:200]
     finally:
+        robot.current_product = None
         robot.finished_at = datetime.now(timezone.utc)
         if robot.state == "running":
             robot.state = "idle"
@@ -288,8 +311,7 @@ async def _run_mock(max_products: int):
             sale_price=price.sale_price_int,
         )
         robot.success += 1
-        await asyncio.sleep(0.5)
-    robot.state = "idle"
+        await _interruptible_sleep(0.5)
 
 
 CARD_SELECTOR = (
@@ -300,17 +322,47 @@ CARD_SELECTOR = (
 
 
 async def _login_johndrop(page, username: str, password: str) -> bool:
-    """Login on JohnDrop. Returns True on success."""
+    """Login on JohnDrop. Returns True on success (tolerante a login SPA/lento)."""
     await add_log("info", "Abrindo página de login JohnDrop...")
-    await page.goto(JOHNDROP_LOGIN_URL, wait_until="domcontentloaded", timeout=60000)
-    await page.wait_for_timeout(1500)
-    await page.fill('input[type="email"], input[name="email"]', username)
-    await page.fill('input[type="password"], input[name="password"]', password)
-    async with page.expect_navigation(wait_until="domcontentloaded", timeout=60000):
-        await page.click('button[type="submit"]')
-    if "login" in page.url.lower():
-        await add_log("error", "Falha no login JohnDrop — verifique credenciais")
+    await page.goto(JOHNDROP_LOGIN_URL, wait_until="domcontentloaded", timeout=45000)
+    try:
+        await page.wait_for_selector('input[type="email"], input[name="email"]', timeout=15000)
+    except Exception:
+        await page.wait_for_timeout(1500)
+    email_sel = 'input[type="email"], input[name="email"]'
+    pass_sel = 'input[type="password"], input[name="password"]'
+    try:
+        await page.fill(email_sel, username)
+        await page.fill(pass_sel, password)
+    except Exception as e:
+        await add_log("error", f"Campo de login JohnDrop não encontrado: {str(e)[:140]}")
         return False
+    try:
+        submit = page.locator('button[type="submit"]').first
+        if await submit.count() == 0:
+            submit = page.locator('button:has-text("Entrar"), button:has-text("Login")').first
+        await submit.click(timeout=15000)
+    except Exception as e:
+        await add_log("error", f"Não foi possível clicar em Entrar no JohnDrop: {str(e)[:140]}")
+        return False
+    import time as _time
+    deadline = _time.monotonic() + 45
+    while _time.monotonic() < deadline and "login" in (page.url or "").lower():
+        await asyncio.sleep(0.5)
+    if "login" in (page.url or "").lower():
+        # Pode ser login por SPA que demora a trocar a URL; espera um pouco mais.
+        await page.wait_for_timeout(1500)
+    if "login" in (page.url or "").lower():
+        try:
+            snippet = await page.evaluate("() => (document.querySelector('.alert, .error, [role=alert]')?.innerText || '').slice(0, 200)")
+        except Exception:
+            snippet = ""
+        await add_log("error", f"Falha no login JohnDrop — verifique credenciais. {snippet}".strip())
+        return False
+    try:
+        await page.wait_for_load_state("domcontentloaded", timeout=15000)
+    except Exception:
+        pass
     await add_log("success", "Login JohnDrop OK")
     return True
 
@@ -840,14 +892,20 @@ async def _submit_product(page, cleaned_title: str, sale_price: int, raw_title: 
                 pass
             return False
 
-        # Wait for the redirect away from /createv2 to settle (avoids ERR_ABORTED on next goto)
-        try:
-            await page.wait_for_function(
-                "() => !window.location.pathname.includes('createv2')",
-                timeout=45000,
-            )
-        except Exception:
-            pass
+        # Wait for the redirect away from /createv2 to settle (avoids ERR_ABORTED on next goto).
+        # Faz em passos curtos para o botão Parar não ficar preso 45s.
+        import time as _time
+        deadline = _time.monotonic() + 45
+        while _time.monotonic() < deadline and not _stopped():
+            try:
+                done = await page.evaluate("() => !window.location.pathname.includes('createv2')")
+                if done:
+                    break
+            except Exception:
+                pass
+            await asyncio.sleep(0.5)
+        if _stopped():
+            return False
         try:
             await page.wait_for_load_state("domcontentloaded", timeout=20000)
         except Exception:
@@ -901,6 +959,9 @@ async def _process_one_product(page, dry_run: bool, seen_skus: set) -> bool:
         robot.failed += 1
         robot.processed += 1
         return True
+
+    if _stopped():
+        return False
 
     # 1. Select the TotyShop-Bling integration
     await _select_integration(page)
@@ -1000,31 +1061,46 @@ async def _process_one_product(page, dry_run: bool, seen_skus: set) -> bool:
     robot.processed += 1
 
     # Pause after a real successful cadastro to give JohnDrop time to settle
-    if submitted_ok and not dry_run:
+    if submitted_ok and not dry_run and not _stopped():
         robot.current_product = f"⏸ Aguardando {DELAY_BETWEEN_PRODUCTS_S}s antes do próximo..."
         await add_log("info", f"Pausa de {DELAY_BETWEEN_PRODUCTS_S}s antes do próximo cadastro")
-        await asyncio.sleep(DELAY_BETWEEN_PRODUCTS_S)
+        await _interruptible_sleep(DELAY_BETWEEN_PRODUCTS_S)
+
+    if _stopped():
+        return True
 
     # Always re-apply the filter via dropdown + search button so cadastered products
     # are removed from the list. Just navigating via URL is NOT enough.
     await _open_catalog(page)
-    await asyncio.sleep(1.0)
+    await _interruptible_sleep(1.0)
     return True
 
 
 async def _run_playwright(username: str, password: str, max_products: int, dry_run: bool):
     """Playwright automation orchestrator against app.jonhdrop.com.br"""
     from playwright.async_api import async_playwright
+    from chromium_runtime import launch_chromium
 
     async with async_playwright() as pw:
-        browser = await pw.chromium.launch(headless=True, executable_path=_find_chromium_binary(), args=["--no-sandbox", "--disable-dev-shm-usage"])
-        context = await browser.new_context(viewport={"width": 1366, "height": 900})
-        page = await context.new_page()
-
+        browser = await launch_chromium(
+            pw, headless=True, args=["--no-sandbox", "--disable-dev-shm-usage"], timeout=30000,
+        )
+        context = None
         try:
+            context = await browser.new_context(viewport={"width": 1366, "height": 900})
+            context.set_default_timeout(30000)
+            context.set_default_navigation_timeout(45000)
+            page = await context.new_page()
+
+            if _stopped():
+                await add_log("warning", "Robô interrompido antes do login")
+                return
             if not await _login_johndrop(page, username, password):
                 robot.state = "error"
                 robot.message = "Login falhou"
+                return
+            if _stopped():
+                await add_log("warning", "Robô interrompido após o login")
                 return
 
             await _open_catalog(page)
@@ -1042,11 +1118,36 @@ async def _run_playwright(username: str, password: str, max_products: int, dry_r
                         "Verifique o provedor em Configurações → Inteligência Artificial e use 'Enriquecer em Lote' para reprocessar.",
                     )
                     break
-                if not await _process_one_product(page, dry_run, seen_skus):
+                try:
+                    found = await _process_one_product(page, dry_run, seen_skus)
+                except asyncio.CancelledError:
+                    raise
+                except Exception as exc:
+                    await add_log("error", f"Erro ao processar produto: {str(exc)[:180]}")
+                    robot.failed += 1
+                    robot.processed += 1
+                    processed_count += 1
+                    if _stopped():
+                        break
+                    try:
+                        await _open_catalog(page)
+                    except Exception as nav_exc:
+                        await add_log("error", f"Não foi possível voltar ao catálogo: {str(nav_exc)[:120]}")
+                        break
+                    continue
+                if not found:
                     break
                 processed_count += 1
         finally:
-            await browser.close()
+            try:
+                if context is not None:
+                    await asyncio.wait_for(context.close(), timeout=10)
+            except Exception:
+                pass
+            try:
+                await asyncio.wait_for(browser.close(), timeout=15)
+            except Exception:
+                pass
             if robot.state == "running":
                 robot.state = "idle"
             await add_log(
@@ -1055,15 +1156,65 @@ async def _run_playwright(username: str, password: str, max_products: int, dry_r
             )
 
 
+def _bot_task_done(task) -> None:
+    """Garante que o estado nunca fique preso em 'running' se a task morrer."""
+    try:
+        exc = task.exception() if not task.cancelled() else None
+    except Exception:
+        exc = None
+    if robot.state == "running":
+        if exc is not None:
+            robot.state = "error"
+            robot.message = str(exc)[:200]
+        else:
+            robot.state = "idle"
+    if robot.finished_at is None:
+        robot.finished_at = datetime.now(timezone.utc)
+    if robot.task is task:
+        robot.task = None
+
+
 async def start_bot(max_products: int = 10, dry_run: bool = True):
     if robot.state == "running":
         raise ValueError("Robô já está em execução")
-    robot.task = asyncio.create_task(run_bot(max_products=max_products, dry_run=dry_run))
+    # Reset e marca como running ANTES de criar a task (evita dois cliques
+    # simultâneos iniciarem duas execuções e o stop imediato ser perdido).
+    robot.reset()
+    robot.state = "running"
+    robot.started_at = datetime.now(timezone.utc)
+    try:
+        task = asyncio.create_task(run_bot(max_products=max_products, dry_run=dry_run))
+    except Exception:
+        robot.state = "error"
+        raise
+    robot.task = task
+    task.add_done_callback(_bot_task_done)
 
 
 async def stop_bot():
+    was_running = robot.state == "running"
     robot.stop_flag = True
-    await add_log("warning", "Sinal de parada enviado ao robô")
+    task = robot.task
+    if was_running and task is not None and not task.done():
+        try:
+            await asyncio.wait_for(asyncio.shield(task), timeout=3.0)
+        except asyncio.TimeoutError:
+            task.cancel()
+            try:
+                await asyncio.wait_for(asyncio.gather(task, return_exceptions=True), timeout=5.0)
+            except BaseException:
+                pass
+        except asyncio.CancelledError:
+            pass
+        except Exception:
+            pass
+    if task is not None and task.done():
+        robot.task = None
+    if robot.state == "running":
+        robot.state = "idle"
+    if robot.finished_at is None:
+        robot.finished_at = datetime.now(timezone.utc)
+    await add_log("warning", "Sinal de parada enviado ao robô" if was_running else "Robô já estava parado")
 
 
 # expose helper used from API

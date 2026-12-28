@@ -240,7 +240,17 @@ async def batch_generate_ads(payload: BatchGenerateRequest, request: Request) ->
         raise HTTPException(400, "máximo 30 produtos por lote (limite de orçamento da Universal Key)")
 
     base_url = str(request.base_url).rstrip("/")
-    _asyncio_bf.create_task(_do_batch_generate(payload, base_url))
+    _BATCH_AD_STATE.update({
+        "running": True, "total": len(payload.product_ids),
+        "generated": 0, "failed": 0, "scheduled": 0,
+        "started_at": datetime.now(timezone.utc).isoformat(),
+        "finished_at": None, "errors": [], "draft_ids": [],
+    })
+    try:
+        _asyncio_bf.create_task(_do_batch_generate(payload, base_url))
+    except Exception:
+        _BATCH_AD_STATE["running"] = False
+        raise
     return {"ok": True, "started": True, "total": len(payload.product_ids)}
 
 

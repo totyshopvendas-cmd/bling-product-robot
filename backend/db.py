@@ -99,8 +99,17 @@ def flush_local_db(force: bool = False) -> bool:
         return False
     _LOCAL_FILE.parent.mkdir(parents=True, exist_ok=True)
     tmp = _LOCAL_FILE.with_suffix(".tmp")
-    tmp.write_text(raw, encoding="utf-8")
-    os.replace(tmp, _LOCAL_FILE)
+    try:
+        tmp.write_text(raw, encoding="utf-8")
+        os.replace(tmp, _LOCAL_FILE)
+    except OSError:
+        # Windows pode segurar o arquivo destino (antivírus/indexador); grava direto.
+        try:
+            if tmp.exists():
+                tmp.unlink()
+        except OSError:
+            pass
+        _LOCAL_FILE.write_text(raw, encoding="utf-8")
     _last_hash = h
     return True
 
@@ -123,7 +132,11 @@ def start_local_persistence(interval: float = 10.0) -> None:
         load_local_db()
     except Exception as e:
         _log.warning("falha ao carregar banco local: %s", e)
-    _task = _asyncio.get_event_loop().create_task(_flush_loop(interval))
+    try:
+        loop = _asyncio.get_running_loop()
+    except RuntimeError:
+        loop = _asyncio.get_event_loop()
+    _task = loop.create_task(_flush_loop(interval))
 
 
 def stop_local_persistence() -> None:

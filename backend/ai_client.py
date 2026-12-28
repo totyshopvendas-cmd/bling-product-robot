@@ -102,11 +102,11 @@ def status() -> dict:
 def resolve_text(provider: Optional[str], model: Optional[str]) -> Tuple[Optional[str], Optional[str]]:
     forced_p = (os.environ.get("AI_TEXT_PROVIDER") or "").strip().lower()
     forced_m = (os.environ.get("AI_TEXT_MODEL") or "").strip()
-    if forced_p and get_key(forced_p):
+    if forced_p in DEFAULT_TEXT_MODEL and get_key(forced_p):
         return forced_p, forced_m or DEFAULT_TEXT_MODEL.get(forced_p)
     if provider in ("google",):
         provider = "gemini"
-    if provider and get_key(provider):
+    if provider in DEFAULT_TEXT_MODEL and get_key(provider):
         return provider, model or DEFAULT_TEXT_MODEL[provider]
     for p in TEXT_ORDER:
         if get_key(p):

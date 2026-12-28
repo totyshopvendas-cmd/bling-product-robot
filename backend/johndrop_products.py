@@ -98,30 +98,31 @@ async def refresh() -> dict:
         count = 0
         try:
             from playwright.async_api import async_playwright
-            from johndrop_bot import get_johndrop_credentials, _ensure_chromium_installed
-            from stock_sync_bot import _scrape_catalog, JOHNDROP_LOGIN_URL
+            from chromium_runtime import launch_chromium
+            from johndrop_bot import get_johndrop_credentials, _login_johndrop
+            from stock_sync_bot import _scrape_catalog
 
             creds = await get_johndrop_credentials()
             if not creds or not creds.get("username"):
                 raise RuntimeError("Credenciais JohnDrop não configuradas")
-            await _ensure_chromium_installed()
             await add_log("info", "IDs JohnDrop: abrindo 'Meus Produtos'...")
             async with async_playwright() as p:
-                browser = await p.chromium.launch(
-                    headless=True, args=["--no-sandbox", "--disable-dev-shm-usage"],
+                browser = await launch_chromium(
+                    p, headless=True, args=["--no-sandbox", "--disable-dev-shm-usage"], timeout=30000,
                 )
                 try:
-                    page = await (await browser.new_context()).new_page()
-                    await page.goto(JOHNDROP_LOGIN_URL, wait_until="networkidle", timeout=60000)
-                    await page.fill('input[type="email"], input[name="email"]', creds["username"])
-                    await page.fill('input[type="password"], input[name="password"]', creds["password"])
-                    async with page.expect_navigation(wait_until="networkidle", timeout=60000):
-                        await page.click('button[type="submit"]')
-                    if "login" in page.url.lower():
+                    ctx = await browser.new_context()
+                    ctx.set_default_timeout(30000)
+                    ctx.set_default_navigation_timeout(45000)
+                    page = await ctx.new_page()
+                    if not await _login_johndrop(page, creds["username"], creds["password"]):
                         raise RuntimeError("Login JohnDrop falhou")
                     items = await _scrape_catalog(page)
                 finally:
-                    await browser.close()
+                    try:
+                        await asyncio.wait_for(browser.close(), timeout=15)
+                    except Exception:
+                        pass
             count = await store_catalog_items(items)
             await add_log("success", f"IDs JohnDrop: {count} SKUs atualizados de 'Meus Produtos'")
         except Exception as e:

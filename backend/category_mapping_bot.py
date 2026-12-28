@@ -10,6 +10,7 @@ from typing import List
 
 from db import db
 from johndrop_bot import get_johndrop_credentials, _find_chromium_binary
+from chromium_runtime import launch_chromium
 from robot_service import add_log
 
 logger = logging.getLogger(__name__)
@@ -37,12 +38,13 @@ async def scan_marketplace_trees(bling_user: str, bling_pass: str) -> dict:
     )
 
     async with async_playwright() as p:
-        browser = await p.chromium.launch(
-            executable_path=_find_chromium_binary(),
-            headless=True, args=["--no-sandbox", "--disable-dev-shm-usage"],
+        browser = await launch_chromium(
+            p, headless=True, args=["--no-sandbox", "--disable-dev-shm-usage"], timeout=30000,
         )
         try:
             ctx = await browser.new_context()
+            ctx.set_default_timeout(30000)
+            ctx.set_default_navigation_timeout(45000)
             page = await ctx.new_page()
             await add_log("info", "MapCategorias: login no Bling...")
             await page.goto(BLING_LOGIN_URL, wait_until="networkidle", timeout=60000)
@@ -151,7 +153,8 @@ async def scan_marketplace_trees(bling_user: str, bling_pass: str) -> dict:
                 })
         finally:
             try:
-                await browser.close()
+                import asyncio as _aio
+                await _aio.wait_for(browser.close(), timeout=15)
             except Exception:
                 pass
 
@@ -217,12 +220,13 @@ async def apply_mappings_for_categories(
 
     applied_count = 0
     async with async_playwright() as p:
-        browser = await p.chromium.launch(
-            executable_path=_find_chromium_binary(),
-            headless=True, args=["--no-sandbox", "--disable-dev-shm-usage"],
+        browser = await launch_chromium(
+            p, headless=True, args=["--no-sandbox", "--disable-dev-shm-usage"], timeout=30000,
         )
         try:
             ctx = await browser.new_context()
+            ctx.set_default_timeout(30000)
+            ctx.set_default_navigation_timeout(45000)
             page = await ctx.new_page()
             await add_log("info", "ApplyMap: login Bling...")
             await _bling_login(page, bling_user, bling_pass)
@@ -344,7 +348,8 @@ async def apply_mappings_for_categories(
                     await add_log("error", f"ApplyMap '{cat_name}': {e}")
         finally:
             try:
-                await browser.close()
+                import asyncio as _aio
+                await _aio.wait_for(browser.close(), timeout=15)
             except Exception:
                 pass
 

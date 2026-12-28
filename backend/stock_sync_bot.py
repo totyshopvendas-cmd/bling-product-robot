@@ -9,6 +9,7 @@ credentials helper from `johndrop_bot.get_johndrop_credentials()`.
 """
 from __future__ import annotations
 
+import asyncio
 import logging
 import os
 import re
@@ -340,24 +341,20 @@ async def collect_supplier_items(on_phase=None) -> dict:
         from playwright.async_api import async_playwright
     except Exception as e:
         raise RuntimeError("Playwright não está instalado no backend; não foi possível rodar o Sync de Estoque") from e
-    chromium_path = _find_chromium_binary()
+    from chromium_runtime import launch_chromium
+    from johndrop_bot import _login_johndrop
     async with async_playwright() as p:
-        browser = await p.chromium.launch(
-            headless=True,
-            executable_path=chromium_path,
-            args=["--no-sandbox", "--disable-dev-shm-usage"],
+        browser = await launch_chromium(
+            p, headless=True, args=["--no-sandbox", "--disable-dev-shm-usage"], timeout=30000,
         )
         try:
             ctx = await browser.new_context()
+            ctx.set_default_timeout(30000)
+            ctx.set_default_navigation_timeout(45000)
             page = await ctx.new_page()
             await add_log("info", "SyncEstoque: abrindo JohnDrop e fazendo login...")
             await _phase("login")
-            await page.goto(JOHNDROP_LOGIN_URL, wait_until="networkidle", timeout=60000)
-            await page.fill('input[type="email"], input[name="email"]', creds["username"])
-            await page.fill('input[type="password"], input[name="password"]', creds["password"])
-            async with page.expect_navigation(wait_until="networkidle", timeout=60000):
-                await page.click('button[type="submit"]')
-            if "login" in page.url.lower():
+            if not await _login_johndrop(page, creds["username"], creds["password"]):
                 raise RuntimeError("Login JohnDrop falhou — credenciais inválidas")
             await add_log("success", "SyncEstoque: login JohnDrop OK")
 
@@ -378,7 +375,7 @@ async def collect_supplier_items(on_phase=None) -> dict:
 
         finally:
             try:
-                await browser.close()
+                await asyncio.wait_for(browser.close(), timeout=15)
             except Exception:
                 pass
 

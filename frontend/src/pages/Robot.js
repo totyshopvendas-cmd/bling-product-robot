@@ -1,4 +1,4 @@
-import { useEffect, useState, useCallback } from "react";
+import { useEffect, useState, useCallback, useRef } from "react";
 import { api, endpoints } from "@/lib/api";
 import { logger } from "@/lib/logger";
 import { Play, Square, RefreshCw, Bot, AlertTriangle, CheckCircle2, Download, Loader2 } from "lucide-react";
@@ -27,45 +27,53 @@ export default function RobotPage() {
   const [logs, setLogs] = useState([]);
   const [chromium, setChromium] = useState(null);
   const [installing, setInstalling] = useState(false);
+  const pollRef = useRef(null);
 
   const tick = useCallback(async () => {
-    try {
-      const [{ data: s }, { data: l }, { data: c }] = await Promise.all([
-        endpoints.robotStatus(),
-        endpoints.robotLogs(50),
-        api.get("/system/chromium-status"),
-      ]);
-      setStatus(s);
-      setLogs(l);
-      setChromium(c);
-    } catch (err) {
-      logger.error("Failed to fetch robot status/logs:", err);
-    }
+    const results = await Promise.allSettled([
+      endpoints.robotStatus(),
+      endpoints.robotLogs(50),
+      api.get("/system/chromium-status"),
+    ]);
+    const [sRes, lRes, cRes] = results;
+    if (sRes.status === "fulfilled") setStatus(sRes.value.data);
+    if (lRes.status === "fulfilled") setLogs(lRes.value.data);
+    if (cRes.status === "fulfilled") setChromium(cRes.value.data);
+    const failed = results.find((r) => r.status === "rejected");
+    if (failed) logger.error("Failed to fetch robot status/logs:", failed.reason);
   }, []);
 
   useEffect(() => {
     tick();
     const timer = setInterval(tick, POLL_INTERVAL_MS);
-    return () => clearInterval(timer);
+    return () => {
+      clearInterval(timer);
+      if (pollRef.current) clearInterval(pollRef.current);
+    };
   }, [tick]);
 
   const installChromium = async () => {
+    if (installing) return;
     setInstalling(true);
     try {
       const { data } = await api.post("/system/install-chromium");
       if (data.already_installed) {
         toast.success("Chromium já está pronto");
-      } else {
-        toast.message("Instalação iniciada — aguarde 30-60s");
+        setInstalling(false);
+        tick();
+        return;
       }
-      // Poll until installed
+      toast.message("Instalação iniciada — aguarde 30-60s");
+      // Poll until installed (limpo ao desmontar ou ao concluir)
+      if (pollRef.current) clearInterval(pollRef.current);
       const startTs = Date.now();
-      const poll = setInterval(async () => {
+      pollRef.current = setInterval(async () => {
         try {
           const { data: c } = await api.get("/system/chromium-status");
           setChromium(c);
-          if (c.installed || Date.now() - startTs > 180000) {
-            clearInterval(poll);
+          if (c.installed || (!c.installing && Date.now() - startTs > 15000) || Date.now() - startTs > 180000) {
+            clearInterval(pollRef.current);
+            pollRef.current = null;
             setInstalling(false);
             if (c.installed) toast.success("Chromium instalado!");
           }
@@ -74,7 +82,7 @@ export default function RobotPage() {
         }
       }, 4000);
     } catch (e) {
-      toast.error(e?.response?.data?.detail || "Falha");
+      toast.error(e?.response?.data?.detail || "Falha ao instalar Chromium");
       setInstalling(false);
     }
   };
@@ -94,13 +102,19 @@ export default function RobotPage() {
   };
 
   const stop = async () => {
-    await endpoints.robotStop();
-    toast.info("Parada solicitada");
-    tick();
+    try {
+      await endpoints.robotStop();
+      toast.info("Parada solicitada");
+    } catch (e) {
+      toast.error(e?.response?.data?.detail || "Falha ao parar o robô");
+    } finally {
+      tick();
+    }
   };
 
   const meta = STATE_META[status?.state] || STATE_META.idle;
   const chromiumReady = chromium?.installed;
+  const chromiumInstalling = installing || Boolean(chromium?.installing);
 
   return (
     <div className="space-y-6">
@@ -130,7 +144,7 @@ export default function RobotPage() {
           <div className="flex items-center gap-3">
             {chromiumReady ? (
               <CheckCircle2 className="h-5 w-5 flex-shrink-0" />
-            ) : installing ? (
+            ) : chromiumInstalling ? (
               <Loader2 className="h-5 w-5 flex-shrink-0 animate-spin" />
             ) : (
               <AlertTriangle className="h-5 w-5 flex-shrink-0" />
@@ -139,7 +153,7 @@ export default function RobotPage() {
               <div className="font-semibold">
                 {chromiumReady
                   ? "Chromium pronto"
-                  : installing
+                  : chromiumInstalling
                   ? "Instalando Chromium…"
                   : "Chromium não instalado"}
               </div>
@@ -154,11 +168,11 @@ export default function RobotPage() {
             <button
               data-testid="install-chromium-btn"
               onClick={installChromium}
-              disabled={installing}
+              disabled={chromiumInstalling}
               className="text-sm font-medium px-4 py-2 rounded-sm bg-rose-700 text-white hover:bg-rose-800 disabled:opacity-60 inline-flex items-center gap-2"
             >
               <Download className="h-4 w-4" />
-              {installing ? "Instalando…" : "Instalar Chromium"}
+              {chromiumInstalling ? "Instalando…" : "Instalar Chromium"}
             </button>
           )}
         </div>

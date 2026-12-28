@@ -473,7 +473,14 @@ async def start(product_ids: List[int], mode: str = "full", order: str = "asc") 
     product_ids = sorted(product_ids, reverse=(order == "desc"))
     job.id = str(uuid.uuid4())
     job._stop = False
-    job._task = asyncio.create_task(_run_job(product_ids, mode, order))
+    job.state = "running"
+    job.mode = mode
+    job.order = order
+    try:
+        job._task = asyncio.create_task(_run_job(product_ids, mode, order))
+    except Exception:
+        job.state = "error"
+        raise
     return {"ok": True, "job_id": job.id, "total": len(product_ids), "mode": mode, "order": order}
 
 
@@ -484,7 +491,14 @@ async def start_query(selection: str, max_items: int, mode: str = "full", order:
         return {"ok": False, "reason": "selection inválido"}
     job.id = str(uuid.uuid4())
     job._stop = False
-    job._task = asyncio.create_task(_run_query_job(selection, max_items, mode, order))
+    job.state = "running"
+    job.mode = mode
+    job.order = order
+    try:
+        job._task = asyncio.create_task(_run_query_job(selection, max_items, mode, order))
+    except Exception:
+        job.state = "error"
+        raise
     return {
         "ok": True,
         "job_id": job.id,

@@ -23,24 +23,19 @@ export default function BlingAudit() {
   const [loadError, setLoadError] = useState("");
 
   const load = useCallback(async () => {
-    try {
-      const [{ data: s }, { data: list }] = await Promise.all([
-        endpoints.blingAuditStatus(),
-        endpoints.blingAuditIssues(kind, 100),
-      ]);
-      try {
-        const { data: b } = await endpoints.blingStatus();
-        setBling(b);
-      } catch (_) {
-        setBling(null);
-      }
-      setStatus(s);
-      setIssues(list || []);
-      setLoadError("");
-    } catch (err) {
-      logger.error("bling audit load", err);
-      setLoadError(errText(err));
-    }
+    const [statusRes, issuesRes, blingRes] = await Promise.allSettled([
+      endpoints.blingAuditStatus(),
+      endpoints.blingAuditIssues(kind, 100),
+      endpoints.blingStatus(),
+    ]);
+    if (blingRes.status === "fulfilled") setBling(blingRes.value.data);
+    else setBling(null);
+    if (statusRes.status === "fulfilled") setStatus(statusRes.value.data);
+    else logger.error("bling audit status", statusRes.reason);
+    if (issuesRes.status === "fulfilled") setIssues(issuesRes.value.data || []);
+    else logger.error("bling audit issues", issuesRes.reason);
+    const failed = [statusRes, issuesRes].find((r) => r.status === "rejected");
+    setLoadError(failed ? errText(failed.reason) : "");
   }, [kind]);
 
   useEffect(() => {

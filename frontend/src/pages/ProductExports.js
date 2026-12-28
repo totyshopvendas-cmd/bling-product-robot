@@ -24,9 +24,15 @@ export default function ProductExports() {
   }, []);
   const load = useCallback(async () => {
     try {
-      const [c, h] = await Promise.all([api.get("/product-exports/destinations"), api.get("/product-exports/jobs")]);
-      setChoices(c.data); setHistory(h.data);
-      if (!selectedJob.current && h.data.length) { selectedJob.current = h.data[0].id; await refresh(h.data[0].id); }
+      const [cRes, hRes] = await Promise.allSettled([api.get("/product-exports/destinations"), api.get("/product-exports/jobs")]);
+      if (cRes.status === "fulfilled") setChoices(cRes.value.data);
+      if (hRes.status === "fulfilled") {
+        const historyData = hRes.value.data;
+        setHistory(historyData);
+        if (!selectedJob.current && historyData.length) { selectedJob.current = historyData[0].id; await refresh(historyData[0].id); }
+      }
+      const failed = [cRes, hRes].find(r => r.status === "rejected");
+      if (failed) showError(failed.reason);
     } catch (err) { showError(err); }
   }, [refresh]);
   useEffect(() => { load(); }, [load]);

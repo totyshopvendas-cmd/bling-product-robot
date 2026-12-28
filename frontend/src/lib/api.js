@@ -45,9 +45,8 @@ export const endpoints = {
   uploadPricing: (file) => {
     const fd = new FormData();
     fd.append("file", file);
-    return api.post("/pricing/upload", fd, {
-      headers: { "Content-Type": "multipart/form-data" },
-    });
+    // Deixa o navegador/axios definir o Content-Type com o boundary correto.
+    return api.post("/pricing/upload", fd, { timeout: 180000 });
   },
   pricingStats: () => api.get("/pricing/stats"),
   lookupPrice: (cost) => api.get(`/pricing/lookup?cost=${cost}`),

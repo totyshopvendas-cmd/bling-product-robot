@@ -23,7 +23,18 @@ def read(name: str) -> Optional[dict[str, Any]]:
 def write(name: str, data: dict[str, Any]) -> None:
     _DIR.mkdir(parents=True, exist_ok=True)
     path = _DIR / f"{name}.json"
-    path.write_text(json.dumps(data, ensure_ascii=False, indent=2), encoding="utf-8")
+    payload = json.dumps(data, ensure_ascii=False, indent=2)
+    tmp = path.with_name(path.name + ".tmp")
+    try:
+        tmp.write_text(payload, encoding="utf-8")
+        tmp.replace(path)
+    except OSError:
+        try:
+            if tmp.exists():
+                tmp.unlink()
+        except OSError:
+            pass
+        path.write_text(payload, encoding="utf-8")
 
 
 def delete(name: str) -> None:

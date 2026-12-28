@@ -40,9 +40,7 @@ export default function AISettings() {
 
   const load = useCallback(async () => {
     try {
-      // endpoints.blingOAuthConfig foi removido, agora usamos a API direta
-      const res = await fetch("/api/settings/ai");
-      const data = await res.json();
+      const { data } = await api.get("/settings/ai");
       setStatus(data);
     } catch (err) {
       logger.error("ai settings:", err);
@@ -61,19 +59,14 @@ export default function AISettings() {
     }
     setSaving(true);
     try {
-      // endpoints.blingOAuthConfig foi removido, agora usamos a API direta
-      const res = await fetch("/api/settings/ai", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(payload),
-      });
-      const data = await res.json();
+      const { data } = await api.post("/settings/ai", payload);
       setStatus(data);
       setKeys({});
       toast.success("Chaves de IA salvas");
     } catch (err) {
       logger.error("save ai:", err);
-      toast.error("Falha ao salvar as chaves");
+      const detail = err?.response?.data?.detail;
+      toast.error(typeof detail === "string" ? detail : "Falha ao salvar as chaves");
     } finally {
       setSaving(false);
     }
@@ -82,14 +75,15 @@ export default function AISettings() {
   const test = async (provider) => {
     setTesting(provider);
     try {
-      // endpoints.blingOAuthConfig foi removido, agora usamos a API direta
-      const res = await fetch(`/api/settings/ai/test?provider=${provider}`, { timeout: 90000 });
-      const data = await res.json();
+      const { data } = await api.post("/settings/ai/test", { provider }, { timeout: 150000 });
       setResults((r) => ({ ...r, [provider]: data }));
       if (data.ok) toast.success(`${provider}: funcionando`);
-      else toast.error(`${provider}: ${data.error}`);
+      else toast.error(`${provider}: ${data.error || "falhou"}`);
     } catch (err) {
-      toast.error("Falha no teste");
+      const detail = err?.response?.data?.detail;
+      const message = typeof detail === "string" ? detail : (err?.message || "Falha no teste");
+      setResults((r) => ({ ...r, [provider]: { ok: false, error: message } }));
+      toast.error(`${provider}: ${message}`);
     } finally {
       setTesting(null);
     }

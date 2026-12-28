@@ -11,10 +11,9 @@ export default function BackupSettings() {
   const download = async () => {
     setBusy("backup");
     try {
-      // endpoints.blingOAuthConfig foi removido, agora usamos a API direta
-      const res = await fetch("/api/admin/backup", { timeout: 300000 });
-      const blob = await res.blob();
-      const cd = res.headers.get("content-disposition") || "";
+      const res = await api.get("/admin/backup", { responseType: "blob", timeout: 300000 });
+      const blob = res.data;
+      const cd = res.headers["content-disposition"] || "";
       const m = cd.match(/filename="([^"]+)"/);
       const url = URL.createObjectURL(blob);
       const a = document.createElement("a");
@@ -40,18 +39,14 @@ export default function BackupSettings() {
     try {
       const fd = new FormData();
       fd.append("file", file);
-      // endpoints.blingOAuthConfig foi removido, agora usamos a API direta
-      const res = await fetch("/api/admin/restore", {
-        method: "POST",
-        body: fd,
-        timeout: 300000,
-      });
-      const data = await res.json();
-      const total = Object.values(data.restored || {}).reduce((a, b) => a + b, 0);
-      toast.success(`Restaurado: ${total} registros em ${Object.keys(data.restored || {}).length} tabelas`);
+      const { data } = await api.post("/admin/restore", fd, { timeout: 300000 });
+      const restored = data?.restored || {};
+      const total = Object.values(restored).reduce((a, b) => a + (Number(b) || 0), 0);
+      toast.success(`Restaurado: ${total} registros em ${Object.keys(restored).length} tabelas`);
     } catch (err) {
       logger.error("restore:", err);
-      toast.error(err?.response?.data?.detail || "Falha ao restaurar");
+      const detail = err?.response?.data?.detail;
+      toast.error(typeof detail === "string" ? detail : "Falha ao restaurar");
     } finally {
       setBusy(null);
       if (fileRef.current) fileRef.current.value = "";

@@ -23,32 +23,28 @@ export default function BlingEnrichmentPage() {
   const [variationPlan, setVariationPlan] = useState(null);
 
   const load = useCallback(async () => {
-    try {
-      const [s, l] = await Promise.all([
-        api.get("/bling/enrichment/stats"),
-        api.get("/bling/enrichment/logs?limit=100"),
-      ]);
-      setStats(s.data);
-      setLogs(l.data);
-    } catch (err) {
-      logger.error("Failed to load enrichment data:", err);
-    }
+    const [sRes, lRes] = await Promise.allSettled([
+      api.get("/bling/enrichment/stats"),
+      api.get("/bling/enrichment/logs?limit=100"),
+    ]);
+    if (sRes.status === "fulfilled") setStats(sRes.value.data);
+    else logger.error("Failed to load enrichment stats:", sRes.reason);
+    if (lRes.status === "fulfilled") setLogs(lRes.value.data);
+    else logger.error("Failed to load enrichment logs:", lRes.reason);
   }, []);
 
   useEffect(() => {
     let cancelled = false;
     const fetchOnce = async () => {
-      try {
-        const [s, l] = await Promise.all([
-          api.get("/bling/enrichment/stats"),
-          api.get("/bling/enrichment/logs?limit=100"),
-        ]);
-        if (cancelled) return;
-        setStats(s.data);
-        setLogs(l.data);
-      } catch (err) {
-        logger.error("Failed to load enrichment data:", err);
-      }
+      const [sRes, lRes] = await Promise.allSettled([
+        api.get("/bling/enrichment/stats"),
+        api.get("/bling/enrichment/logs?limit=100"),
+      ]);
+      if (cancelled) return;
+      if (sRes.status === "fulfilled") setStats(sRes.value.data);
+      else logger.error("Failed to load enrichment stats:", sRes.reason);
+      if (lRes.status === "fulfilled") setLogs(lRes.value.data);
+      else logger.error("Failed to load enrichment logs:", lRes.reason);
     };
     fetchOnce();
     const timer = setInterval(fetchOnce, REFRESH_INTERVAL_MS);

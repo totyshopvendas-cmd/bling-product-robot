@@ -21,15 +21,16 @@ export default function SchedulePage() {
   const load = async () => {
     setLoading(true);
     try {
-      const [scheduled, status] = await Promise.all([
+      const [scheduledRes, statusRes] = await Promise.allSettled([
         api.get("/social/ad/schedule", { params: { status: filter || undefined, limit: 100 } }),
         api.get("/social/ad/scheduler/status"),
       ]);
-      setItems(scheduled.data.items || []);
-      setSchedulerInfo(status.data);
-    } catch (e) {
-      logger.error("load schedule", e);
-      toast.error("Falha ao carregar agenda");
+      if (scheduledRes.status === "fulfilled") setItems(scheduledRes.value.data.items || []);
+      if (statusRes.status === "fulfilled") setSchedulerInfo(statusRes.value.data);
+      if (scheduledRes.status === "rejected" || statusRes.status === "rejected") {
+        logger.error("load schedule", scheduledRes.reason || statusRes.reason);
+        toast.error("Falha ao carregar agenda");
+      }
     } finally {
       setLoading(false);
     }
@@ -39,15 +40,16 @@ export default function SchedulePage() {
     let cancelled = false;
     (async () => {
       try {
-        const [scheduled, status] = await Promise.all([
+        const [scheduledRes, statusRes] = await Promise.allSettled([
           api.get("/social/ad/schedule", { params: { status: filter || undefined, limit: 100 } }),
           api.get("/social/ad/scheduler/status"),
         ]);
         if (cancelled) return;
-        setItems(scheduled.data.items || []);
-        setSchedulerInfo(status.data);
-      } catch (e) {
-        logger.error("load schedule", e);
+        if (scheduledRes.status === "fulfilled") setItems(scheduledRes.value.data.items || []);
+        if (statusRes.status === "fulfilled") setSchedulerInfo(statusRes.value.data);
+        if (scheduledRes.status === "rejected" || statusRes.status === "rejected") {
+          logger.error("load schedule", scheduledRes.reason || statusRes.reason);
+        }
       } finally {
         if (!cancelled) setLoading(false);
       }

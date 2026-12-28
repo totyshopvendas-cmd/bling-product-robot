@@ -47,14 +47,14 @@ export default function Layout({ children }) {
   const [open, setOpen] = useState(false);
 
   const fetchStatus = useCallback(async () => {
-    try {
-      const { data } = await endpoints.robotStatus();
-      setRobotState(data.state);
-      const act = await endpoints.activityOverview();
-      setUnread((act.data?.notifications || []).length);
-    } catch (err) {
-      logger.error("Failed to fetch robot status:", err);
-    }
+    const [statusRes, actRes] = await Promise.allSettled([
+      endpoints.robotStatus(),
+      endpoints.activityOverview(),
+    ]);
+    if (statusRes.status === "fulfilled") setRobotState(statusRes.value.data.state);
+    else logger.error("Failed to fetch robot status:", statusRes.reason);
+    if (actRes.status === "fulfilled") setUnread((actRes.value.data?.notifications || []).length);
+    else logger.error("Failed to fetch activity:", actRes.reason);
   }, []);
 
   useEffect(() => {

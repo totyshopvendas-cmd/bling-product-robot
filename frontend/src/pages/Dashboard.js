@@ -36,13 +36,14 @@ export default function Dashboard() {
   const [activity, setActivity] = useState(null);
 
   const load = useCallback(async () => {
-    try {
-      const [{ data }, act] = await Promise.all([endpoints.dashboardStats(), endpoints.activityOverview()]);
-      setStats(data);
-      setActivity(act.data);
-    } catch (err) {
-      logger.error("Failed to load dashboard stats:", err);
-    }
+    const [statsRes, actRes] = await Promise.allSettled([
+      endpoints.dashboardStats(),
+      endpoints.activityOverview(),
+    ]);
+    if (statsRes.status === "fulfilled") setStats(statsRes.value.data);
+    else logger.error("Failed to load dashboard stats:", statsRes.reason);
+    if (actRes.status === "fulfilled") setActivity(actRes.value.data);
+    else logger.error("Failed to load dashboard activity:", actRes.reason);
   }, []);
 
   useEffect(() => {

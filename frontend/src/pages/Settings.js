@@ -34,18 +34,24 @@ export default function SettingsPage() {
   }, [searchParams, setSearchParams]);
 
   const load = useCallback(async () => {
-    try {
-      const origin = window.location.origin;
-      const [b, j] = await Promise.all([
-        endpoints.blingOAuthConfig(origin),
-        endpoints.getJohnDropStatus(),
-      ]);
+    const origin = window.location.origin;
+    const [bRes, jRes] = await Promise.allSettled([
+      endpoints.blingOAuthConfig(origin),
+      endpoints.getJohnDropStatus(),
+    ]);
+    if (bRes.status === "fulfilled") {
+      const b = bRes.value;
       setCfg(b.data);
       if (b.data?.client_id) setBlingId((v) => v || b.data.client_id);
+    } else {
+      logger.error("Failed to load Bling settings:", bRes.reason);
+    }
+    if (jRes.status === "fulfilled") {
+      const j = jRes.value;
       setJd(j.data);
-      if (j.data.username) setCreds((c) => ({ ...c, username: j.data.username }));
-    } catch (err) {
-      logger.error("Failed to load settings:", err);
+      if (j.data?.username) setCreds((c) => ({ ...c, username: j.data.username }));
+    } else {
+      logger.error("Failed to load JohnDrop settings:", jRes.reason);
     }
   }, []);
 
@@ -95,9 +101,14 @@ export default function SettingsPage() {
   };
 
   const disconnectBling = async () => {
-    await endpoints.blingDisconnect();
-    toast.info("Bling desconectado");
-    load();
+    try {
+      await endpoints.blingDisconnect();
+      toast.info("Bling desconectado");
+      load();
+    } catch (e) {
+      const detail = e?.response?.data?.detail;
+      toast.error(typeof detail === "string" ? detail : "Falha ao desconectar o Bling");
+    }
   };
 
   const saveJd = async (e) => {
@@ -111,6 +122,9 @@ export default function SettingsPage() {
       await endpoints.setJohnDropCreds(creds.username, creds.password);
       toast.success("Credenciais JohnDrop salvas");
       load();
+    } catch (err) {
+      const detail = err?.response?.data?.detail;
+      toast.error(typeof detail === "string" ? detail : "Falha ao salvar credenciais JohnDrop");
     } finally {
       setSaving(false);
     }

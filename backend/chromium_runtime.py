@@ -178,18 +178,35 @@ def _cleanup_old_browsers(keep_binary):
         pass
 
 
+def _is_browser_busy_error(exc: Exception) -> bool:
+    text = str(exc).lower()
+    return (
+        "etxtbsy" in text
+        or getattr(exc, "errno", None) == errno.ETXTBSY
+        or "winerror 32" in text
+        or "being used by another process" in text
+        or "access is denied" in text
+        or "os error 5" in text
+    )
+
+
 async def launch_chromium(playwright, **options):
     from johndrop_bot import _ensure_chromium_installed, _find_chromium_binary
     if not await _ensure_chromium_installed():
         raise RuntimeError("Chromium não está pronto; nenhuma captura foi iniciada.")
     async with installation_guard():
+        binary = _find_chromium_binary()
+        if not binary:
+            raise RuntimeError("Navegador não encontrado (Edge/Chrome/Chromium); instale ou rode o INICIAR_TOTYSHOP.bat novamente.")
+        launch_options = {**options, "executable_path": binary}
+        launch_options.setdefault("timeout", 30000)
         for delay in (0, 0.5, 1, 2, 4, 8):
             if delay:
                 await asyncio.sleep(delay)
             try:
-                return await playwright.chromium.launch(**{**options, "executable_path": _find_chromium_binary()})
+                return await playwright.chromium.launch(**launch_options)
             except Exception as exc:
-                if "ETXTBSY" not in str(exc) and getattr(exc, "errno", None) != errno.ETXTBSY:
+                if not _is_browser_busy_error(exc):
                     raise
                 if delay == 8:
                     raise RuntimeError("Chromium ainda está ocupado pela preparação; nenhuma captura foi iniciada.") from exc

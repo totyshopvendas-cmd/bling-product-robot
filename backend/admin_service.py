@@ -23,6 +23,7 @@ from pydantic import BaseModel
 from starlette.middleware.base import BaseHTTPMiddleware
 
 import ai_client
+import pricing_service
 import secrets_store
 from db import db
 
@@ -172,6 +173,11 @@ async def admin_backup(full: bool = False) -> Response:
         if not full and name in SKIP_BY_DEFAULT:
             continue
         dump[name] = [doc async for doc in db[name].find({})]
+    try:
+        # A tabela de preços vive em data/pricing_table.json, não no banco.
+        dump["_pricing_table"] = [list(r) for r in pricing_service.export_rows()]
+    except Exception:
+        pass
     body = json_util.dumps(dump, ensure_ascii=False)
     fname = f"totyshop_backup_{datetime.now().strftime('%Y%m%d_%H%M%S')}.json"
     return Response(body, media_type="application/json",
@@ -191,6 +197,7 @@ async def admin_restore(file: UploadFile = File(...)) -> dict:
     if not isinstance(data, dict) or (data.get("_meta") or {}).get("app") != "totyshop":
         raise HTTPException(400, "Este arquivo não é um backup do TotyShop")
     restored = {}
+    pricing_rows = data.get("_pricing_table")
     for name, docs in data.items():
         if name.startswith("_") or not isinstance(docs, list):
             continue
@@ -198,6 +205,11 @@ async def admin_restore(file: UploadFile = File(...)) -> dict:
         if docs:
             await db[name].insert_many(docs)
         restored[name] = len(docs)
+    if isinstance(pricing_rows, list) and pricing_rows:
+        try:
+            restored["_pricing_table"] = await pricing_service.replace_table(pricing_rows)
+        except Exception as exc:
+            raise HTTPException(400, f"Não foi possível restaurar a tabela de preços: {exc}")
     return {"ok": True, "restored": restored}
 
 

@@ -34,9 +34,14 @@ export default function LogsPage() {
 
   const clearAll = async () => {
     if (!window.confirm("Limpar todos os logs?")) return;
-    await endpoints.robotLogsClear();
-    toast.success("Logs apagados");
-    load();
+    try {
+      await endpoints.robotLogsClear();
+      toast.success("Logs apagados");
+      load();
+    } catch (e) {
+      const detail = e?.response?.data?.detail;
+      toast.error(typeof detail === "string" ? detail : "Falha ao limpar logs");
+    }
   };
 
   const visible = filter === "all" ? logs : logs.filter((l) => l.level === filter);
